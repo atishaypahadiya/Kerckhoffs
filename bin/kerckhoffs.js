@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Runs KERCKHOFFS's checks on a directory of the owner's own code and writes
+// one report/1.
+//
+// Usage: node bin/kerckhoffs.js <dir> [--out <file>]
+//   The report goes to <file>, or dist/reports/<dir name>/report.json.
+// Exit codes: 0 no findings, 1 findings, 2 refused or bad usage.
+
+import { readFileSync, statSync } from 'node:fs';
+import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { report, write } from '../core/report.js';
+import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const SPECIALIST = 'kerckhoffs';
+export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+export const CHECKS = [secretPublicPrefix];
+
+// What the report names as its subject: the path relative to the working
+// directory, so a report never carries the owner's home directory.
+const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
+
+export function scan(dir, { started = new Date() } = {}) {
+  const root = resolve(dir);
+  const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(root), started };
+  try {
+    if (!statSync(root).isDirectory()) throw new Error('not a directory');
+  } catch (e) {
+    return report({ ...base, status: 'refused', reason: `${subjectOf(root)} cannot be read as a directory (${e.code ?? e.message})` });
+  }
+  const findings = [];
+  const run = { checks: {} };
+  for (const c of CHECKS) {
+    const r = c.run(root);
+    findings.push(...r.findings);
+    run.checks[c.CHECK] = r.run;
+  }
+  return report({ ...base, findings, run });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const outAt = args.indexOf('--out');
+  const out = outAt >= 0 ? args[outAt + 1] : null;
+  const dir = args.find((a, i) => !a.startsWith('--') && i !== outAt + 1);
+  if (!dir || (outAt >= 0 && !out)) {
+    console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>]');
+    process.exit(2);
+  }
+  const r = scan(dir);
+  const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
+  write(path, r);
+  for (const f of r.findings) {
+    const loc = f.where.locations?.[0];
+    console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
+  }
+  console.log(`${r.status}: ${r.findings.length} finding(s)${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  process.exit(r.status === 'refused' ? 2 : r.findings.length ? 1 : 0);
+}

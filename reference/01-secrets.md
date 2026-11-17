@@ -11,12 +11,12 @@ No secret may appear in any file served to the browser: JavaScript bundles, sour
 *Why:* ASVS states that secrets "must not be included in application source code or included in build artifacts" [S2]. Anything sent to a browser can be read by anyone who loads the page. This is a Level 2 requirement held at MUST here because secrets in served JavaScript have been found across thousands of deployed apps of the kind KERCKHOFFS checks, including database keys that bypass row-level security [E10][E11][E18].
 
 ### SEC-02 · Never give a secret a public prefix
-Strength: MUST · Evidence: platform · Applies to: Next.js, Vite and any framework that exposes variables by prefix
+Strength: MUST · Evidence: platform · Applies to: Next.js, Vite, Create React App, Expo, Vue CLI, SvelteKit, Astro and any framework that exposes variables by prefix
 Maps to: CWE-798, CWE-540 · A07:2025, A01:2025
 
-A variable whose name starts with the framework's public prefix (`NEXT_PUBLIC_` in Next.js, `VITE_` or the configured `envPrefix` in Vite) must hold only values that are safe to publish. A secret stays in an unprefixed variable read only by server code.
+A variable whose name starts with the framework's public prefix must hold only values that are safe to publish: `NEXT_PUBLIC_` in Next.js, `VITE_` or the configured `envPrefix` in Vite, `REACT_APP_` in Create React App, `EXPO_PUBLIC_` in Expo, `VUE_APP_` in Vue CLI, `PUBLIC_` (or the configured `publicPrefix`) in SvelteKit 2 and `PUBLIC_` in Astro. A secret stays in an unprefixed variable read only by server code.
 
-*Why:* Next.js inlines `NEXT_PUBLIC_` values into the JavaScript sent to the browser at build time [S29]. Vite exposes `VITE_` values in client source and says they "should not contain sensitive information" [S30]. Adding the prefix is the usual way to make a "missing variable" error go away in the browser, and it publishes the value.
+*Why:* Next.js inlines `NEXT_PUBLIC_` values into the JavaScript sent to the browser at build time [S29]. Vite exposes `VITE_` values in client source and says they "should not contain sensitive information" [S30]; a configured `envPrefix` replaces the default [S37]. Create React App embeds `REACT_APP_` values "into the build, meaning anyone can view them" [S38]; Expo's are "visible in plain-text in your compiled application" [S39]; Vue CLI's are "statically embedded into the client bundle" [S40]. SvelteKit 2 exposes `PUBLIC_` variables through `$env/static/public`, deprecated in SvelteKit 3 [S41][S42], and Astro makes `PUBLIC_` variables available in client-side code [S43]. Adding the prefix is the usual way to make a "missing variable" error go away in the browser, and it publishes the value.
 
 ### SEC-03 · Know which keys are public by design
 Strength: MUST · Evidence: platform · Applies to: services that issue both a public and a secret key

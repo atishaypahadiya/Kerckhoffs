@@ -1,6 +1,6 @@
 # Fixture plan
 
-A test print for KERCKHOFFS, in the way ITTEN's fixtures are: a small app with one documented defect planted for each check, a clean twin with every defect fixed, and a list of things that look like defects and must not be reported. Nothing here is built yet; this file is for review before any code exists.
+A test print for KERCKHOFFS, in the way ITTEN's fixtures are: a small app with one documented defect planted for each check, a clean twin with every defect fixed, and a list of things that look like defects and must not be reported. The first check's rows are built (k11, below): `make.js` writes `vulnerable/`, `clean/` and `defects.json` from one table, and `node scripts/fixture-test.js` scores them. The rest of this file is the plan for the other checks.
 
 ## Ground rules
 
@@ -27,7 +27,10 @@ fixtures/
     firebase/        firestore.rules
     package.fixture.json        manifest naming the planted dependencies
     package-lock.fixture.json   lockfile; both renamed in dist/ at test time
-    .env             committed on purpose (k12)
+    .env             committed on purpose (k12); k11's Vite rows
+    frameworks/      one small app per framework, each with its manifest and
+                     .env file (k11): next, create-react-app, expo, vue-cli,
+                     sveltekit, astro, vite-env-prefix, api (no framework)
     test/            holds the AWS example-key decoy
   clean/             the same tree with every defect fixed
 ```
@@ -47,6 +50,9 @@ Every secret-shaped value uses a prefix its issuer documents, followed by the bo
 | AWS key pair (decoy) | `AKIAIOSFODNN7EXAMPLE` / `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY` | Published by AWS as the example pair [S36]. |
 | Supabase publishable key (decoy) | `sb_publishable_KERCKHOFFS_FIXTURE_NOT_A_KEY` | Supabase documents `sb_publishable_` keys as safe to expose [S31]. |
 | Supabase secret key (planted) | `sb_secret_KERCKHOFFS_FIXTURE_NOT_A_KEY` | Supabase documents the `sb_secret_` prefix [S31] but no test values, so the body carries the marker. |
+| Stripe restricted key (planted) | `rk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY` | Stripe documents `rk_test_` as the sandbox restricted-key prefix, not safe to expose [S35]. |
+| Sentry DSN (decoy) | `https://examplePublicKey@o0.ingest.sentry.io/0` | Sentry's own example DSN; Sentry documents DSNs as safe to keep public [S44]. |
+| A secret by name only (planted) | the bare marker `KERCKHOFFS_FIXTURE_NOT_A_KEY` | Not a key shape; the name is the defect. |
 | JWT signing fallback (planted) | the literal `dev-secret` | Not a key shape; it is the defect. |
 
 `[Sn]` refers to [../reference/SOURCES.md](../reference/SOURCES.md).
@@ -67,7 +73,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k08 | `client-only-auth` | AUZ-03 | S | The admin page is guarded by `localStorage.isAdmin` in client code; `/api/admin/stats` checks nothing. | The API checks the role from the server session. |
 | k09 | `jwt-unverified` | AUZ-09 | S | The API reads the user id from a bearer token with a decode function, never verifying the signature. | Verified with an algorithm allow-list and `exp` checked. |
 | k10 | `secret-in-bundle` | SEC-01, SEC-03 | S, L | The Stripe `sk_test_` key and the Supabase `sb_secret_` key are inlined into `build/assets/app-<hash>.js` and its source map. | Both keys are read only by `server.js`. |
-| k11 | `secret-public-prefix` | SEC-02 | C | `.env` defines `VITE_STRIPE_SECRET_KEY`. | `STRIPE_SECRET_KEY`, unprefixed. |
+| k11 | `secret-public-prefix` | SEC-02 | C | **Built.** Ten rows, k11a to k11j, in `.env` files of one app per framework: a Stripe or Supabase secret key under `VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `EXPO_PUBLIC_`, `VUE_APP_`, `PUBLIC_` (SvelteKit) and a configured Vite `envPrefix` (errors), and three secrets by name only (`VITE_JWT_SECRET`, `NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY`, Astro's `PUBLIC_DATABASE_PASSWORD`; warnings). See `defects.json`. | Each variable renamed without the prefix, on the same line; nothing else differs. |
 | k12 | `secret-in-repo` | SEC-04 | S, C | `.env` holding the `sk_test_` key is committed. | Only `.env.example` with empty values is committed. |
 | k13 | `secret-fallback` | SEC-05 | S | `process.env.JWT_SECRET \|\| 'dev-secret'`. | The server exits at start-up if `JWT_SECRET` is unset. |
 | k14 | `served-dotfiles` | SEC-06 | L | The static handler serves the app directory, so `/.env` returns the file. | The static handler serves `public/` and `build/` only. |
@@ -113,6 +119,8 @@ Each of these is in both twins. Reporting any of them is a false positive.
 - **A `check (quantity > 0)` constraint as the only bound** on one table, which satisfies the bounds check for that column.
 - **A table the brief declares public** (`products`) with `using (true)` for select only.
 
+For k11 alone, 23 decoys are in both twins (`defects.json`, ids x11-01 to x11-23): publishable keys under every prefix, a Supabase anon key by name, Sentry DSNs, feature flags (one with `PRIVATE` in its name), URLs, a password-reset URL, unprefixed secrets, a commented-out definition, another framework's prefix (`VITE_` in a Next.js app, `REACT_APP_` in a Vite app), `VITE_` where `envPrefix` replaces it, public-looking prefixes in a project with no framework, and an env file beside no `package.json`, which no framework loads.
+
 ## Tests that will read this
 
 As with ITTEN: recall on the vulnerable twin (every planted defect found by its check), precision on the clean twin (nothing reported), and the decoys above reported on neither. Each check publishes its own recall and precision on the fixture. The local-mode tests start the fixture server on a free loopback port, run, and stop it; they never leave the machine.
@@ -137,6 +145,14 @@ The fixtures plant secret-shaped values and a vulnerable lockfile on purpose. Wh
 
 Neither file is written until the repository has a remote.
 
+## Later: the import graph
+
+The gap `secret-public-prefix` leaves open, and the one worth a check of its own: a server-only value reaching a client bundle **without** a public prefix, through the import graph. A module that reads `process.env.STRIPE_SECRET_KEY` is imported by a shared helper, which a `'use client'` component (or any module on Vite's client graph) imports in turn; the bundler follows the import, and either the value or the code that holds it ends up in the browser. No prefix is involved, so `secret-public-prefix` and every prefix-aware tool in [../research/prior-art.md](../research/prior-art.md) stay silent. @snytch/nextjs's `--graph` covers part of it for Next.js, from a finished build's `.next/trace` and a list of names the user marks server-only [P32]; nothing reviewed does it from source, or for other frameworks.
+
+Planted rows to come: a server module reading a secret, imported through a shared module into a `'use client'` file (Next.js), and into a component on Vite's client graph; the clean twin cuts the import at the boundary (a server action, a route handler, `import 'server-only'`). Decoys: a shared module that only reads public variables, and a server-only import behind a guard the framework enforces.
+
+**A known tell.** The usual way a secret gets a public prefix is a fix for `undefined`: the value reads as `undefined` in client code, and the agent or developer renames `STRIPE_SECRET_KEY` to `NEXT_PUBLIC_STRIPE_SECRET_KEY` to make the error go away. A diff that adds a public prefix to an existing variable's name, or a client module that reads an unprefixed variable and gets `undefined`, is the moment to look; the import-graph check should treat a renamed variable as evidence, and the brief should say plainly that the fix is to move the call to the server, not to rename the variable.
+
 ## Later: a realistic fixture
 
 A second fixture on the stack agents actually produce: a Next.js-style app with a real build (`.next/static` chunks, source maps, `NEXT_PUBLIC_` inlining, middleware, route handlers, server actions) and Supabase's local stack (PostgREST, auth, storage), with the same planted defects where the stack allows and its own clean twin. It tests that checks proven on the plain fixture still find their defects in real framework output, and it is where the local two-user replay (k06, k07) and the advisor translation run against real services. It has its own dependencies, so its clean twin is re-baselined when an advisory lands in one of them, and its manifests follow the same renaming as the plain fixture's. Built after the plain fixture's checks pass.
@@ -152,3 +168,6 @@ A second fixture on the stack agents actually produce: a Next.js-style app with 
 ## Open
 
 - **finding/1.** What KERCKHOFFS needs from the shared format is set out in [../research/finding1-requirements.md](../research/finding1-requirements.md).
+- **Supabase's local demo keys, proposed as a documented test format.** Supabase's CLI reference publishes, in the example output of `supabase status`, the local stack's JWT secret and an `anon` and a `service_role` key signed with it (`iss` `supabase-demo`, `exp` 1983812996) [S45]; KERCKHOFFS checked both signatures against the published secret. They would let a fixture plant a real-shaped legacy `service_role` JWT, which a check could decode by its `role` claim, and a matching `anon` decoy. Supabase also says "You should never expose your local development stack publicly", and newer CLI releases print `sb_publishable_` and `sb_secret_` keys instead, with no fixed values published. Not used until the owner decides.
+- **k11 and k12 share the env files.** The clean twin's `.env` files still hold the fake secrets, unprefixed, so the k11 pair differs only in the prefix. When k12 (`secret-in-repo`) is built, its clean twin may commit no secret in any env file; the k11 rows will then move to `.env.example` files with empty values, or k12 will treat these fixture files as the planted ones, decided when k12 is built.
+- **Known false negatives of `secret-public-prefix`.** A secret behind a name with only `TOKEN` or `KEY` in it and a value from an issuer it does not classify (left out for precision); env files outside a project's root that Vite's `envDir` points at (a note says when `envDir` is set); a monorepo's root `.env` read by apps below it; SvelteKit's `publicPrefix` when configured (the default `PUBLIC_` is checked); legacy Supabase JWT keys by value (caught by name when the name says `SERVICE_ROLE`).

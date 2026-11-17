@@ -1,0 +1,12 @@
+{
+  "name": "kerckhoffs",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The security specialist: checks the owner's own code and deployments.",
+  "type": "module",
+  "bin": { "kerckhoffs": "bin/kerckhoffs.js" },
+  "scripts": {
+    "test": "node scripts/fixture-test.js"
+  },
+  "engines": { "node": ">=22" }
+}

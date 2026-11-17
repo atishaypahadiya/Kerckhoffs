@@ -1,6 +1,6 @@
 # Prior art
 
-What the established tools already check, what none of them check, and where KERCKHOFFS fits. Every claim below comes from the tool's own documentation or repository, fetched on 17 November 2026. A cell marked *not documented* means the documentation says nothing either way; it is not a claim that the tool lacks the feature.
+What the established tools already check, what none of them check, and where KERCKHOFFS fits. Every claim below comes from the tool's own documentation, repository or registry entry, fetched on 17 November 2026. A cell marked *not documented* means the documentation says nothing either way; it is not a claim that the tool lacks the feature.
 
 ## The tools
 
@@ -56,19 +56,30 @@ SQL lints run against the live Postgres. PostgreSQL licence [P26]. The ones rele
 
 Grades response headers (CSP, HSTS, X-Frame-Options, Referrer-Policy, CORP), cookies and redirects, from 0 to 145 [P29]. A CLI, `@mdn/mdn-http-observatory`, accepts hosts with ports, MPL-2.0 [P30]. The hosted scanner publishes scan history [P31], so it must never be pointed at a deployment the owner has not made public.
 
+### Prefix-aware secret checkers
+
+Three tools already know that a framework's public prefix sends a variable to the browser. Each covers part of what KERCKHOFFS's `secret-public-prefix` check does, so that check claims nothing new; it is the first check because it is static and can be measured exactly on paired fixtures, which proves the engine end to end.
+
+- **@snytch/nextjs** (0.16.0, 10 June 2026, MIT, marked beta) [P32]. Next.js only, `NEXT_PUBLIC_` only. `snytch check` audits the project's `.env` files "for `NEXT_PUBLIC_` variables that expose secrets to the client", flagging values "that match known secret patterns or look high-entropy enough to be credentials". `snytch scan` reads a finished build: `.next/static/chunks`, their source maps, `__NEXT_DATA__` in `.next/server/pages`, the `env` block of `next.config.js` and the compiled middleware. It decides by value; a name is secret only when the user lists it as server-only. It also names the gap beyond prefixes: "a server-only variable without the prefix can still end up in a client bundle if it's imported by a shared module", and `--graph` will "Scan the module dependency graph for server-only modules reachable from client entry points", which "Requires a production build with `.next/trace`".
+- **react-doctor** (0.9.23, 13 November 2026; the rules ship in `oxlint-plugin-react-doctor`) [P33][P34]. Recognises `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_` and `EXPO_PUBLIC_`, and decides by name: a public prefix joined with one of `SECRET`, `TOKEN`, `PASSWORD`, `PRIVATE`, `DATABASE_URL`, `SERVICE_ROLE`, `AWS_ACCESS_KEY` or `AWS_SECRET`. A client-safe list keeps `SENTRY_DSN`, `*PUBLISHABLE*`, `*ANON_KEY*`, several vendors' public tokens and `ENABLE_`/`DISABLE_`/`ALLOW_`/`REQUIRE_` feature flags quiet. `artifact-env-leak` (default `error`) reads browser artifacts only ("generated bundles, .map, public/, dist/assets, .next/static, out/, storybook-static"); `package-metadata-secret` (default `warn`) reads `package.json` files and adds value patterns such as Stripe `sk_live/test_`. Its docs list the remaining false positive as "a secret-looking NAME that holds no real secret value". The registry gives the licence as `SEE LICENSE IN LICENSE`; that file is a "Modified MIT License".
+- **squirrelscan**, rule `security/leaked-secrets` (0.0.183, 16 November 2026, MIT) [P35]. Crawls a running site and reads "the HTML of every crawled page, every inline `<script>`" and the external scripts it fetched. It decides by value: a value under `NEXT_PUBLIC_` "is reported by the pattern that matches its value, not by its name", and is critical when the value belongs to a server-only class. Public-by-design values (Stripe `pk_` keys, Supabase publishable and anon keys, Sentry DSNs, Google browser keys) are reported separately and never count as leaks. Its docs mention neither `.env` files nor source maps, and say "each script is read by itself".
+
 ## What each one sees
 
-| | Object ownership (IDOR) | Built client bundle | Running local app | Database RLS | Rate limits |
-|---|---|---|---|---|---|
-| Semgrep CE | no rule found | skipped by default | no | no | no rule found |
-| CodeQL | no query | not documented | no | no | `js/missing-rate-limiting` |
-| gitleaks | no | if pointed at it | no | no | no |
-| TruffleHog | no | if pointed at it | no | no | no |
-| OSV-Scanner | no | no | no | no | no |
-| npm audit | no | no | no | no | no |
-| ZAP baseline | no | served responses only; no secret rule | yes | no | no |
-| Supabase advisors | structure of policies only | no | live database | yes, structurally | no |
-| HTTP Observatory | no | no | yes, by host and port | no | no |
+| | Object ownership (IDOR) | Built client bundle | Running local app | Database RLS | Rate limits | Public env prefix |
+|---|---|---|---|---|---|---|
+| Semgrep CE | no rule found | skipped by default | no | no | no rule found | not documented |
+| CodeQL | no query | not documented | no | no | `js/missing-rate-limiting` | not documented |
+| gitleaks | no | if pointed at it | no | no | no | not documented |
+| TruffleHog | no | if pointed at it | no | no | no | not documented |
+| OSV-Scanner | no | no | no | no | no | no |
+| npm audit | no | no | no | no | no | no |
+| ZAP baseline | no | served responses only; no secret rule | yes | no | no | not documented |
+| Supabase advisors | structure of policies only | no | live database | yes, structurally | no | no |
+| HTTP Observatory | no | no | yes, by host and port | no | no | no |
+| @snytch/nextjs | no | Next.js builds, with source maps | no | no | no | `NEXT_PUBLIC_`, by value, in `.env` and the build |
+| react-doctor | no | browser artifacts | no | no | no | four prefixes, by name, in artifacts and `package.json` |
+| squirrelscan | no | served scripts only | yes, by crawling | no | no | by value; the prefix only softens a generic match |
 
 ## The gap
 
@@ -78,7 +89,7 @@ Each tool answers one question well. None of them answers the questions in [thre
 
 **2. Policies against intent.** splinter finds a table with RLS off or a policy of `USING (true)`. It cannot know that `orders` should be readable only by its owner. KERCKHOFFS can read the migrations and the app's queries together, and ask the owner once, in the brief, which tables are per-user. The check then compares the policy with that answer. The CVE that hit 170 apps was a scanner that checked a policy existed, not that it was right [E8].
 
-**3. The built output, read with the framework's rules.** Secret scanners match key shapes. KERCKHOFFS knows that `NEXT_PUBLIC_` and `VITE_` values are inlined into the browser bundle [S29][S30], that a Supabase publishable key is public by design while a secret or `service_role` key must never reach a browser [S31], and so which key in `.next/static` or `dist/assets` is a defect and which is expected. It scans the build, which source scanners skip by default [P6].
+**3. A server-only value that reaches the browser without a public prefix.** Reading `.env` files and bundles with the frameworks' prefix rules is covered: by @snytch/nextjs for Next.js, by react-doctor for four frameworks by name, and by squirrelscan by value on a served site [P32][P33][P35]. KERCKHOFFS's `secret-public-prefix` check does the same job across seven frameworks and is not new. The part that is mostly open is a value with no public prefix that still ends up in client code because a module that reads it is imported across the client boundary (a shared module, a `'use client'` file). @snytch/nextjs starts on it for Next.js with `--graph`, which needs a production build's `.next/trace` and reports a structural warning from names the user lists as server-only [P32]; no tool reviewed here documents it for other frameworks or from source. That check is planned in [../fixtures/PLAN.md](../fixtures/PLAN.md#later-the-import-graph).
 
 **4. Things that are written but not connected.** One study found a rate limiter defined in every codebase and wired into none [E6]. A rule that looks for a missing limiter misses this; a rule that checks the limiter is mounted on the login, signup and reset routes catches it. The same applies to auth middleware never attached to a WebSocket upgrade [E6].
 
@@ -125,3 +136,7 @@ Tool sources are numbered P. Evidence sources (E) are listed in [threat-model.md
 | P29 | https://developer.mozilla.org/en-US/observatory/docs/tests_and_scoring |
 | P30 | https://github.com/mdn/mdn-http-observatory |
 | P31 | https://developer.mozilla.org/en-US/observatory/docs/faq |
+| P32 | @snytch/nextjs: registry entry https://registry.npmjs.org/@snytch/nextjs ; README https://github.com/tristandenyer/snytch-nextjs |
+| P33 | react-doctor: https://github.com/millionco/react-doctor ; rule `artifact-env-leak`, https://react.doctor/docs/rules/react-doctor/artifact-env-leak |
+| P34 | react-doctor rule `package-metadata-secret`, https://react.doctor/docs/rules/react-doctor/package-metadata-secret |
+| P35 | squirrelscan rule `security/leaked-secrets`, https://docs.squirrelscan.com/rules/security/leaked-secrets ; https://github.com/squirrelscan/squirrelscan |

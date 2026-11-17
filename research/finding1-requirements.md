@@ -2,6 +2,12 @@
 
 Read against ITTEN's draft of finding/1 as it stood on 17 November 2026, uncommitted: `schema/finding.schema.json` (the core), `schema/finding-itten.schema.json` (ITTEN's extension) and the section "The finding format: finding/1" in `protocol/04-inspect.md`. This note asks for changes to the core only where every specialist gains from them, and keeps everything security-specific in KERCKHOFFS's own extension. The draft is not yet committed, so the changes that would otherwise make a finding/2 can still go into finding/1.
 
+## Since then: the contract at 0b8837b
+
+ITTEN's `release/0.3.5` at `0b8837b` took up items 1 to 5 in its own shape: `rules` (an array of reference IDs), `detection` (an array, with `static`, `config` and `live` among its values, in place of `mode`), `where` as `locations`, `endpoints`, `resources` and `elements` (lists, any of them non-empty, which also covers combination findings), `line` optional with `column` added, and the sentence against secret material. KERCKHOFFS writes to that contract (copied to `core/schema/`). One reading to confirm with ITTEN: `secret-public-prefix` puts the environment variable's name in `location.symbol`, which the schema describes as "the function, method or class"; a variable defined in an env file is the named thing at that place, and a fingerprint of file and name survives edits that move the line. If ITTEN agrees, the description could say "or variable".
+
+The rest of this note is the request as it was written against the earlier draft.
+
 ## The draft, in brief
 
 Required core fields: `schema`, `specialist`, `check`, `severity` (error, warning, info), `fingerprint`, `message`, `measured`, `floor` (security, accessibility or null) and `where`, which is one of `elements` (a rendered page), `location` (`file`, `line`, both required) or `endpoint` (`method`, `route`). Each specialist keeps its own fields in an object named after itself, which the core does not look inside. Adding an optional field keeps the format at finding/1; renaming or removing one, or adding a required one, makes finding/2.

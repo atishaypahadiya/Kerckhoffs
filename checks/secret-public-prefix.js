@@ -1,0 +1,127 @@
+// secret-public-prefix (SEC-02, with SEC-03): a secret in an environment
+// variable whose name carries a prefix the project's framework inlines into
+// client code, so the value ships to every visitor.
+//
+// Not novel: @snytch/nextjs, react-doctor and squirrelscan each cover part of
+// this (research/prior-art.md). The check is here to prove the engine end to
+// end, and to be measured on paired fixtures.
+//
+// How it decides, for each variable in each .env file of a project:
+//   1. The file must sit in a project's root, beside a package.json, where
+//      the frameworks load it; the manifest's frameworks give the public
+//      prefixes (lib/frameworks.js). No framework, no prefix. An env file
+//      elsewhere is loaded by none of them and is skipped, with a note.
+//   2. A variable without one of those prefixes is never reported.
+//   3. The value is a key whose issuer documents it as public (a publishable
+//      key): not reported, whatever the name says.
+//   4. The value is a key whose issuer documents it as secret: an error.
+//   5. Otherwise the name: a secret token in it (SECRET, PASSWORD, PRIVATE,
+//      SERVICE_ROLE, DATABASE_URL) and no client-safe sign is a warning.
+// Values are never written to a finding; lib/keys.js describes a key by
+// issuer, kind, prefix and length only, and core/finding.js refuses a finding
+// that contains any value the check read.
+
+import { join, dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { walk, isEnvFile, read } from '../lib/env.js';
+import { classify } from '../lib/keys.js';
+import { isProject, frameworksOf } from '../lib/frameworks.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { validate } from '../core/schema.js';
+
+export const CHECK = 'secret-public-prefix';
+const extensionSchema = JSON.parse(readFileSync(new URL('../schema/finding-kerckhoffs.schema.json', import.meta.url), 'utf8'));
+
+// Tokens that name a credential. TOKEN and KEY are left out on purpose: many
+// public values carry them (map tokens, analytics tokens, site keys), and a
+// real secret behind such a name is caught by its value where the issuer is
+// known. That is a known false negative, traded for precision.
+const SECRET_TOKENS = [['SECRET'], ['SECRETS'], ['PASSWORD'], ['PASSWD'], ['PRIVATE'], ['SERVICE', 'ROLE'], ['DATABASE', 'URL']];
+// Signs that a name is meant for the browser, after the client-safe lists of
+// react-doctor and squirrelscan: publishable and anon keys, DSNs, public keys.
+const SAFE_TOKENS = ['PUBLISHABLE', 'ANON', 'DSN', 'PUBLIC'];
+// Feature flags: a leading switch word, or a boolean value.
+const FLAG_HEADS = ['ENABLE', 'DISABLE', 'ALLOW', 'REQUIRE', 'FEATURE', 'FLAG'];
+// A name that ends in one of these is about a secret, not one: the address of
+// a reset page, the name of a header (DATABASE_URL excepted, above).
+const NOT_A_VALUE_TAILS = ['URL', 'URI', 'ENDPOINT', 'PATH', 'HEADER', 'NAME', 'KIND', 'TYPE'];
+
+const has = (tokens, seq) => tokens.some((_, i) => seq.every((s, j) => tokens[i + j] === s));
+
+// The secret token in a name (after its public prefix), or null.
+export function secretToken(rest, value) {
+  const tokens = rest.toUpperCase().split(/_+/).filter(Boolean);
+  const hit = SECRET_TOKENS.find((seq) => has(tokens, seq));
+  if (!hit) return null;
+  if (SAFE_TOKENS.some((t) => tokens.includes(t))) return null;
+  if (FLAG_HEADS.includes(tokens[0]) || /^(true|false)$/i.test(value)) return null;
+  if (hit.join('_') !== 'DATABASE_URL' && NOT_A_VALUE_TAILS.includes(tokens.at(-1))) return null;
+  return hit.join('_');
+}
+
+const BASE = { strength: 'MUST', cwe: ['CWE-798', 'CWE-540'], top10: ['A07:2025', 'A01:2025'] };
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const projects = new Map();
+  const files = walk(root, isEnvFile);
+  for (const file of files) {
+    const dir = dirname(join(root, file));
+    if (!isProject(dir)) { notes.push(`${file}: no package.json beside it, so no framework loads it; not checked`); continue; }
+    if (!projects.has(dir)) {
+      const p = frameworksOf(dir);
+      notes.push(...p.notes);
+      projects.set(dir, p);
+    }
+    const { frameworks } = projects.get(dir);
+    const vars = read(root, file);
+    const forbidden = vars.map((v) => v.value);
+    for (const v of vars) {
+      const exposedBy = frameworks.filter((f) => f.prefixes.some((p) => v.name.startsWith(p)));
+      if (!exposedBy.length) continue;
+      const prefix = exposedBy[0].prefixes.find((p) => v.name.startsWith(p));
+      const key = classify(v.value);
+      if (key?.public) continue;
+      const token = key ? null : secretToken(v.name.slice(prefix.length), v.value);
+      if (!key && !token) continue;
+      const who = exposedBy.map((f) => f.name).join(' and ');
+      const message = key
+        ? `${v.name} holds a ${cap(key.issuer)} ${key.kind} (${key.prefix}…, ${key.length} characters). ${who} exposes ${prefix} variables to client code, so the key ships to every visitor. Keep it in an unprefixed variable that only server code reads, and rotate it.`
+        : `${v.name} is named as a secret (${token}) but carries the public prefix ${prefix}, which ${who} exposes to client code. If it holds a secret, drop the prefix and read it on the server only; if it is public, rename it so it does not look secret.`;
+      const extension = {
+        ...BASE,
+        variable: v.name,
+        publicPrefix: prefix,
+        frameworks: exposedBy.map((f) => f.id),
+        basis: key ? 'value' : 'name',
+        ...(key ? { secret: { issuer: key.issuer, kind: key.kind, test: key.test, prefix: key.prefix, length: key.length } } : { token }),
+      };
+      const errors = validate(extensionSchema, extension);
+      if (errors.length) throw new Error(`kerckhoffs extension for ${v.name}: ${errors.join('; ')}`);
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: key ? 'error' : 'warning',
+        fingerprint: fingerprint(CHECK, `${file}#${v.name}`),
+        message,
+        floor: 'security',
+        detection: ['config'],
+        rules: key ? ['SEC-02', 'SEC-03'] : ['SEC-02'],
+        where: { locations: [{ file, line: v.line, symbol: v.name }] },
+        extension,
+      }, { forbidden }));
+    }
+  }
+  return {
+    findings,
+    run: {
+      envFiles: files.length,
+      projects: [...projects].map(([dir, p]) => ({ dir: rel(root, dir), frameworks: p.frameworks.map((f) => ({ id: f.id, prefixes: f.prefixes })) })),
+      notes,
+    },
+  };
+}
+
+const cap = (s) => ({ stripe: 'Stripe', supabase: 'Supabase' }[s] ?? s);
+const rel = (root, dir) => (dir === root ? '.' : dir.slice(root.length + 1).split('\\').join('/'));
