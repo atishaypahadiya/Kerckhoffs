@@ -21,7 +21,8 @@
 // issuer, kind, prefix and length only, and core/finding.js refuses a finding
 // that contains any value the check read.
 
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
+import { references, projectOf, uniqueLines } from '../lib/refs.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
 import { classify } from '../lib/keys.js';
@@ -87,7 +88,7 @@ export function run(root) {
       if (!key && !token) continue;
       const who = exposedBy.map((f) => f.name).join(' and ');
       const message = key
-        ? `${v.name} holds a ${cap(key.issuer)} ${key.kind} (${key.prefix}…, ${key.length} characters). ${who} exposes ${prefix} variables to client code, so the key ships to every visitor. Keep it in an unprefixed variable that only server code reads, and rotate it.`
+        ? `${v.name} holds a ${cap(key.issuer)} ${key.kind} (${key.role ? 'by its role claim' : `${key.prefix}…`}, ${key.length} characters). ${who} exposes ${prefix} variables to client code, so the key ships to every visitor. Keep it in an unprefixed variable that only server code reads, and rotate it.`
         : `${v.name} is named as a secret (${token}) but carries the public prefix ${prefix}, which ${who} exposes to client code. If it holds a secret, drop the prefix and read it on the server only; if it is public, rename it so it does not look secret.`;
       const extension = {
         ...BASE,
@@ -95,12 +96,9 @@ export function run(root) {
         publicPrefix: prefix,
         frameworks: exposedBy.map((f) => f.id),
         basis: key ? 'value' : 'name',
-        ...(key ? { secret: { issuer: key.issuer, kind: key.kind, test: key.test, prefix: key.prefix, length: key.length } } : { token }),
-        // The fix: drop the prefix, so no framework sends it to the client.
-        fix: {
-          edits: [{ file, line: v.line, column: nameColumn(root, file, v), length: prefix.length, replace: '' }],
-          note: key ? `Code that reads ${v.name} must read ${v.name.slice(prefix.length)} on the server instead; rotate the key, since it has shipped.` : `Code that reads ${v.name} must read ${v.name.slice(prefix.length)} on the server instead. If the value is public, rename it so it does not look secret, rather than drop the prefix.`,
-        },
+        // A JWT key has a role claim, not a documented prefix.
+        ...(key ? { secret: { issuer: key.issuer, kind: key.kind, ...(key.test !== undefined ? { test: key.test } : {}), ...(key.prefix ? { prefix: key.prefix } : {}), ...(key.role ? { role: key.role } : {}), length: key.length } } : { token }),
+        fix: prefixFix(root, file, v, prefix, key),
       };
       const errors = validate(extensionSchema, extension);
       if (errors.length) throw new Error(`kerckhoffs extension for ${v.name}: ${errors.join('; ')}`);
@@ -125,6 +123,31 @@ export function run(root) {
       projects: [...projects].map(([dir, p]) => ({ dir: rel(root, dir), frameworks: p.frameworks.map((f) => ({ id: f.id, prefixes: f.prefixes })) })),
       notes,
     },
+  };
+}
+
+// The fix: drop the prefix, so no framework sends the value to the client.
+// Auto only when nothing but env files names the variable: a rename alone
+// would break any code that reads it (client code would get undefined, and
+// so would server code reading the old name). Otherwise guided, with every
+// place that names it: each env file that defines it and each read.
+function prefixFix(root, file, v, prefix, key) {
+  const plain = v.name.slice(prefix.length);
+  const refs = references(root, projectOf(root, file) ?? '.', [v.name]);
+  const code = refs.filter((r) => !isEnvFile(basename(r.file)));
+  const rotate = key ? ' Rotate the key: it has shipped.' : '';
+  if (!code.length) {
+    return {
+      kind: 'auto',
+      edits: [{ file, line: v.line, column: nameColumn(root, file, v), length: prefix.length, replace: '' }],
+      note: `Renames ${v.name} to ${plain}; no code reads it, so nothing else changes.${rotate}${key ? '' : ' If the value is public, rename it so it does not look secret instead.'}`,
+    };
+  }
+  return {
+    kind: 'guided',
+    locations: uniqueLines(refs),
+    symbols: [v.name],
+    note: `${code.length} place${code.length === 1 ? '' : 's'} in code read${code.length === 1 ? 's' : ''} ${v.name}, so a rename alone would break ${code.length === 1 ? 'it' : 'them'}. Move what needs the value to server code that reads ${plain}, rename the variable in every env file listed, and rebuild.${rotate}`,
   };
 }
 

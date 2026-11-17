@@ -40,6 +40,18 @@ const manifest = (name, deps) => JSON.stringify({ name, version: '0.0.0', privat
 const PUBLIC_PREFIX_APPS = [
   {
     dir: '', name: 'kerckhoffs-fixture-shop', deps: { vite: '^7.0.0' }, env: '.env',
+    // Code that reads k11a's variable, so its fix is guided: a rename alone
+    // would break both reads. The clean twin reads it on the server only.
+    files: {
+      'src/checkout.js': {
+        vulnerable: '// Client code: Vite inlines import.meta.env values read here.\nexport const stripeKey = import.meta.env.VITE_STRIPE_SECRET_KEY;\n',
+        clean: '// Client code: checkout runs on the server.\nexport const checkout = () => fetch(\'/api/checkout\', { method: \'POST\' });\n',
+      },
+      'server/checkout.js': {
+        vulnerable: 'export const stripeKey = () => process.env.VITE_STRIPE_SECRET_KEY;\n',
+        clean: 'export const stripeKey = () => process.env.STRIPE_SECRET_KEY;\n',
+      },
+    },
     rows: [
       { decoy: 'x11-01', title: 'A URL under the public prefix', line: 'VITE_SUPABASE_URL=http://127.0.0.1:54321' },
       { decoy: 'x11-02', title: 'Supabase publishable key, public by design (SEC-03)', line: `VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_${MARK}` },
@@ -203,6 +215,33 @@ const KEY = {
   serviceRole: jwtPlaceholder('service_role'),
   anon: jwtPlaceholder('anon'),
 };
+// The fixtures' build, as far as a fix can change it: the output make.js
+// writes is what each app's build would produce, so after a config fix the
+// fix test rebuilds a copy with this model instead of a bundler. Vite with
+// build.sourcemap false writes no maps and no sourceMappingURL comment.
+// Returns the files it changed.
+export function rebuild(dir) {
+  const changed = [];
+  for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile() || !/^vite\.config\.(?:m?[jt]s|cjs)$/.test(e.name)) continue;
+    const config = readFileSync(join(e.parentPath, e.name), 'utf8');
+    if (!/\bsourcemap\s*:\s*false\b/.test(config)) continue;
+    const out = join(e.parentPath, 'dist');
+    if (!existsSync(out)) continue;
+    for (const f of readdirSync(out, { recursive: true, withFileTypes: true })) {
+      if (!f.isFile() || !/\.(?:m?js|css)$/.test(f.name)) continue;
+      const p = join(f.parentPath, f.name);
+      const text = readFileSync(p, 'utf8');
+      const m = text.match(/\n?\/\/# sourceMappingURL=([^\s]+)\s*$/);
+      if (!m) continue;
+      writeFileSync(p, text.slice(0, m.index) + '\n');
+      rmSync(join(f.parentPath, m[1]), { force: true });
+      changed.push(p);
+    }
+  }
+  return changed;
+}
+
 const both = (v) => ({ vulnerable: v, clean: v });
 const twinOf = (v, twin) => (typeof v === 'string' ? v : v[twin]);
 
@@ -271,6 +310,17 @@ const BUNDLE_APPS = [
 `),
       'dist/assets/app-3f9a1c2e.css': both('body{margin:0}\n'),
       'server/admin.js': both(`// Server code, never bundled for the browser.\nexport const stripeSecretKey = '${KEY.sk}';\n`),
+      // The source of truth a fix points at: the env file the build read,
+      // and the config that turns source maps on (the clean twin keeps maps
+      // but leaves the sources out of them).
+      '.env': {
+        vulnerable: `VITE_SUPABASE_URL=http://127.0.0.1:54321\nVITE_STRIPE_PUBLISHABLE_KEY=${KEY.pk}\nVITE_STRIPE_SECRET_KEY=${KEY.sk}\nVITE_SUPABASE_PUBLISHABLE_KEY=${KEY.sbPublishable}\nVITE_SUPABASE_ANON_KEY=${KEY.anon}\nVITE_SUPABASE_SECRET_KEY=${KEY.sbSecret}\nVITE_SUPABASE_SERVICE_ROLE_KEY=${KEY.serviceRole}\n`,
+        clean: `VITE_SUPABASE_URL=http://127.0.0.1:54321\nVITE_STRIPE_PUBLISHABLE_KEY=${KEY.pk}\nVITE_STRIPE_SECRET_KEY=${KEY.pk}\nVITE_SUPABASE_PUBLISHABLE_KEY=${KEY.sbPublishable}\nVITE_SUPABASE_ANON_KEY=${KEY.anon}\nVITE_SUPABASE_SECRET_KEY=${KEY.sbPublishable}\nVITE_SUPABASE_SERVICE_ROLE_KEY=${KEY.anon}\n`,
+      },
+      'vite.config.js': {
+        vulnerable: 'export default {\n  build: { sourcemap: true },\n};\n',
+        clean: 'export default {\n  build: { sourcemap: true, rollupOptions: { output: { sourcemapExcludeSources: true } } },\n};\n',
+      },
     },
     fileDecoys: [
       { decoy: 'x10-05', title: 'A Stripe publishable key inlined into served HTML', where: { file: 'dist/index.html', line: 4 } },
@@ -298,6 +348,8 @@ const BUNDLE_APPS = [
     files: {
       'dist/client/index.html': both('<!doctype html>\n<script type="module" src="/assets/entry-client-8c1d2e3f.js"></script>\n'),
       'dist/server/entry-server.js': both(`const s="${KEY.sk}",d="${KEY.sbSecret}",l="${KEY.serviceRole}";export{s,d,l};\n`),
+      '.env': { vulnerable: `VITE_STRIPE_SECRET_KEY=${KEY.sk}\n`, clean: `VITE_STRIPE_PUBLISHABLE_KEY=${KEY.pk}\n` },
+      'src/entry-client.js': { vulnerable: 'export const key = import.meta.env.VITE_STRIPE_SECRET_KEY;\n', clean: 'export const key = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;\n' },
     },
     fileDecoys: [{ decoy: 'x10-07', title: "The same secrets in Vite's server build (dist/server)", where: { file: 'dist/server/entry-server.js', line: 1 } }],
     bundles: [{ path: 'dist/client/assets/entry-client-8c1d2e3f.js', pieces: [
@@ -308,7 +360,12 @@ const BUNDLE_APPS = [
   },
   {
     dir: 'frameworks/next', name: 'fixture-next', deps: { next: '^16.0.0' },
-    files: { '.next/server/app/page.js': both(`exports.k={s:"${KEY.sk}",d:"${KEY.sbSecret}",l:"${KEY.serviceRole}"};\n`) },
+    files: {
+      '.next/server/app/page.js': both(`exports.k={s:"${KEY.sk}",d:"${KEY.sbSecret}",l:"${KEY.serviceRole}"};\n`),
+      '.env.local': { vulnerable: `NEXT_PUBLIC_SUPABASE_SECRET_KEY=${KEY.sbSecret}\n`, clean: `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=${KEY.sbPublishable}\n` },
+      'app/page.js': { vulnerable: "'use client';\nexport const key = process.env.NEXT_PUBLIC_SUPABASE_SECRET_KEY;\n", clean: "'use client';\nexport const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;\n" },
+      'app/admin/page.js': { vulnerable: "'use client';\nconst admin = process.env['NEXT_PUBLIC_SUPABASE_SECRET_KEY'];\nexport default admin;\n", clean: "'use client';\nexport default null;\n" },
+    },
     fileDecoys: [{ decoy: 'x10-08', title: 'The same secrets in Next.js server output (.next/server)', where: { file: '.next/server/app/page.js', line: 1 } }],
     bundles: [{ path: '.next/static/chunks/app/page-5e6f7a8b.js', pieces: [
       { code: '(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[974],{1:function(e,t){t.k=' },
@@ -318,7 +375,11 @@ const BUNDLE_APPS = [
   },
   {
     dir: 'frameworks/create-react-app', name: 'fixture-cra', deps: { 'react-scripts': '^5.0.0' },
-    files: { 'build/index.html': both(`<!doctype html><html><head><title>Shop</title><script>window.STRIPE_KEY="${KEY.pk}"</script></head><body><div id="root"></div><script src="/static/js/main.4d5e6f7a.js"></script></body></html>\n`) },
+    files: {
+      'build/index.html': both(`<!doctype html><html><head><title>Shop</title><script>window.STRIPE_KEY="${KEY.pk}"</script></head><body><div id="root"></div><script src="/static/js/main.4d5e6f7a.js"></script></body></html>\n`),
+      '.env': { vulnerable: `REACT_APP_STRIPE_SECRET_KEY=${KEY.sk}\n`, clean: `REACT_APP_STRIPE_PUBLISHABLE_KEY=${KEY.pk}\n` },
+      'src/index.js': { vulnerable: 'window.k = process.env.REACT_APP_STRIPE_SECRET_KEY;\n', clean: 'window.k = process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY;\n' },
+    },
     fileDecoys: [{ decoy: 'x10-09', title: 'A Stripe publishable key filled into build/index.html', where: { file: 'build/index.html', line: 1 } }],
     bundles: [{ path: 'build/static/js/main.4d5e6f7a.js', pieces: [
       { code: '!function(){"use strict";var e=' },
@@ -328,7 +389,11 @@ const BUNDLE_APPS = [
   },
   {
     dir: 'frameworks/astro', name: 'fixture-astro', deps: { astro: '^5.0.0' },
-    files: { 'dist/server/entry.mjs': both(`const r="${KEY.rk}",d="${KEY.sbSecret}";export{r,d};\n`) },
+    files: {
+      'dist/server/entry.mjs': both(`const r="${KEY.rk}",d="${KEY.sbSecret}";export{r,d};\n`),
+      '.env': { vulnerable: `PUBLIC_STRIPE_RESTRICTED_KEY=${KEY.rk}\n`, clean: `PUBLIC_STRIPE_PUBLISHABLE_KEY=${KEY.pk}\n` },
+      'src/pages/checkout.astro': { vulnerable: '---\nconst key = import.meta.env.PUBLIC_STRIPE_RESTRICTED_KEY;\n---\n<script define:vars={{ key }}>window.k = key;</script>\n', clean: '---\nconst key = import.meta.env.PUBLIC_STRIPE_PUBLISHABLE_KEY;\n---\n<script define:vars={{ key }}>window.k = key;</script>\n' },
+    },
     fileDecoys: [{ decoy: 'x10-10', title: "The same secrets in Astro's server output (dist/server)", where: { file: 'dist/server/entry.mjs', line: 1 } }],
     bundles: [{ path: 'dist/client/_astro/checkout.B1c2D3e4.js', pieces: [
       { code: 'const e=' },
@@ -338,7 +403,11 @@ const BUNDLE_APPS = [
   },
   {
     dir: 'frameworks/sveltekit', name: 'fixture-sveltekit', deps: { '@sveltejs/kit': '^2.0.0' },
-    files: { '.svelte-kit/output/server/entries/pages/_page.server.js': both(`const l="${KEY.serviceRole}";export{l as key};\n`) },
+    files: {
+      '.svelte-kit/output/server/entries/pages/_page.server.js': both(`const l="${KEY.serviceRole}";export{l as key};\n`),
+      '.env': { vulnerable: `PUBLIC_SUPABASE_SERVICE_ROLE_KEY=${KEY.serviceRole}\n`, clean: `PUBLIC_SUPABASE_ANON_KEY=${KEY.anon}\n` },
+      'src/routes/+page.svelte': { vulnerable: "<script>\n  import { PUBLIC_SUPABASE_SERVICE_ROLE_KEY } from '$env/static/public';\n  export const key = PUBLIC_SUPABASE_SERVICE_ROLE_KEY;\n</script>\n", clean: "<script>\n  import { PUBLIC_SUPABASE_ANON_KEY } from '$env/static/public';\n  export const key = PUBLIC_SUPABASE_ANON_KEY;\n</script>\n" },
+    },
     fileDecoys: [{ decoy: 'x10-11', title: "The same JWT in SvelteKit's server output", where: { file: '.svelte-kit/output/server/entries/pages/_page.server.js', line: 1 } }],
     bundles: [{ path: '.svelte-kit/output/client/_app/immutable/nodes/2.Ab12Cd34.js', pieces: [
       { code: 'const e=' },
@@ -785,6 +854,7 @@ function buildEnvCheck({ check, apps }) {
     for (const twin of ['vulnerable', 'clean']) {
       if (app.manifest !== false) files[twin][at('package.fixture.json')] = manifest(app.name, app.deps);
       if (app.config) files[twin][at(app.config.file)] = app.config.text;
+      for (const [f, v] of Object.entries(app.files ?? {})) files[twin][at(f)] = twinOf(v, twin);
     }
     const lines = { vulnerable: HEADER.split('\n'), clean: HEADER.split('\n') };
     for (const row of app.rows) {

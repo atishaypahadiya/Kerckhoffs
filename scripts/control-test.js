@@ -6,7 +6,7 @@
 // Usage: node scripts/control-test.js      exit 0 only when every control
 //        behaves as expected (runs scripts/fixture-test.js first)
 
-import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync, symlinkSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync, symlinkSync, chmodSync, appendFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as fixtureTest } from './fixture-test.js';
@@ -103,7 +103,7 @@ function outsideMap() {
   unlinkSync(join(d, MAP));
   symlinkSync(join(out, 'app.js.map'), join(d, MAP));
   const r = scan(d, { only: spec(B).checks });
-  ok('escape: a symlinked map pointing outside the tree is not read', !JSON.stringify(r).includes('OUTSIDE_THE_TREE') && fps(r).some((x) => x.includes('dist/assets/app-*.js|#')));
+  ok('escape: a symlinked map pointing outside the tree is not read', !JSON.stringify(r).includes('OUTSIDE_THE_TREE') && r.findings.some((f) => f.fingerprint.includes('dist/assets/app-*.js|') && f.kerckhoffs.original === false));
 }
 {
   const out = outsideMap();
@@ -330,9 +330,41 @@ for (const signup of [true, false]) {
   const bad = JSON.parse(JSON.stringify(f.kerckhoffs.fix).replaceAll('org_files.org_id', 'org_id'));
   apply(d, [bad]);
   ok('fix test: a fix with the outer column bare leaves k02e reported, so the fix test would fail it', fps(scan(d, { only: PCHECKS })).includes(f.fingerprint));
-  let threw = false;
-  try { apply(d, [{ edits: [{ file: 'kerckhoffs.brief.json', line: 1, column: 1, length: 5, replace: '' }, { file: 'kerckhoffs.brief.json', line: 1, column: 3, length: 1, replace: '' }] }]); } catch { threw = true; }
-  ok('fix test: overlapping edits are refused, not applied in some order', threw);
+  const refused = (fix) => { try { apply(d, [fix]); return null; } catch (e) { return e.message; } };
+  const overlap = refused({ kind: 'auto', edits: [{ file: 'kerckhoffs.brief.json', line: 1, column: 1, length: 5, replace: '' }, { file: 'kerckhoffs.brief.json', line: 1, column: 3, length: 1, replace: '' }] });
+  ok('fix test: overlapping edits are refused, not applied in some order', /overlapping/.test(overlap ?? ''), overlap ?? 'applied');
+  const guided = refused({ kind: 'guided', locations: [{ file: 'kerckhoffs.brief.json' }], note: 'x' });
+  ok('fix test: a guided fix is never applied', /guided/.test(guided ?? ''), guided ?? 'applied');
+  const output = refused({ kind: 'auto', edits: [{ file: 'dist/assets/app.js', line: 1, column: 1, length: 0, replace: '' }] });
+  ok('fix test: an edit to build output is refused', /build output/.test(output ?? ''), output ?? 'applied');
+}
+{
+  // Ground rule 7's control: an auto rename while client code still reads
+  // the old name leaves the app broken, and the fix test must say so.
+  const { apply } = await import('../lib/fix.js');
+  const { autoProblems } = await import('./fix-test.js');
+  const P11 = 'secret-public-prefix';
+  const d = copy(P11, 'rename-breaks');
+  const before = scan(d, { only: [P11] });
+  const f = before.findings.find((x) => x.kerckhoffs.variable === 'VITE_JWT_SECRET');
+  ok('fix test: k11b is an auto rename while no code reads it', f?.kerckhoffs.fix.kind === 'auto');
+  writeFileSync(join(d, 'src', 'session.js'), 'export const secret = import.meta.env.VITE_JWT_SECRET;\n');
+  apply(d, [f.kerckhoffs.fix]);
+  const problems = autoProblems(d, f, before, [P11]);
+  ok('fix test: an auto rename while a client file still reads the old name fails the test', problems.some((p) => /broken: src\/session\.js:1/.test(p)), problems.join('; ') || 'passed');
+  const fresh = copy(P11, 'rename-guided');
+  writeFileSync(join(fresh, 'src', 'session.js'), 'export const secret = import.meta.env.VITE_JWT_SECRET;\n');
+  const g = scan(fresh, { only: [P11] }).findings.find((x) => x.kerckhoffs.variable === 'VITE_JWT_SECRET');
+  ok('fix test: with a client read, k11b becomes guided and lists the read', g?.kerckhoffs.fix.kind === 'guided' && g.kerckhoffs.fix.locations.some((l) => l.file === 'src/session.js' && l.line === 1));
+}
+{
+  // A guided fix that leaves out a reference fails the completeness check.
+  const { guidedProblems } = await import('./fix-test.js');
+  const d = copy('secret-in-bundle', 'guided-incomplete');
+  const f = scan(d, { only: ['secret-in-bundle'] }).findings.find((x) => x.where.locations[0].file.startsWith('frameworks/next/'));
+  ok('fix test: k10f\'s guided fix is complete as the check writes it', guidedProblems(d, f).length === 0, guidedProblems(d, f).join('; '));
+  f.kerckhoffs.fix.locations = f.kerckhoffs.fix.locations.filter((l) => l.file !== 'frameworks/next/app/admin/page.js');
+  ok('fix test: a guided fix missing one reference (process.env[...] in app/admin/page.js) fails', guidedProblems(d, f).some((p) => /app\/admin\/page\.js:2/.test(p)));
 }
 
 // ---- k11 ----
@@ -350,6 +382,17 @@ const P = 'secret-public-prefix';
   ok('prefix: a secret value under a publishable name is reported (value beats name)', fps(scan(d, { only: [P] })).includes(`${P}|.env#VITE_STRIPE_PUBLISHABLE_KEY`));
 }
 {
+  // A legacy service_role JWT under a name that does not say so: caught by
+  // its role claim, described without a prefix it does not have.
+  const d = copy(P, 'jwt-by-value');
+  const jwt = fixtureJwt('service_role');
+  appendFileSync(join(d, '.env'), `VITE_SUPABASE_KEY=${jwt}\n`);
+  let r = null;
+  try { r = scan(d, { only: [P] }); } catch (e) { ok('prefix: a service_role JWT by value does not stop the scan', false, e.message); }
+  const f = r?.findings.find((x) => x.kerckhoffs.variable === 'VITE_SUPABASE_KEY');
+  ok('prefix: a service_role JWT under VITE_SUPABASE_KEY is reported by value, by its role claim', f?.kerckhoffs.basis === 'value' && f.kerckhoffs.secret.role === 'service_role' && !JSON.stringify(r).includes(jwt));
+}
+{
   const d = copy(P, 'env-prefix-var');
   writeFileSync(join(d, 'frameworks/vite-env-prefix/vite.config.js'), 'const p = "APP_";\nexport default { envPrefix: p };\n');
   const r = scan(d, { only: [P] });
@@ -360,14 +403,14 @@ const P = 'secret-public-prefix';
 {
   const s = spec(B);
   const v = report(B, 'vulnerable');
-  v.findings = v.findings.filter((f) => !f.fingerprint.includes('src/lib/stripe.js'));
+  v.findings = v.findings.filter((f) => !f.where.locations.some((l) => l.file === 'src/lib/stripe.js'));
   const r = score(s, { planted: v, clean: report(B, 'clean') });
   ok('scorer: a dropped finding is missed', r.missed.join() === 'k10a', `missed ${r.missed}`);
 }
 {
   const s = spec(B);
   const v = report(B, 'vulnerable');
-  const f = v.findings.find((x) => x.fingerprint.includes('src/lib/stripe.js'));
+  const f = v.findings.find((x) => x.where.locations.some((l) => l.file === 'src/lib/stripe.js'));
   f.where.locations = f.where.locations.slice(0, 1);
   const r = score(s, { planted: v, clean: report(B, 'clean') });
   ok('scorer: the bundle place alone, without the original source, does not catch', r.missed.includes('k10a'));
