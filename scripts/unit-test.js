@@ -94,6 +94,9 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('config.toml: quoted table and key names', cfg('["api"]\n"schemas" = ["y"]') === '{"schemas":["y"],"signup":true}');
   ok('config.toml: an inline table that may set the key throws (a gap, not a default)', cfg('api = { schemas = ["z"] }') === 'throws');
   ok('config.toml: auth.email.enable_signup is another key', cfg('[auth]\nenable_signup = false\n[auth.email]\nenable_signup = true') === '{"schemas":["public","storage","graphql_public"],"signup":false}');
+  ok('config.toml: a header-like line inside another key\'s multi-line string is not a header', cfg('[api]\nnote = """\n[db]\n"""\nschemas = ["q"]') === '{"schemas":["q"],"signup":true}');
+  ok('config.toml: a quoted key with escapes that may be ours throws', cfg('[api]\n"sch\\u0065mas" = ["r"]') === 'throws');
+  ok('config.toml: a header-like line inside another key\'s multi-line array is not a header', cfg('[api]\nx = [\n[1],\n]\nschemas = ["s"]') === '{"schemas":["s"],"signup":true}');
   ok('config.toml: defaults when the keys are absent', JSON.stringify(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
 }
 {
