@@ -246,7 +246,12 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   }
   {
     const { riskyRegex } = await import('../lib/firebase-eval.js');
-    ok('eval: a repeated group, a back-reference or many repeats is not run', riskyRegex('(a+)+$') && riskyRegex('(a|aa)*') && riskyRegex('(x)\\1') && riskyRegex('.*.*.*.*x') && !riskyRegex('.*@example[.]com') && !riskyRegex('[a-z]+_(draft|final)'));
+    ok('eval: a repeated group, a back-reference or many repeats of any kind is not run', riskyRegex('(a+)+$') && riskyRegex('(a|aa)*') && riskyRegex('(x)\\1') && riskyRegex('.*.*.*.*x') && riskyRegex('a{0,200}a{0,200}a{0,200}a{0,200}b') && riskyRegex('a?a?a?a?a') && !riskyRegex('.*@example[.]com') && !riskyRegex('[a-z]+_(draft|final)'));
+    const t1 = Date.now();
+    const doubling = Array.from({ length: 40 }, (_, i) => `let s${i + 1} = s${i} + s${i};`).join(' ');
+    const grow = parseRules(`service cloud.firestore { match /a { function f(s0) { ${doubling} return s40.size() > 0 && [s40].hasAny([s40]); } allow read: if f('ab'); } }`).services[0].body.matches[0];
+    const g = decide(grow.body.allows[0].cond, probe(), [new Map(grow.body.functions.map((x) => [x.name, x]))]);
+    ok('eval: a string doubled by let 40 times stops at the size limit, as unknown, quickly', g.verdict === 'unknown' && /too large/.test(g.why) && Date.now() - t1 < 1000, `${g.verdict}: ${g.why} in ${Date.now() - t1} ms`);
     const t0 = Date.now();
     ok('eval: such a pattern on a string built to make it backtrack is unknown, quickly', v(`'${'a'.repeat(40)}!'.matches('(a+)+')`) === 'unknown' && Date.now() - t0 < 1000);
     ok('eval: any pattern on a string over 256 characters is unknown', v(`'${'a'.repeat(300)}'.matches('a*')`) === 'unknown');
