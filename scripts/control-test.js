@@ -445,6 +445,12 @@ const P = 'secret-public-prefix';
   writeFileSync(join(d, MAP), `{"version":3,"sources":["src/a.js"],"sourcesContent":["${KEYS_SK}"`);
   const bundleKeys = plantedOf(B).filter((fp) => fp.startsWith(`${B}|`) && !fp.includes('.map'));
   isolated('a served source map that is not JSON', scanOrCrash(d, spec(B).checks), MAP, bundleKeys);
+  // A parser's message quotes the text around the fault; none of it, quoted
+  // or not, long or short, reaches the report.
+  d = copy(B, 'iso-map-quote');
+  writeFileSync(join(d, MAP), '{"version":3, zq7Leak, "sources":[]}');
+  const quoted = scanOrCrash(d, spec(B).checks);
+  ok('isolation: nothing a parser quotes from a broken file reaches the reason', quoted.status === 'partial' && quoted.reason.includes(`${MAP}: not read`) && !quoted.reason.includes('zq7Leak') && !quoted.reason.includes('version'), quoted.reason);
   d = copy(B, 'iso-bundle-mode');
   chmodSync(join(d, BUNDLE), 0o000);
   const bundleMode = scanOrCrash(d, spec(B).checks);
