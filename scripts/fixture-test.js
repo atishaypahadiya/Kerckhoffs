@@ -5,8 +5,9 @@
 //
 //   1. fixtures/make.js --check: every pair and defects.json match the table.
 //   2. For each check, both twins are copied to dist/fixtures/<check>/work/,
-//      and only there are package.fixture.json files renamed to package.json.
-//      Nothing is installed.
+//      and only there are package.fixture.json files renamed to package.json
+//      and JWT placeholders replaced with JWTs make.js signs. Nothing is
+//      installed, and nothing JWT-shaped may be in the tracked fixtures.
 //   3. Each copy is scanned with that check alone; the report/1 is written to
 //      dist/fixtures/<check>/<twin>/report.json and validated, with each
 //      finding's kerckhoffs extension, and searched for the fixtures' fake
@@ -17,18 +18,19 @@
 // Usage: node scripts/fixture-test.js      exit 0 only when everything passes
 
 import { readFileSync, writeFileSync, cpSync, rmSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scan } from '../bin/kerckhoffs.js';
 import { write, check } from '../core/report.js';
 import { validate } from '../core/schema.js';
 import { score, format, passed } from '../core/fixture-score.js';
-import { diff, CHECKS } from '../fixtures/make.js';
+import { diff, CHECKS, materialize } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'fixtures');
 const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
 const extensionSchema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+const JWT_SHAPED = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./;
 const RENAME = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json' };
 
 function copyTwin(name, twin) {
@@ -38,6 +40,15 @@ function copyTwin(name, twin) {
   for (const e of readdirSync(to, { recursive: true, withFileTypes: true })) {
     if (e.isFile() && RENAME[e.name]) renameSync(join(e.parentPath, e.name), join(e.parentPath, RENAME[e.name]));
   }
+  materialize(to);
+}
+
+// Tracked fixture files that hold anything JWT-shaped (PLAN.md, Secrets).
+function jwtShaped(name) {
+  const dir = join(ROOT, 'fixtures', name);
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && JWT_SHAPED.test(readFileSync(join(e.parentPath, e.name), 'utf8')))
+    .map((e) => `fixtures/${name}/${relative(dir, join(e.parentPath, e.name))} holds something JWT-shaped; only placeholders may be committed`);
 }
 
 function problemsOf(r, label) {
@@ -46,6 +57,7 @@ function problemsOf(r, label) {
     if (f.kerckhoffs) out.push(...validate(extensionSchema, f.kerckhoffs).map((e) => `${label}: ${f.fingerprint}: kerckhoffs extension: ${e}`));
   }
   if (JSON.stringify(r).includes(MARK)) out.push(`${label}: the report contains a fixture value (${MARK}); no report may carry a secret's value`);
+  if (JWT_SHAPED.test(JSON.stringify(r))) out.push(`${label}: the report contains a JWT; no report may carry a key's value`);
   return out;
 }
 
@@ -53,12 +65,12 @@ function problemsOf(r, label) {
 function runCheck(name) {
   const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', name, 'defects.json'), 'utf8'));
   const reports = {};
-  const problems = [];
+  const problems = jwtShaped(name);
   for (const twin of ['vulnerable', 'clean']) {
     copyTwin(name, twin);
     const prev = process.cwd();
     process.chdir(join(OUT, name, 'work'));
-    try { reports[twin] = scan(twin, { only: [name] }); } finally { process.chdir(prev); }
+    try { reports[twin] = scan(twin, { only: spec.checks ?? [name] }); } finally { process.chdir(prev); }
     write(join(OUT, name, twin, 'report.json'), reports[twin]);
     problems.push(...problemsOf(reports[twin], `${name}/${twin}`));
   }

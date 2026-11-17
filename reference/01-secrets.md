@@ -8,6 +8,8 @@ Maps to: CWE-798, CWE-540 · A07:2025, A01:2025 · ASVS 13.3.1 (L2)
 
 No secret may appear in any file served to the browser: JavaScript bundles, source maps, HTML, JSON fetched at load, or inlined environment values. Check the built output, not only the source, because build tools inline values that never appear as literals in source.
 
+What is served depends on the framework, and the check reads only that: Vite's `dist` (only `dist/client` when the SSR layout splits client and server) [S46][S47]; Next.js's `.next/static`, never the rest of `.next`, and `out` for a static export [S48][S49]; Create React App's `build` [S50]; Astro's `dist`, or `dist/client` beside `dist/server` [S51]; SvelteKit's client output and its adapters' client directories [S52]. The same secret in server output is not a finding.
+
 *Why:* ASVS states that secrets "must not be included in application source code or included in build artifacts" [S2]. Anything sent to a browser can be read by anyone who loads the page. This is a Level 2 requirement held at MUST here because secrets in served JavaScript have been found across thousands of deployed apps of the kind KERCKHOFFS checks, including database keys that bypass row-level security [E10][E11][E18].
 
 ### SEC-02 · Never give a secret a public prefix

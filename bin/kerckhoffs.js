@@ -11,11 +11,14 @@ import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:pat
 import { fileURLToPath } from 'node:url';
 import { report, write } from '../core/report.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
+import * as secretInBundle from '../checks/secret-in-bundle.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
-export const CHECKS = [secretPublicPrefix];
+// Each module runs one or more checks: CHECKS when it has several, else CHECK.
+export const CHECKS = [secretInBundle, secretPublicPrefix];
+const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
 // directory, so a report never carries the owner's home directory.
@@ -33,10 +36,10 @@ export function scan(dir, { started = new Date(), only = null } = {}) {
   }
   const findings = [];
   const run = { checks: {} };
-  for (const c of only ? CHECKS.filter((x) => only.includes(x.CHECK)) : CHECKS) {
+  for (const c of only ? CHECKS.filter((x) => namesOf(x).some((n) => only.includes(n))) : CHECKS) {
     const r = c.run(root);
-    findings.push(...r.findings);
-    run.checks[c.CHECK] = r.run;
+    findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
+    run.checks[namesOf(c).join('+')] = r.run;
   }
   return report({ ...base, findings, run });
 }

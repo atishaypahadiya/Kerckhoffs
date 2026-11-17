@@ -6,20 +6,24 @@
 // specialist's extension, and imports nothing from a specialist.
 //
 // spec:
-//   defects: [{ id, check, where: { file, line?, symbol? }, severity?, title? }]
-//   decoys:  [{ id, where: { file, line?, symbol? }, title? }]   in both twins;
-//            reporting one is a false positive, named by the decoy's id.
+//   defects: [{ id, check, where, severity?, title? }]
+//   decoys:  [{ id, where, title? }]   in both twins; reporting one is a
+//            false positive, named by the decoy's id.
+//   where is { file, line?, column?, symbol? }, or a list of them when the
+//   finding must name several places (a place in built output and the
+//   original source a source map leads back to).
 //
-// A finding catches a defect when its check is the defect's, one of its
-// where.locations names the defect's file (and line and symbol, where the
-// defect gives them), and its severity is the defect's, where given.
+// A finding catches a defect when its check is the defect's, its
+// where.locations name every place the defect lists (file, and line, column
+// and symbol where given), and its severity is the defect's, where given.
 // Precision counts every finding on the clean twin, and every finding on the
 // planted twin that catches no defect, as a false positive.
 
 const at = (loc, w) => loc.file === w.file
   && (w.line === undefined || loc.line === w.line)
+  && (w.column === undefined || loc.column === w.column)
   && (w.symbol === undefined || loc.symbol === w.symbol);
-const names = (f, w) => (f.where?.locations ?? []).some((loc) => at(loc, w));
+const names = (f, where) => [where].flat().every((w) => (f.where?.locations ?? []).some((loc) => at(loc, w)));
 const catches = (f, d) => f.check === d.check && names(f, d.where) && (!d.severity || f.severity === d.severity);
 
 // A report that did not run every check cannot vouch for a clean result.

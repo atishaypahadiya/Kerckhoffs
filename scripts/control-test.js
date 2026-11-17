@@ -1,0 +1,179 @@
+// Negative controls: a passing fixture test means something only if the same
+// test fails when the detector, the source maps or the scorer are wrong. Each
+// control mutates a copy of a fixture (under dist/control/) or a report and
+// checks that the result fails in the expected way.
+//
+// Usage: node scripts/control-test.js      exit 0 only when every control
+//        behaves as expected (runs scripts/fixture-test.js first)
+
+import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { run as fixtureTest } from './fixture-test.js';
+import { scan } from '../bin/kerckhoffs.js';
+import { score, passed } from '../core/fixture-score.js';
+import { finding } from '../core/finding.js';
+import { decodeVlq } from '../lib/sourcemap.js';
+import { fixtureJwt } from '../fixtures/make.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = join(ROOT, 'dist', 'control');
+let failed = 0;
+const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
+const spec = (check) => JSON.parse(readFileSync(join(ROOT, 'fixtures', check, 'defects.json'), 'utf8'));
+const report = (check, twin) => JSON.parse(readFileSync(join(ROOT, 'dist', 'fixtures', check, twin, 'report.json'), 'utf8'));
+const fps = (r) => r.findings.map((f) => f.fingerprint);
+
+// A copy of a twin as the fixture test scanned it (renamed manifests, JWTs
+// in place), or as it is tracked (`tracked: true`).
+function copy(check, name, { tracked = false, twin = 'vulnerable' } = {}) {
+  const to = join(OUT, check, name);
+  rmSync(to, { recursive: true, force: true });
+  cpSync(tracked ? join(ROOT, 'fixtures', check, twin) : join(ROOT, 'dist', 'fixtures', check, 'work', twin), to, { recursive: true });
+  if (tracked) for (const e of readdirSync(to, { recursive: true, withFileTypes: true })) if (e.isFile() && e.name === 'package.fixture.json') renameSync(join(e.parentPath, e.name), join(e.parentPath, 'package.json'));
+  return to;
+}
+const scored = (check, dir) => {
+  const s = spec(check);
+  return score(s, { planted: scan(dir, { only: s.checks }), clean: report(check, 'clean') });
+};
+
+// A tiny Base64 VLQ encoder, a third one, for mutating maps.
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const vlq = (n) => { let v = n < 0 ? ((-n) << 1) | 1 : n << 1; let o = ''; do { let d = v & 31; v >>>= 5; if (v) d |= 32; o += B64[d]; } while (v); return o; };
+
+const fixtures = fixtureTest();
+ok('the fixture test itself passes before any control', fixtures.checks.every(passed) && !fixtures.problems.length && fixtures.checks.every((c) => !c.problems.length));
+
+// ---- secret-in-bundle: source maps ----
+const B = 'secret-in-bundle';
+const MAP = 'dist/assets/app-3f9a1c2e.js.map';
+const BUNDLE = 'dist/assets/app-3f9a1c2e.js';
+{
+  const d = copy(B, 'map-line-shift');
+  const p = join(d, MAP);
+  const m = JSON.parse(readFileSync(p, 'utf8'));
+  const [first, ...rest] = m.mappings.split(',');
+  const f = decodeVlq(first);
+  f[2] += 1; // every original line after it moves down one: deltas carry
+  m.mappings = [f.map(vlq).join(''), ...rest].join(',');
+  writeFileSync(p, JSON.stringify(m));
+  const r = scored(B, d);
+  ok('map: original lines off by one fail the test', !passed(r) && ['k10a', 'k10b', 'k10c'].every((id) => r.missed.includes(id)), `missed ${r.missed}`);
+}
+{
+  const d = copy(B, 'map-sources-reversed');
+  const p = join(d, MAP);
+  const m = JSON.parse(readFileSync(p, 'utf8'));
+  m.sources.reverse();
+  writeFileSync(p, JSON.stringify(m));
+  const r = scored(B, d);
+  ok('map: sources in the wrong order fail the test', !passed(r) && r.missed.includes('k10a'), `missed ${r.missed}`);
+}
+{
+  const d = copy(B, 'map-removed');
+  unlinkSync(join(d, MAP));
+  const r = scored(B, d);
+  ok('map: without the map, the mapped defects are missed', !passed(r) && ['k10a', 'k10b', 'k10c', 'k10d'].every((id) => r.missed.includes(id)), `missed ${r.missed}`);
+}
+{
+  const d = copy(B, 'map-inline');
+  const map = readFileSync(join(d, MAP));
+  unlinkSync(join(d, MAP));
+  const p = join(d, BUNDLE);
+  writeFileSync(p, readFileSync(p, 'utf8').replace(/sourceMappingURL=\S+/, `sourceMappingURL=data:application/json;charset=utf-8;base64,${map.toString('base64')}`));
+  const r = scored(B, d);
+  ok('map: an inline data-URL map still leads back to the source', r.missed.join() === 'k10d', `missed ${r.missed}`);
+}
+
+// ---- secret-in-bundle: what is served ----
+{
+  const d = copy(B, 'server-output-served');
+  mkdirSync(join(d, 'frameworks/next/.next/static/chunks/leak'), { recursive: true });
+  copyFileSync(join(d, 'frameworks/next/.next/server/app/page.js'), join(d, 'frameworks/next/.next/static/chunks/leak/page.js'));
+  const r = scan(d, { only: spec(B).checks });
+  const n = fps(r).filter((x) => x.includes('.next/static/chunks/leak/')).length;
+  ok('scope: the server decoy, copied into .next/static, is reported', n === 3, `${n} findings`);
+}
+{
+  const d = copy(B, 'vite-server-dir');
+  mkdirSync(join(d, 'dist/server'), { recursive: true });
+  mkdirSync(join(d, 'dist/other'), { recursive: true });
+  copyFileSync(join(d, 'server/admin.js'), join(d, 'dist/server/admin.js'));
+  copyFileSync(join(d, 'server/admin.js'), join(d, 'dist/other/admin.js'));
+  const r = scan(d, { only: spec(B).checks });
+  ok("scope: Vite's dist/server is skipped, any other dist/ folder is read", !fps(r).some((x) => x.includes('dist/server/')) && fps(r).some((x) => x.includes('dist/other/')));
+}
+{
+  const d = copy(B, 'no-next-manifest');
+  unlinkSync(join(d, 'frameworks/next/package.json'));
+  const r = scan(d, { only: spec(B).checks });
+  ok('scope: without its manifest, the Next.js app is not read', !fps(r).some((x) => x.includes('frameworks/next/')));
+}
+{
+  const d = copy(B, 'tracked-placeholders', { tracked: true });
+  const r = scored(B, d);
+  ok('jwt: the tracked fixture, with placeholders only, has no JWT to find', ['k10c', 'k10i'].every((id) => r.missed.includes(id)), `missed ${r.missed}`);
+}
+
+// ---- k11 ----
+const P = 'secret-public-prefix';
+{
+  const d = copy(P, 'no-next');
+  unlinkSync(join(d, 'frameworks/next/package.json'));
+  const r = scan(d, { only: [P] });
+  ok('prefix: without the Next.js manifest, nothing in that app is reported', !fps(r).some((x) => x.includes('frameworks/next/')));
+}
+{
+  const d = copy(P, 'pk-to-sk');
+  const p = join(d, '.env');
+  writeFileSync(p, readFileSync(p, 'utf8').replace('VITE_STRIPE_PUBLISHABLE_KEY=pk_test_', 'VITE_STRIPE_PUBLISHABLE_KEY=sk_test_'));
+  ok('prefix: a secret value under a publishable name is reported (value beats name)', fps(scan(d, { only: [P] })).includes(`${P}|.env#VITE_STRIPE_PUBLISHABLE_KEY`));
+}
+{
+  const d = copy(P, 'env-prefix-var');
+  writeFileSync(join(d, 'frameworks/vite-env-prefix/vite.config.js'), 'const p = "APP_";\nexport default { envPrefix: p };\n');
+  const r = scan(d, { only: [P] });
+  ok('prefix: a non-literal envPrefix falls back to VITE_ and says so', fps(r).includes(`${P}|frameworks/vite-env-prefix/.env#VITE_STRIPE_SECRET_KEY`) && JSON.stringify(r).includes('not a literal'));
+}
+
+// ---- scorer ----
+{
+  const s = spec(B);
+  const v = report(B, 'vulnerable');
+  v.findings = v.findings.filter((f) => !f.fingerprint.includes('src/lib/stripe.js'));
+  const r = score(s, { planted: v, clean: report(B, 'clean') });
+  ok('scorer: a dropped finding is missed', r.missed.join() === 'k10a', `missed ${r.missed}`);
+}
+{
+  const s = spec(B);
+  const v = report(B, 'vulnerable');
+  const f = v.findings.find((x) => x.fingerprint.includes('src/lib/stripe.js'));
+  f.where.locations = f.where.locations.slice(0, 1);
+  const r = score(s, { planted: v, clean: report(B, 'clean') });
+  ok('scorer: the bundle place alone, without the original source, does not catch', r.missed.includes('k10a'));
+}
+{
+  const s = spec(B);
+  const c = report(B, 'clean');
+  c.findings.push({ ...report(B, 'vulnerable').findings[0], fingerprint: 'x', where: { locations: [s.decoys.find((x) => x.id === 'x10-07').where] } });
+  const r = score(s, { planted: report(B, 'vulnerable'), clean: c });
+  ok('scorer: a finding on a decoy is a named false positive', !passed(r) && r.decoysReported.join() === 'x10-07');
+}
+{
+  let threw = false;
+  try { score(spec(B), { planted: report(B, 'vulnerable'), clean: { ...report(B, 'clean'), status: 'refused', reason: 'test', findings: [] } }); } catch { threw = true; }
+  ok('scorer: a refused (empty) report cannot be scored as clean', threw);
+}
+
+// ---- leak guard ----
+{
+  const jwt = fixtureJwt('service_role');
+  let msg = '';
+  try { finding({ specialist: 'kerckhoffs', check: 't', severity: 'error', fingerprint: 't|x', message: `key ${jwt}`, floor: 'security', detection: ['static'], where: { locations: [{ file: 'a.js' }] } }, { forbidden: [jwt] }); } catch (e) { msg = e.message; }
+  ok('leak guard: a finding carrying a JWT it read is refused, without echoing it', /secret material/.test(msg) && !msg.includes('eyJ'));
+}
+
+rmSync(OUT, { recursive: true, force: true });
+console.log(failed ? `\n${failed} control(s) did not behave as expected` : '\nevery control behaved as expected');
+process.exit(failed ? 1 : 0);

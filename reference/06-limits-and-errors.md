@@ -47,7 +47,7 @@ Maps to: CWE-489 · A02:2025 · ASVS 13.4.2 (L2)
 
 Run the production build (`NODE_ENV=production`, `next start` not `next dev`, no debug flag in the server). Do not ship source maps publicly unless the source is public.
 
-*Why:* ASVS 13.4.2 [S2]. Development servers show full stack traces and source in the browser.
+*Why:* ASVS 13.4.2 [S2]. Development servers show full stack traces and source in the browser. A source map's `sourcesContent` holds the original source itself [S53]; Next.js keeps browser source maps off in production for that reason [S54], while Create React App writes them by default [S50].
 
 ### ERR-03 · Keep secrets and tokens out of logs
 Strength: SHOULD · Evidence: craft · Applies to: request logging, error reporting, analytics

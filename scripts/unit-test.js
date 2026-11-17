@@ -1,0 +1,71 @@
+// Unit tests for the parts the fixtures cannot pin down alone: the Base64
+// VLQ decoder against known values, and the source-map lookup against
+// Node's own implementation (node:module SourceMap) on every fixture map, so
+// the decoder is checked by code KERCKHOFFS did not write. Also key
+// classification and the hash-free file names fingerprints use.
+//
+// Usage: node scripts/unit-test.js      exit 0 only when everything passes
+
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SourceMap } from 'node:module';
+import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
+import { classify, findKeys } from '../lib/keys.js';
+import { unhashed } from '../checks/secret-in-bundle.js';
+import { fixtureJwt } from '../fixtures/make.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+let failed = 0;
+const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`); };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Base64 VLQ: values from the encoding's definition (5 bits per digit, the
+// 6th bit continues, the lowest bit of the first digit is the sign).
+const VECTORS = { A: [0], C: [1], D: [-1], e: [15], f: [-15], gB: [16], hB: [-16], '2H': [123], AAAA: [0, 0, 0, 0], AACA: [0, 0, 1, 0], 'gBACA': [16, 0, 1, 0] };
+for (const [text, want] of Object.entries(VECTORS)) ok(`vlq ${text}`, same(decodeVlq(text), want), `got ${decodeVlq(text)}`);
+let threw = false; try { decodeVlq('g'); } catch { threw = true; }
+ok('vlq: a number cut off mid-way is an error', threw);
+
+// Source-map lookups against node:module SourceMap, at every column of every
+// fixture bundle's first line.
+const maps = readdirSync(join(ROOT, 'fixtures'), { recursive: true }).filter((f) => f.endsWith('.js.map'));
+ok('fixture maps found', maps.length > 0, `${maps.length}`);
+for (const f of maps) {
+  const json = readFileSync(join(ROOT, 'fixtures', f), 'utf8');
+  const ours = parse(json);
+  const node = new SourceMap(JSON.parse(json));
+  const width = readFileSync(join(ROOT, 'fixtures', f.replace(/\.map$/, '')), 'utf8').split('\n')[0].length;
+  let compared = 0;
+  let differ = 0;
+  let mapped = 0;
+  for (let col = 0; col < width; col++) {
+    const a = originalPosition(ours, 0, col);
+    const e = node.findEntry(0, col);
+    const b = e && e.originalSource !== undefined ? { source: e.originalSource, line: e.originalLine, column: e.originalColumn } : null;
+    // Node resolves source names to URLs; compare by the name's tail.
+    const match = (!a && !b) || (a && b && b.source.endsWith(a.source.replace(/^(\.\.\/)+/, '')) && a.line === b.line && a.column === b.column);
+    compared++;
+    if (a && b) mapped++;
+    if (!match) differ++;
+  }
+  ok(`lookup matches node:module on ${relative(ROOT, join(ROOT, 'fixtures', f))}`, differ === 0 && mapped > compared / 2, `${compared} columns, ${mapped} mapped by both, ${differ} differ`);
+}
+
+// Keys.
+ok('classify: Stripe secret', classify('sk_live_x')?.kind === 'secret key' && classify('sk_live_x').public === false);
+ok('classify: Stripe publishable is public', classify('pk_test_x')?.public === true);
+ok('classify: service_role JWT by role claim', classify(fixtureJwt('service_role'))?.role === 'service_role' && classify(fixtureJwt('service_role')).public === false);
+ok('classify: anon JWT is public', classify(fixtureJwt('anon'))?.public === true);
+ok('classify: a JWT with another role is not a key', classify(fixtureJwt('authenticated')) === null);
+ok('classify: not a JWT payload', classify('eyJhbGciOiJub25lIn0.eyJub3QganNvbg.x') === null);
+ok('findKeys: risk_test_level is not sk_test_', findKeys('var risk_test_level=3').length === 0);
+ok('findKeys: a key after a quote is found', findKeys('a="sk_test_abc"').length === 1);
+ok('findKeys: never returns more than it matched', findKeys(`x=${fixtureJwt('service_role')};`)[0]?.length === fixtureJwt('service_role').length);
+
+// Hash-free names.
+const U = { 'dist/assets/app-3f9a1c2e.js': 'dist/assets/app-*.js', 'dist/assets/app-3f9a1c2e.js.map': 'dist/assets/app-*.js.map', 'build/static/js/main.4d5e6f7a.js': 'build/static/js/main.*.js', '_astro/checkout.B1c2D3e4.js': '_astro/checkout.*.js', 'nodes/2.Ab12Cd34.js': 'nodes/2.*.js', 'dist/assets/checkout-flow.js': 'dist/assets/checkout-flow.js', 'dist/index.html': 'dist/index.html' };
+for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, unhashed(a));
+
+console.log(failed ? `\n${failed} failed` : '\nall passed');
+process.exit(failed ? 1 : 0);

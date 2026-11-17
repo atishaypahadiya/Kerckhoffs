@@ -18,7 +18,8 @@
 // the fixture test copies the twins to dist/ and renames them there.
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
-import { join, dirname, relative, sep } from 'node:path';
+import { join, dirname, relative, sep, posix } from 'node:path';
+import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -123,18 +124,304 @@ const PUBLIC_PREFIX_APPS = [
   },
 ];
 
+// secret-in-bundle (k10) and source-map-sources. A fake built tree written
+// directly: minified bundles, with source maps whose mappings are generated
+// here, and server output holding the same secrets as decoys.
+
+// Legacy Supabase JWTs (PLAN.md, Secrets): signed here, HS256, with a secret
+// marked as a fixture's. Tracked files hold a placeholder of exactly the
+// JWT's length; materialize() swaps the JWT in only in the untracked copy
+// under dist/, so nothing JWT-shaped is committed and every column in the
+// source maps stays right.
+const JWT_SIGNING_SECRET = `${MARK}_jwt_signing_secret`;
+const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+export function fixtureJwt(role) {
+  const head = b64u({ alg: 'HS256', typ: 'JWT' });
+  const body = b64u({ iss: 'kerckhoffs-fixtures', role });
+  return `${head}.${body}.${createHmac('sha256', JWT_SIGNING_SECRET).update(`${head}.${body}`).digest('base64url')}`;
+}
+const JWT_ROLES = ['service_role', 'anon'];
+export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCase()}_`.padEnd(fixtureJwt(role).length, 'X');
+
+// Replaces every JWT placeholder under dir with the signed JWT. Returns the
+// number replaced.
+export function materialize(dir) {
+  let n = 0;
+  for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const p = join(e.parentPath, e.name);
+    let text = readFileSync(p, 'utf8');
+    let changed = false;
+    for (const role of JWT_ROLES) {
+      const ph = jwtPlaceholder(role);
+      if (!text.includes(ph)) continue;
+      n += text.split(ph).length - 1;
+      text = text.split(ph).join(fixtureJwt(role));
+      changed = true;
+    }
+    if (changed) writeFileSync(p, text);
+  }
+  return n;
+}
+
+// Base64 VLQ, written here independently of lib/sourcemap.js, so the test
+// checks the decoder against a separate encoder.
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function vlq(n) {
+  let v = n < 0 ? ((-n) << 1) | 1 : n << 1;
+  let out = '';
+  do {
+    let digit = v & 31;
+    v >>>= 5;
+    if (v > 0) digit |= 32;
+    out += B64[digit];
+  } while (v > 0);
+  return out;
+}
+
+const KEY = {
+  sk: `sk_test_${MARK}`,
+  rk: `rk_test_${MARK}`,
+  pk: `pk_test_${MARK}`,
+  sbSecret: `sb_secret_${MARK}`,
+  sbPublishable: `sb_publishable_${MARK}`,
+  serviceRole: jwtPlaceholder('service_role'),
+  anon: jwtPlaceholder('anon'),
+};
+const both = (v) => ({ vulnerable: v, clean: v });
+const twinOf = (v, twin) => (typeof v === 'string' ? v : v[twin]);
+
+// The original sources of the root app. Client code: Vite inlines every
+// import.meta.env value it reads.
+const SHOP_SOURCES = {
+  'src/main.js': both(`import { checkoutKey, publishableKey } from './lib/stripe.js';
+import * as supabase from './lib/supabase.js';
+
+const risk_test_level = 3;
+export function start() {
+  return { checkoutKey, publishableKey, supabase, risk_test_level };
+}
+`),
+  'src/lib/stripe.js': {
+    vulnerable: `// Client code: Vite inlines every import.meta.env value read here.
+export const publishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
+export const checkoutKey = import.meta.env.VITE_STRIPE_SECRET_KEY;
+`,
+    clean: `// Client code: Vite inlines every import.meta.env value read here.
+export const publishableKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
+export const checkoutKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY;
+`,
+  },
+  'src/lib/supabase.js': {
+    vulnerable: `// Client code: Vite inlines every import.meta.env value read here.
+export const url = import.meta.env.VITE_SUPABASE_URL;
+export const publicKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+export const legacyAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+export const adminKey = import.meta.env.VITE_SUPABASE_SECRET_KEY;
+export const legacyKey = import.meta.env.VITE_SUPABASE_SERVICE_ROLE_KEY;
+`,
+    clean: `// Client code: Vite inlines every import.meta.env value read here.
+export const url = import.meta.env.VITE_SUPABASE_URL;
+export const publicKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+export const legacyAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+export const adminKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+export const legacyKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+`,
+  },
+};
+
+const STRIPE = 'src/lib/stripe.js';
+const SUPA = 'src/lib/supabase.js';
+const MAIN = 'src/main.js';
+
+// Each app: a directory, its manifest, original sources, static files (some
+// of them server output holding the same secrets, as decoys), and bundles. A
+// bundle is pieces of minified code; a piece with `key` is a key between pre
+// and post. A piece with src and at maps, in the source map, to where `at`
+// first occurs in that source. Decoy keys come before planted ones, so a
+// decoy has the same column in both twins.
+const BUNDLE_APPS = [
+  {
+    dir: '', name: 'kerckhoffs-fixture-shop', deps: { vite: '^7.0.0' },
+    sources: SHOP_SOURCES,
+    files: {
+      'dist/index.html': both(`<!doctype html>
+<html>
+  <head>
+    <script>window.__CONFIG__={stripe:"${KEY.pk}"}</script>
+    <script type="module" src="/assets/app-3f9a1c2e.js"></script>
+  </head>
+  <body><div id="app"></div></body>
+</html>
+`),
+      'dist/assets/app-3f9a1c2e.css': both('body{margin:0}\n'),
+      'server/admin.js': both(`// Server code, never bundled for the browser.\nexport const stripeSecretKey = '${KEY.sk}';\n`),
+    },
+    fileDecoys: [
+      { decoy: 'x10-05', title: 'A Stripe publishable key inlined into served HTML', where: { file: 'dist/index.html', line: 4 } },
+      { decoy: 'x10-06', title: 'A secret in server source, which is not build output', where: { file: 'server/admin.js', line: 2 } },
+    ],
+    bundles: [{
+      path: 'dist/assets/app-3f9a1c2e.js',
+      map: { sourcesContent: { vulnerable: true, clean: false }, planted: 'k10d', title: 'A served source map embedding the original source', severity: 'warning' },
+      pieces: [
+        { code: 'var ', src: STRIPE, at: 'export const publishableKey' },
+        { pre: 'p="', key: both(KEY.pk), post: '",', src: STRIPE, at: 'publishableKey =', decoy: 'x10-01', title: 'A Stripe publishable key in the bundle' },
+        { code: 'u="http://127.0.0.1:54321",', src: SUPA, at: 'url =' },
+        { pre: 'k="', key: both(KEY.sbPublishable), post: '",', src: SUPA, at: 'publicKey =', decoy: 'x10-02', title: 'A Supabase publishable key in the bundle' },
+        { pre: 'a="', key: both(KEY.anon), post: '",', src: SUPA, at: 'legacyAnonKey =', decoy: 'x10-03', title: 'A Supabase anon JWT in the bundle' },
+        { code: 'risk_test_level=3,', src: MAIN, at: 'risk_test_level', decoy: 'x10-04', title: 'An identifier with sk_test_ inside it (risk_test_level)' },
+        { pre: 's="', key: { vulnerable: KEY.sk, clean: KEY.pk }, post: '",', src: STRIPE, at: 'checkoutKey =', planted: 'k10a', title: 'A Stripe secret key in a Vite bundle, mapped to its source' },
+        { pre: 'd="', key: { vulnerable: KEY.sbSecret, clean: KEY.sbPublishable }, post: '",', src: SUPA, at: 'adminKey =', planted: 'k10b', title: 'A Supabase secret key in a Vite bundle, mapped to its source' },
+        { pre: 'l="', key: { vulnerable: KEY.serviceRole, clean: KEY.anon }, post: '";', src: SUPA, at: 'legacyKey =', planted: 'k10c', title: 'A Supabase service_role JWT in a Vite bundle, mapped to its source' },
+        { code: 'function t(){return{checkoutKey:s,publishableKey:p,supabase:{url:u,publicKey:k,legacyAnonKey:a,adminKey:d,legacyKey:l},risk_test_level}}export{t as start};', src: MAIN, at: 'export function start' },
+      ],
+    }],
+  },
+  {
+    dir: 'frameworks/vite-ssr', name: 'fixture-vite-ssr', deps: { vite: '^7.0.0' },
+    files: {
+      'dist/client/index.html': both('<!doctype html>\n<script type="module" src="/assets/entry-client-8c1d2e3f.js"></script>\n'),
+      'dist/server/entry-server.js': both(`const s="${KEY.sk}",d="${KEY.sbSecret}",l="${KEY.serviceRole}";export{s,d,l};\n`),
+    },
+    fileDecoys: [{ decoy: 'x10-07', title: "The same secrets in Vite's server build (dist/server)", where: { file: 'dist/server/entry-server.js', line: 1 } }],
+    bundles: [{ path: 'dist/client/assets/entry-client-8c1d2e3f.js', pieces: [
+      { code: 'const c=' },
+      { pre: '"', key: { vulnerable: KEY.sk, clean: KEY.pk }, post: '";', planted: 'k10e', title: "A Stripe secret key in Vite's client build (dist/client)" },
+      { code: 'export{c as key};' },
+    ] }],
+  },
+  {
+    dir: 'frameworks/next', name: 'fixture-next', deps: { next: '^16.0.0' },
+    files: { '.next/server/app/page.js': both(`exports.k={s:"${KEY.sk}",d:"${KEY.sbSecret}",l:"${KEY.serviceRole}"};\n`) },
+    fileDecoys: [{ decoy: 'x10-08', title: 'The same secrets in Next.js server output (.next/server)', where: { file: '.next/server/app/page.js', line: 1 } }],
+    bundles: [{ path: '.next/static/chunks/app/page-5e6f7a8b.js', pieces: [
+      { code: '(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[974],{1:function(e,t){t.k=' },
+      { pre: '"', key: { vulnerable: KEY.sbSecret, clean: KEY.sbPublishable }, post: '"', planted: 'k10f', title: 'A Supabase secret key in a Next.js client chunk (.next/static)' },
+      { code: '}}]);' },
+    ] }],
+  },
+  {
+    dir: 'frameworks/create-react-app', name: 'fixture-cra', deps: { 'react-scripts': '^5.0.0' },
+    files: { 'build/index.html': both(`<!doctype html><html><head><title>Shop</title><script>window.STRIPE_KEY="${KEY.pk}"</script></head><body><div id="root"></div><script src="/static/js/main.4d5e6f7a.js"></script></body></html>\n`) },
+    fileDecoys: [{ decoy: 'x10-09', title: 'A Stripe publishable key filled into build/index.html', where: { file: 'build/index.html', line: 1 } }],
+    bundles: [{ path: 'build/static/js/main.4d5e6f7a.js', pieces: [
+      { code: '!function(){"use strict";var e=' },
+      { pre: '"', key: { vulnerable: KEY.sk, clean: KEY.pk }, post: '";', planted: 'k10g', title: 'A Stripe secret key in a Create React App bundle (build/static)' },
+      { code: 'window.k=e}();' },
+    ] }],
+  },
+  {
+    dir: 'frameworks/astro', name: 'fixture-astro', deps: { astro: '^5.0.0' },
+    files: { 'dist/server/entry.mjs': both(`const r="${KEY.rk}",d="${KEY.sbSecret}";export{r,d};\n`) },
+    fileDecoys: [{ decoy: 'x10-10', title: "The same secrets in Astro's server output (dist/server)", where: { file: 'dist/server/entry.mjs', line: 1 } }],
+    bundles: [{ path: 'dist/client/_astro/checkout.B1c2D3e4.js', pieces: [
+      { code: 'const e=' },
+      { pre: '"', key: { vulnerable: KEY.rk, clean: KEY.pk }, post: '";', planted: 'k10h', title: "A Stripe restricted key in Astro's client output (dist/client)" },
+      { code: 'export{e as k};' },
+    ] }],
+  },
+  {
+    dir: 'frameworks/sveltekit', name: 'fixture-sveltekit', deps: { '@sveltejs/kit': '^2.0.0' },
+    files: { '.svelte-kit/output/server/entries/pages/_page.server.js': both(`const l="${KEY.serviceRole}";export{l as key};\n`) },
+    fileDecoys: [{ decoy: 'x10-11', title: "The same JWT in SvelteKit's server output", where: { file: '.svelte-kit/output/server/entries/pages/_page.server.js', line: 1 } }],
+    bundles: [{ path: '.svelte-kit/output/client/_app/immutable/nodes/2.Ab12Cd34.js', pieces: [
+      { code: 'const e=' },
+      { pre: '"', key: { vulnerable: KEY.serviceRole, clean: KEY.anon }, post: '";', planted: 'k10i', title: "A Supabase service_role JWT in SvelteKit's client output" },
+      { code: 'export{e as k};' },
+    ] }],
+  },
+  {
+    dir: 'frameworks/api', name: 'fixture-api', deps: {},
+    files: { 'dist/assets/app.js': both(`const s="${KEY.sk}";export{s};\n`) },
+    fileDecoys: [{ decoy: 'x10-12', title: 'Secrets in a dist/ of a project no framework serves', where: { file: 'dist/assets/app.js', line: 1 } }],
+    bundles: [],
+  },
+];
+
+// Where `at` first occurs in a text: 0-based line and column.
+function position(text, at) {
+  const i = text.indexOf(at);
+  if (i < 0) throw new Error(`make.js: ${JSON.stringify(at)} is not in the source`);
+  const before = text.slice(0, i);
+  return { line: before.split('\n').length - 1, column: i - (before.lastIndexOf('\n') + 1) };
+}
+
+function buildBundleCheck({ check, plan, apps }) {
+  const files = { vulnerable: {}, clean: {} };
+  const defects = [];
+  const decoys = [];
+  for (const app of apps) {
+    const at = (f) => (app.dir ? `${app.dir}/${f}` : f);
+    for (const twin of ['vulnerable', 'clean']) {
+      files[twin][at('package.fixture.json')] = manifest(app.name, app.deps);
+      for (const [f, v] of Object.entries({ ...(app.sources ?? {}), ...app.files })) files[twin][at(f)] = twinOf(v, twin);
+    }
+    for (const d of app.fileDecoys ?? []) decoys.push({ id: d.decoy, title: d.title, where: { ...d.where, file: at(d.where.file) } });
+    for (const b of app.bundles) {
+      const sources = [...new Set(b.pieces.filter((x) => x.src).map((x) => x.src))];
+      for (const twin of ['vulnerable', 'clean']) {
+        let code = '';
+        const segments = [];
+        for (const piece of b.pieces) {
+          const start = code.length;
+          if (piece.src) {
+            const o = position(twinOf(app.sources[piece.src], twin), piece.at);
+            segments.push({ column: start, source: sources.indexOf(piece.src), line: o.line, originalColumn: o.column });
+          }
+          code += piece.key ? piece.pre + twinOf(piece.key, twin) + piece.post : piece.code;
+          if (twin !== 'vulnerable' || !(piece.planted || piece.decoy)) continue;
+          const column = start + (piece.key ? piece.pre.length : piece.code.indexOf(piece.at)) + 1;
+          const where = [{ file: at(b.path), line: 1, column }];
+          if (piece.src && b.map) {
+            const o = position(twinOf(app.sources[piece.src], twin), piece.at);
+            where.push({ file: at(piece.src), line: o.line + 1, column: o.column + 1 });
+          }
+          if (piece.planted) defects.push({ id: piece.planted, check, title: piece.title, severity: 'error', where: where.length > 1 ? where : where[0] });
+          else decoys.push({ id: piece.decoy, title: piece.title, where: where[0] });
+        }
+        const name = posix.basename(b.path);
+        if (b.map) {
+          let prev = { column: 0, source: 0, line: 0, originalColumn: 0 };
+          const mappings = segments.map((g) => {
+            const s = vlq(g.column - prev.column) + vlq(g.source - prev.source) + vlq(g.line - prev.line) + vlq(g.originalColumn - prev.originalColumn);
+            prev = g;
+            return s;
+          }).join(',');
+          const mapPath = `${b.path}.map`;
+          const map = {
+            version: 3,
+            file: name,
+            sources: sources.map((src) => posix.relative(posix.dirname(b.path), src)),
+            ...(b.map.sourcesContent[twin] ? { sourcesContent: sources.map((src) => twinOf(app.sources[src], twin)) } : {}),
+            names: [],
+            mappings,
+          };
+          files[twin][at(mapPath)] = JSON.stringify(map) + '\n';
+          code += `\n//# sourceMappingURL=${name}.map`;
+          if (twin === 'vulnerable') defects.push({ id: b.map.planted, check: 'source-map-sources', title: b.map.title, severity: b.map.severity, where: { file: at(mapPath) } });
+        }
+        files[twin][at(b.path)] = code + '\n';
+      }
+    }
+  }
+  defects.sort((x, y) => x.id.localeCompare(y.id));
+  return { files, defects, decoys };
+}
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
-  { check: 'secret-public-prefix', plan: 'k11', apps: PUBLIC_PREFIX_APPS },
+  { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
+  { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
 const HEADER = `# KERCKHOFFS fixture. Local only, never deployed. Fake values only:\n# documented key prefixes followed by ${MARK}.`;
 const varName = (line) => line.replace(/^#\s*/, '').split('=')[0];
 
-// One check's pair: { files: { vulnerable, clean }, spec }.
-function buildCheck({ check, plan, apps }) {
+// An env-file check's pair: { files: { vulnerable, clean }, defects, decoys }.
+function buildEnvCheck({ check, apps }) {
   const files = { vulnerable: {}, clean: {} };
   const defects = [];
   const decoys = [];
@@ -160,12 +447,19 @@ function buildCheck({ check, plan, apps }) {
     }
     for (const twin of ['vulnerable', 'clean']) files[twin][at(app.env)] = lines[twin].join('\n') + '\n';
   }
+  return { files, defects, decoys };
+}
+
+// One check's pair: { files: { vulnerable, clean }, spec }.
+function buildCheck(c) {
+  const { files, defects, decoys } = c.make();
   const spec = {
-    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${check} (${plan} in fixtures/PLAN.md), scanned with that check alone. A finding catches a defect when its check matches and one of its locations names the defect's file, line and symbol, with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Manifests are package.fixture.json here and are renamed to package.json in the copy under dist/ that the fixture test scans.`,
-    check,
-    plan,
-    planted: `fixtures/${check}/vulnerable`,
-    clean: `fixtures/${check}/clean`,
+    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/PLAN.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Manifests are package.fixture.json here and are renamed to package.json in the copy under dist/ that the fixture test scans; JWT placeholders are replaced there with JWTs signed by make.js.`,
+    check: c.check,
+    checks: c.checks,
+    plan: c.plan,
+    planted: `fixtures/${c.check}/vulnerable`,
+    clean: `fixtures/${c.check}/clean`,
     defects,
     decoys,
   };
