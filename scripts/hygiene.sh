@@ -10,6 +10,9 @@
 # extended regular expression per line, matched without case; blank lines and
 # lines starting with # are skipped; "private <path>" names a path that must
 # never be committed. Without the file the check is skipped with a notice.
+# scripts/setup.sh links the file to ~/.config/specialists/private-terms, shared
+# by every specialist on the machine. The link itself is never committed,
+# whatever the patterns say.
 #
 # Usage:
 #   scripts/hygiene.sh staged        files staged for commit (pre-commit hook)
@@ -24,7 +27,11 @@ terms_file="$root/.kerckhoffs-private-terms"
 mode="${1:-}"
 
 if [[ ! -f "$terms_file" ]]; then
-  echo "hygiene: skipped, .kerckhoffs-private-terms not found" >&2
+  if [[ -L "$terms_file" ]]; then
+    echo "hygiene: skipped, .kerckhoffs-private-terms links to $(readlink "$terms_file"), which does not exist; run scripts/setup.sh" >&2
+  else
+    echo "hygiene: skipped, .kerckhoffs-private-terms not found; run scripts/setup.sh" >&2
+  fi
   exit 0
 fi
 
@@ -34,7 +41,7 @@ grep -vE '^[[:space:]]*(#|$)' "$terms_file" | grep -v '^private ' > "$patterns" 
 if [[ ! -s "$patterns" ]]; then
   echo "hygiene: .kerckhoffs-private-terms has no patterns; nothing is checked" >&2
 fi
-private_paths=()
+private_paths=(".kerckhoffs-private-terms")
 while IFS= read -r line; do
   private_paths+=("${line#private }")
 done < <(grep '^private ' "$terms_file" || true)
