@@ -55,8 +55,10 @@ const DECLARED = {
   server: 'no client may reach it',
 };
 const FIX = {
-  owner: (e, brief) => (e.via ? `scope it through ${e.via.parent}: exists (select 1 from ${e.via.parent} p where p.${e.via.key ?? 'id'} = ${e.via.column} and p.${brief?.tables?.[e.via.parent]?.owner ?? '<owner column>'} = (select auth.uid()))` : `scope it to the owner: (select auth.uid()) = ${e.owner}`),
-  tenant: (e) => `scope it to members: exists (select 1 from ${e.members.table} m where m.${e.members.tenant} = ${e.tenant} and m.${e.members.user} = (select auth.uid()))`,
+  // The outer column is always qualified with its table: bare, it would
+  // name the subquery's own column if it had one of that name.
+  owner: (e, brief, t) => (e.via ? `scope it through ${e.via.parent}: exists (select 1 from ${e.via.parent} p where p.${e.via.key ?? 'id'} = ${t.name}.${e.via.column} and p.${brief?.tables?.[e.via.parent]?.owner ?? '<owner column>'} = (select auth.uid()))` : `scope it to the owner: (select auth.uid()) = ${e.owner}`),
+  tenant: (e, brief, t) => `scope it to members: exists (select 1 from ${e.members.table} m where m.${e.members.tenant} = ${t.name}.${e.tenant} and m.${e.members.user} = (select auth.uid()))`,
   'public-read': () => 'drop the write policy; writes belong on the server, with the secret key',
   server: () => 'drop the policy; the server reaches it with the secret key, which bypasses row-level security',
 };
@@ -159,7 +161,7 @@ function permissive(p, t, entry, cmd, hit, brief = null) {
     : first.state === 'ok' ? `${who(p, roles)} can ${action} rows through ${by}`
       : `${who(p, roles)} can ${action} rows that are not theirs: ${by} lets them through because ${first.why}`;
   const intent = entry ? ` The brief says ${DECLARED[access]}.` : '';
-  const fix = entry ? ` To fix it, ${FIX[access](entry, brief)}${first.gate === 'check' ? ' in its with check' : ''}.` : ' Scope it to the caller, and add the table to the brief.';
+  const fix = entry ? ` To fix it, ${FIX[access](entry, brief, t)}${first.gate === 'check' ? ' in its with check' : ''}.` : ' Scope it to the caller, and add the table to the brief.';
   const tenant = access === 'tenant';
   return finding({
     specialist: 'kerckhoffs',

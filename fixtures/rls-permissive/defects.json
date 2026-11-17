@@ -46,7 +46,17 @@
       "severity": "warning",
       "where": {
         "file": "supabase/migrations/20260201000000_tables.sql",
-        "line": 13
+        "line": 14
+      }
+    },
+    {
+      "id": "k02e",
+      "check": "rls-permissive",
+      "title": "Any member of any org reads every file: inside the subquery the bare org_id is memberships.org_id, compared with itself",
+      "severity": "error",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 24
       }
     },
     {
@@ -138,11 +148,19 @@
       }
     },
     {
+      "id": "x02-13",
+      "title": "The same membership subquery written correctly: the inner table aliased, the outer column qualified with its table",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 25
+      }
+    },
+    {
       "id": "x02-08",
       "title": "A tenant table scoped by membership",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 24
+        "line": 26
       }
     },
     {
@@ -150,7 +168,7 @@
       "title": "A public-read table read with using (true)",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 26
+        "line": 28
       }
     },
     {
@@ -158,7 +176,7 @@
       "title": "using (true) for service_role, which no client holds",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 27
+        "line": 29
       }
     },
     {
@@ -166,7 +184,7 @@
       "title": "A table the brief declares public, with a reason",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 29
+        "line": 31
       }
     },
     {
@@ -174,7 +192,7 @@
       "title": "A server-only table with row-level security on and no policies",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 33
+        "line": 35
       }
     }
   ]

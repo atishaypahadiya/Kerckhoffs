@@ -9,6 +9,7 @@
     "public.drafts": { "access": "owner", "owner": "user_id" },
     "public.memberships": { "access": "owner", "owner": "user_id" },
     "public.org_notes": { "access": "tenant", "tenant": "org_id", "members": { "table": "public.memberships", "tenant": "org_id", "user": "user_id" } },
+    "public.org_files": { "access": "tenant", "tenant": "org_id", "members": { "table": "public.memberships", "tenant": "org_id", "user": "user_id" } },
     "public.products": { "access": "public-read", "reason": "The catalogue is public." },
     "public.audit_log": { "access": "server", "reason": "Written by the server only; no client reads it." },
 

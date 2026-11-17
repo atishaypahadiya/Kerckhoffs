@@ -242,7 +242,7 @@ const PCHECKS = [RP, 'brief-missing'];
   const r = scan(d, { only: PCHECKS });
   const missing = r.findings.filter((f) => f.check === 'brief-missing').length;
   const open = fps(r).filter((f) => f.startsWith(`${RP}|`)).sort();
-  ok('no brief: the report stays complete, with a brief-missing warning for each of the 12 reachable tables', r.status === 'complete' && missing === 12, `status ${r.status}, ${missing} warnings`);
+  ok('no brief: the report stays complete, with a brief-missing warning for each of the 13 reachable tables', r.status === 'complete' && missing === 13, `status ${r.status}, ${missing} warnings`);
   ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, and the guestbook nothing now declares public), and only those',
     open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`].join(), open.join(', '));
 }
@@ -263,7 +263,7 @@ const PCHECKS = [RP, 'brief-missing'];
   writeFileSync(join(d, MIG, '20260204000000_org_notes.sql'), 'drop policy "org_notes: members" on public.org_notes;\ncreate policy "org_notes: members" on public.org_notes for all to authenticated using (exists (select 1 from public.memberships m where m.org_id = org_id and m.user_id = (select auth.uid())));\n');
   const r = scan(d, { only: PCHECKS });
   const hit = r.findings.find((f) => f.fingerprint === `${RP}|supabase|public.org_notes|select`);
-  ok('intent: a bare org_id inside the membership subquery compares memberships.org_id with itself, and is reported', r.status === 'complete' && !!hit && /compares a column with itself/.test(hit.message), `status ${r.status}`);
+  ok('intent: a bare org_id inside the membership subquery compares memberships.org_id with itself, and is reported, with a fix that qualifies the outer column', r.status === 'complete' && !!hit && /compares a column with itself/.test(hit.message) && /m\.org_id = org_notes\.org_id/.test(hit.message), `status ${r.status}`);
 }
 {
   const d = copy(RP, 'unparseable-policy');

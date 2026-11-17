@@ -7,6 +7,7 @@ create table public.notes (id bigint generated always as identity primary key, u
 create table public.drafts (id bigint generated always as identity primary key, user_id uuid not null, body text);
 create table public.memberships (org_id bigint not null, user_id uuid not null, primary key (org_id, user_id));
 create table public.org_notes (id bigint generated always as identity primary key, org_id bigint not null, body text);
+create table public.org_files (id bigint generated always as identity primary key, org_id bigint not null, path text not null);
 create table public.products (id bigint generated always as identity primary key, name text not null);
 create table public.audit_log (id bigint generated always as identity primary key, event text not null);
 create table public.guestbook (id bigint generated always as identity primary key, message text not null);
@@ -20,6 +21,7 @@ alter table public.notes enable row level security;
 alter table public.drafts enable row level security;
 alter table public.memberships enable row level security;
 alter table public.org_notes enable row level security;
+alter table public.org_files enable row level security;
 alter table public.products enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.guestbook enable row level security;

@@ -21,6 +21,8 @@ create policy "drafts: owner reads" on public.drafts for select to authenticated
 create policy "drafts: placeholder" on public.drafts for insert to authenticated;
 
 create policy "memberships: own" on public.memberships for select to authenticated using ((select auth.uid()) = user_id);
+create policy "org_files: members read" on public.org_files for select to authenticated using (exists (select 1 from memberships m where m.org_id = org_files.org_id and m.user_id = auth.uid()));
+create policy "org_files: members add" on public.org_files for insert to authenticated with check (exists (select 1 from public.memberships as m where org_files.org_id = m.org_id and m.user_id = (select auth.uid())));
 create policy "org_notes: members" on public.org_notes for all to authenticated using (exists (select 1 from public.memberships m where m.org_id = org_notes.org_id and m.user_id = (select auth.uid())));
 
 create policy "products: anyone reads" on public.products for select to anon, authenticated using (true);
