@@ -206,7 +206,7 @@ function vlq(n) {
   return out;
 }
 
-const KEY = {
+export const KEY = {
   sk: `sk_test_${MARK}`,
   rk: `rk_test_${MARK}`,
   pk: `pk_test_${MARK}`,

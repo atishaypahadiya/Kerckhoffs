@@ -23,6 +23,7 @@
 
 import { join, dirname, basename } from 'node:path';
 import { references, projectOf, uniqueLines } from '../lib/refs.js';
+import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
 import { classify } from '../lib/keys.js';
@@ -65,14 +66,16 @@ const BASE = { strength: 'MUST', cwe: ['CWE-798', 'CWE-540'], top10: ['A07:2025'
 export function run(root) {
   const findings = [];
   const notes = [];
+  const gaps = [];
   const projects = new Map();
   const files = walk(root, isEnvFile);
-  for (const file of files) {
+  for (const file of files) perFile(gaps, file, () => {
     const dir = dirname(join(root, file));
-    if (!isProject(dir)) { notes.push(`${file}: no package.json beside it, so no framework loads it; not checked`); continue; }
+    if (!isProject(dir)) { notes.push(`${file}: no package.json beside it, so no framework loads it; not checked`); return; }
     if (!projects.has(dir)) {
       const p = frameworksOf(dir, rel(root, dir));
       notes.push(...p.notes);
+      gaps.push(...p.gaps);
       projects.set(dir, p);
     }
     const { frameworks } = projects.get(dir);
@@ -115,7 +118,7 @@ export function run(root) {
         extension,
       }, { forbidden }));
     }
-  }
+  });
   return {
     findings,
     run: {
@@ -123,6 +126,7 @@ export function run(root) {
       projects: [...projects].map(([dir, p]) => ({ dir: rel(root, dir), frameworks: p.frameworks.map((f) => ({ id: f.id, prefixes: f.prefixes })) })),
       notes,
     },
+    incomplete: gaps,
   };
 }
 
@@ -153,7 +157,7 @@ function prefixFix(root, file, v, prefix, key) {
 
 // The 1-based column where a variable's name starts on its line.
 function nameColumn(root, file, v) {
-  const line = readFileSync(join(root, file), 'utf8').split(/\r?\n/)[v.line - 1] ?? '';
+  const line = decode(readFileSync(join(root, file))).split(/\r?\n/)[v.line - 1] ?? '';
   const m = new RegExp(`^(\\s*(?:export\\s+)?)${v.name.replace(/[.$]/g, '\\$&')}\\s*=`).exec(line);
   if (!m) throw new Error(`${file}:${v.line}: ${v.name} not found where the parser put it`);
   return m[1].length + 1;

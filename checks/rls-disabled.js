@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import { projects } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
+import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
 import { enableFix } from '../lib/fix.js';
@@ -50,17 +51,19 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const read_ = [];
-  for (const p of projects(root)) {
+  // Isolated per Supabase project and per table: an error judging one table
+  // is a gap at the migration that creates it, and the rest are still read.
+  for (const p of projects(root)) perFile(gaps, p.dir || '.', () => {
     notes.push(...p.notes);
     gaps.push(...p.gaps);
     const state = read(root, p);
     notes.push(...state.notes);
     gaps.push(...state.gaps);
     read_.push({ supabase: p.dir || '.', migrations: p.migrations.length, tables: state.tables.size });
-    for (const t of state.tables.values()) {
-      if (t.rls.on) continue;
+    for (const t of state.tables.values()) perFile(gaps, t.created.file, () => {
+      if (t.rls.on) return;
       const roles = ROLES.filter((r) => reachable(p, state.schemaUsage, t, r));
-      if (!roles.length || !t.opened) continue;
+      if (!roles.length || !t.opened) return;
       const id = qualified(t);
       const locations = [{ file: t.opened.file, line: t.opened.line }];
       if (t.opened.file !== t.created.file || t.opened.line !== t.created.line) locations.push({ file: t.created.file, line: t.created.line });
@@ -81,7 +84,7 @@ export function run(root) {
         where: { locations, resources: [{ kind: 'table', name: id }] },
         extension: checked({ strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, policies: [...t.policies.keys()], fix: enableFix(p, t) }, id),
       }));
-    }
-  }
+    });
+  });
   return { findings, run: { read: read_, notes }, incomplete: gaps };
 }

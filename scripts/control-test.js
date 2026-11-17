@@ -14,7 +14,8 @@ import { scan } from '../bin/kerckhoffs.js';
 import { score, passed } from '../core/fixture-score.js';
 import { finding } from '../core/finding.js';
 import { decodeVlq } from '../lib/sourcemap.js';
-import { fixtureJwt, realNames } from '../fixtures/make.js';
+import { fixtureJwt, realNames, KEY } from '../fixtures/make.js';
+const KEYS_SK = KEY.sk;
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'control');
@@ -134,7 +135,7 @@ function outsideMap() {
   chmodSync(p, 0o000);
   const r = scan(d, { only: spec(B).checks });
   chmodSync(p, 0o644);
-  ok('gap: a served file that cannot be read makes the report partial', r.status === 'partial' && /could not be read/.test(r.reason ?? ''), `status ${r.status}`);
+  ok('gap: a served file that cannot be read makes the report partial', r.status === 'partial' && /: not read/.test(r.reason ?? ''), `status ${r.status}`);
 }
 
 // ---- secret-in-bundle: symlinks above the scan root are fine ----
@@ -397,6 +398,66 @@ const P = 'secret-public-prefix';
   writeFileSync(join(d, 'frameworks/vite-env-prefix/vite.config.js'), 'const p = "APP_";\nexport default { envPrefix: p };\n');
   const r = scan(d, { only: [P] });
   ok('prefix: a non-literal envPrefix falls back to VITE_ and says so', fps(r).includes(`${P}|frameworks/vite-env-prefix/.env#VITE_STRIPE_SECRET_KEY`) && JSON.stringify(r).includes('not a literal'));
+}
+
+// ---- per-file isolation (ground rule 8) ----
+// A malformed or unreadable file is that file's gap: the report is partial,
+// names the file, carries no value and no absolute path, and every other
+// file is still read (the planted findings are all still reported).
+{
+  const isolated = (label, r, file, planted) => {
+    const named = r.status === 'partial' && r.reason.includes(`${file}: not read`) ;
+    const clean = !r.reason?.includes(ROOT) && !r.reason?.includes(KEYS_SK);
+    const rest = planted.every((fp) => fps(r).includes(fp));
+    ok(`isolation: ${label} is a gap, not a crash; the rest is still read`, named && clean && rest, `${r.status}: ${r.reason ?? ''}`.slice(0, 300));
+  };
+  const plantedOf = (check) => fps(report(check, 'vulnerable'));
+  const scanOrCrash = (d, only) => { try { return scan(d, { only }); } catch (e) { return { status: 'crashed', reason: e.message, findings: [] }; } };
+
+  // .env: not UTF-8 text.
+  let d = copy(P, 'iso-env-bytes');
+  writeFileSync(join(d, '.env.local'), Buffer.concat([Buffer.from(`VITE_STRIPE_SECRET_KEY=${KEYS_SK}\nVITE_NOTE=`), Buffer.from([0xff, 0xfe, 0x00, 0x0a])]));
+  isolated('an .env file that is not UTF-8', scanOrCrash(d, [P]), '.env.local', plantedOf(P));
+  // .env: unreadable.
+  d = copy(P, 'iso-env-mode');
+  chmodSync(join(d, '.env'), 0o000);
+  const envMode = scanOrCrash(d, [P]);
+  chmodSync(join(d, '.env'), 0o644);
+  isolated('an .env file that cannot be opened', envMode, '.env', plantedOf(P).filter((fp) => !fp.startsWith(`${P}|.env#`)));
+
+  // package.json that is not JSON: which of the app's variables reach the
+  // client is unknown, so the app is a gap, not an app with no framework.
+  d = copy(P, 'iso-manifest');
+  writeFileSync(join(d, 'frameworks/next/package.json'), '{ "dependencies": { "next": ');
+  isolated('a package.json that is not JSON', scanOrCrash(d, [P]), 'frameworks/next/package.json', plantedOf(P).filter((fp) => !fp.includes('frameworks/next/')));
+
+  // Migration: a string never closed, and one that is not UTF-8.
+  d = copy(R, 'iso-migration');
+  writeFileSync(join(d, MIG, '20260199000000_broken.sql'), "create table public.later (id int);\ninsert into public.later values ('never closed);\n");
+  isolated('a migration with a string never closed', scanOrCrash(d, [R]), `${MIG}/20260199000000_broken.sql`, plantedOf(R));
+  d = copy(R, 'iso-migration-bytes');
+  writeFileSync(join(d, MIG, '20260199000000_bytes.sql'), Buffer.from([0x63, 0x72, 0xff, 0xfe, 0x0a]));
+  isolated('a migration that is not UTF-8', scanOrCrash(d, [R]), `${MIG}/20260199000000_bytes.sql`, plantedOf(R));
+
+  // Bundle: a served source map that is not JSON, and a served file that
+  // cannot be opened. The bundle's keys are still reported.
+  d = copy(B, 'iso-map');
+  writeFileSync(join(d, MAP), `{"version":3,"sources":["src/a.js"],"sourcesContent":["${KEYS_SK}"`);
+  const bundleKeys = plantedOf(B).filter((fp) => fp.startsWith(`${B}|`) && !fp.includes('.map'));
+  isolated('a served source map that is not JSON', scanOrCrash(d, spec(B).checks), MAP, bundleKeys);
+  d = copy(B, 'iso-bundle-mode');
+  chmodSync(join(d, BUNDLE), 0o000);
+  const bundleMode = scanOrCrash(d, spec(B).checks);
+  chmodSync(join(d, BUNDLE), 0o644);
+  ok('isolation: a served bundle that cannot be opened is a gap, and the other apps are still read',
+    bundleMode.status === 'partial' && bundleMode.reason.includes(BUNDLE) && fps(bundleMode).some((fp) => fp.includes('frameworks/next/')), `${bundleMode.status}: ${bundleMode.reason}`);
+
+  // An error that escapes a check stops that check only.
+  const thrower = { CHECK: 'throws', run: () => { throw new Error(`boom at ${ROOT}/x reading "${KEYS_SK}"`); } };
+  const { CHECKS: modules } = await import('../bin/kerckhoffs.js');
+  const r = scan(copy(P, 'iso-net'), { modules: [thrower, ...modules], only: ['throws', P] });
+  ok('isolation: a check that throws makes the report partial, names the check, and the others still run',
+    r.status === 'partial' && r.reason.startsWith('not everything could be read: throws: stopped') && !r.reason.includes(ROOT) && !r.reason.includes(KEYS_SK) && plantedOf(P).every((fp) => fps(r).includes(fp)), r.reason);
 }
 
 // ---- scorer ----

@@ -23,6 +23,7 @@ import * as sourcemap from '../lib/sourcemap.js';
 import { place, isOutput } from '../lib/fix.js';
 import { within, isEnvFile, read as readEnv } from '../lib/env.js';
 import { projectFiles, references, occurrences, envReads, uniqueLines } from '../lib/refs.js';
+import { perFile, unread } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
 
@@ -51,7 +52,7 @@ export function run(root) {
   const out = served(root);
   notes.push(...out.notes);
   gaps.push(...out.gaps);
-  for (const { file, framework, project } of out.files) findings.push(...scanFile(root, file, framework, project, notes, gaps));
+  for (const { file, framework, project } of out.files) findings.push(...perFile(gaps, file, () => scanFile(root, file, framework, project, notes, gaps), []));
   const scanned = out.scanned;
   return { findings: dedupe(findings), run: { scanned, notes, gaps }, incomplete: [...new Set(gaps)] };
 }
@@ -71,15 +72,19 @@ function dedupe(findings) {
 function scanFile(root, file, framework, project, notes, gaps) {
   const out = [];
   let text;
-  try { text = readFileSync(join(root, file), 'utf8'); } catch { gaps.push(`${file}: served file could not be read`); return out; }
+  try { text = readFileSync(join(root, file), 'utf8'); } catch (e) { gaps.push(unread(file, e)); return out; }
   const hits = findKeys(text);
   const forbidden = hits.map((h) => h.value);
   const isMap = file.endsWith('.map');
-  const mapped = isMap ? null : mapFor(root, file, text);
+  let mapped = isMap ? null : mapFor(root, file, text);
+  // A map that is there and cannot be read: the keys in this file are still
+  // reported, without the line they come from, and the map is a gap.
+  if (mapped?.error) { gaps.push(unread(mapped.mapFile, mapped.error)); mapped = null; }
 
   if (isMap) {
     let parsed = null;
-    try { parsed = sourcemap.parse(text); } catch { notes.push(`${file}: not a source map that can be read`); }
+    // Unreadable as a map: whether it embeds the source is unknown.
+    try { parsed = sourcemap.parse(text); } catch (e) { gaps.push(unread(file, e)); }
     const embedded = parsed ? sourcemap.embeddedSources(parsed) : 0;
     if (embedded) {
       out.push(finding({

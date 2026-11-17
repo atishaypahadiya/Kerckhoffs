@@ -30,6 +30,7 @@ import { projects, nearest } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
 import { COMMANDS } from '../lib/policy.js';
 import { briefFor } from '../lib/brief.js';
+import { perFile, unread } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from './rls-disabled.js';
 import { verdict } from './rls-permissive.js';
@@ -52,9 +53,9 @@ export function run(root) {
   const keys = new Map();
   const forbidden = [];
   const files = [...new Set(out.files.map((f) => f.file))].sort();
-  for (const file of files) {
+  for (const file of files) perFile(gaps, file, () => {
     let text;
-    try { text = readFileSync(join(root, file), 'utf8'); } catch { gaps.push(`${file}: served file could not be read`); continue; }
+    try { text = readFileSync(join(root, file), 'utf8'); } catch (e) { gaps.push(unread(file, e)); return; }
     for (const h of findKeys(text)) {
       if (!isPublishable(h.key)) continue;
       forbidden.push(h.value);
@@ -62,10 +63,11 @@ export function run(root) {
       if (!p) { notes.push(`${file}: a Supabase ${h.key.kind} with no Supabase project beside its app or above it; nothing to join it to`); continue; }
       if (!keys.has(p.dir)) keys.set(p.dir, { p, file, ...lineColumn(text, h.index), key: h.key });
     }
-  }
+  });
 
   const joined = [];
-  for (const { p, file, line, column, key } of keys.values()) {
+  // Isolated per joined project and per table, as in rls-disabled.
+  for (const { p, file, line, column, key } of keys.values()) perFile(gaps, p.dir || '.', () => {
     const state = read(root, p);
     gaps.push(...p.gaps, ...state.gaps);
     const { brief, gaps: briefGaps } = briefFor(root, p.base);
@@ -74,14 +76,14 @@ export function run(root) {
     const roles = ['anon', ...(p.config.signup ? ['authenticated'] : [])];
     const ctx = { brief, tables: state.tables };
     let open = 0;
-    for (const t of state.tables.values()) {
+    for (const t of state.tables.values()) perFile(gaps, t.created.file, () => {
       const id = qualified(t);
       const can = roles.filter((r) => reachable(p, state.schemaUsage, t, r));
-      if (!can.length) continue;
+      if (!can.length) return;
       const entry = brief?.tables?.[id] ?? null;
       const hits = [];
       if (!t.rls.on) {
-        if (!t.opened) continue;
+        if (!t.opened) return;
         for (const cmd of COMMANDS) {
           const by = can.filter((r) => reachable(p, state.schemaUsage, t, r, [cmd]));
           if (by.length) hits.push({ cmd, roles: by, policies: [] });
@@ -103,12 +105,12 @@ export function run(root) {
           if (by.length) hits.push({ cmd, roles: by, policies, why });
         }
       }
-      if (!hits.length) continue;
+      if (!hits.length) return;
       open++;
       findings.push(combined({ p, dir, t, id, entry, brief, key, place: { file, line, column }, hits }, forbidden));
-    }
+    });
     joined.push({ supabase: dir, key: `${key.issuer} ${key.kind}`, in: file, roles, open });
-  }
+  });
   return { findings, run: { joined, notes }, incomplete: gaps };
 }
 

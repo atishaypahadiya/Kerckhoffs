@@ -30,6 +30,7 @@ import { read, reachable, qualified } from '../lib/migrations.js';
 import { evaluate, COMMANDS } from '../lib/policy.js';
 import { briefFor, BRIEF } from '../lib/brief.js';
 import { render } from '../lib/sql.js';
+import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked, who } from './rls-disabled.js';
 import { scoped, policyFix } from '../lib/fix.js';
@@ -72,7 +73,8 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const judged = [];
-  for (const p of projects(root)) {
+  // Isolated per Supabase project and per table, as in rls-disabled.
+  for (const p of projects(root)) perFile(gaps, p.dir || '.', () => {
     const state = read(root, p);
     gaps.push(...p.gaps, ...state.gaps);
     const { brief, file: briefFile, gaps: briefGaps } = briefFor(root, p.base);
@@ -82,10 +84,10 @@ export function run(root) {
     if (!brief && !briefGaps.length) notes.push(`${dir}: no ${BRIEF} in ${p.base || 'the subject\'s root'} or above, so every table is undeclared and only shapes that are open whatever the intent are checked (AUZ-10)`);
     for (const name of Object.keys(brief?.tables ?? {})) if (!state.tables.has(name)) notes.push(`${briefFile}: ${name} is not a table the migrations in ${dir} create`);
     let count = 0;
-    for (const t of state.tables.values()) {
+    for (const t of state.tables.values()) perFile(gaps, t.created.file, () => {
       const id = qualified(t);
       const roles = ROLES.filter((r) => reachable(p, state.schemaUsage, t, r));
-      if (!roles.length) continue;
+      if (!roles.length) return;
       const entry = brief?.tables?.[id] ?? null;
       if (!entry && !briefGaps.length) {
         findings.push(finding({
@@ -101,7 +103,7 @@ export function run(root) {
           extension: checked({ strength: 'MUST', cwe: [], top10: ['A06:2025'], asvs: ['v5.0.0-8.1.1'], supabase: dir, table: id, access: 'undeclared', roles }, id),
         }));
       }
-      if (!t.rls.on) continue;
+      if (!t.rls.on) return;
       count++;
       for (const cmd of COMMANDS) {
         const hit = [];
@@ -113,9 +115,9 @@ export function run(root) {
         }
         if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief));
       }
-    }
+    });
     judged.push({ supabase: dir, brief: briefFile, tables: count });
-  }
+  });
   return { findings, run: { judged, notes }, incomplete: gaps };
 }
 
