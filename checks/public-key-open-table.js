@@ -33,6 +33,7 @@ import { briefFor } from '../lib/brief.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from './rls-disabled.js';
 import { verdict } from './rls-permissive.js';
+import { enableFix, policyFix } from '../lib/fix.js';
 
 export const CHECK = 'public-key-open-table';
 const ACTION = { select: 'read', insert: 'insert', update: 'update', delete: 'delete' };
@@ -104,14 +105,14 @@ export function run(root) {
       }
       if (!hits.length) continue;
       open++;
-      findings.push(combined({ p, dir, t, id, entry, key, place: { file, line, column }, hits }, forbidden));
+      findings.push(combined({ p, dir, t, id, entry, brief, key, place: { file, line, column }, hits }, forbidden));
     }
     joined.push({ supabase: dir, key: `${key.issuer} ${key.kind}`, in: file, roles, open });
   }
   return { findings, run: { joined, notes }, incomplete: gaps };
 }
 
-function combined({ p, dir, t, id, entry, key, place, hits }, forbidden) {
+function combined({ p, dir, t, id, entry, brief, key, place, hits }, forbidden) {
   const roles = [...new Set(hits.flatMap((h) => h.roles))];
   const commands = hits.map((h) => h.cmd);
   const policies = [...new Set(hits.flatMap((h) => h.policies))];
@@ -124,6 +125,8 @@ function combined({ p, dir, t, id, entry, key, place, hits }, forbidden) {
   const why = off ? `row-level security is off (${t.opened.file}:${t.opened.line})`
     : `${policies.length ? `policy ${policies.map((x) => `"${x.name}"`).join(', ')} lets them past ${entry ? `what the brief declares (${entry.access})` : 'any intent'}: ${hits.find((h) => h.why)?.why}` : 'no policy is needed for it'}`;
   const fix = off ? 'Enable row-level security on it and add policies' : 'Scope the policy to the caller as the brief declares';
+  // The key stays: the fix is the table's.
+  const fixOf = off ? enableFix(p, t) : policyFix(p, t, entry, brief, commands.join('_'), policies);
   return finding({
     specialist: 'kerckhoffs',
     check: CHECK,
@@ -145,6 +148,7 @@ function combined({ p, dir, t, id, entry, key, place, hits }, forbidden) {
       commands,
       policies: policies.map((x) => x.name),
       publicKey: { issuer: key.issuer, kind: key.kind, ...(key.role ? { role: key.role } : {}) },
+      ...(fixOf ? { fix: fixOf } : {}),
     }, id),
   }, { forbidden });
 }

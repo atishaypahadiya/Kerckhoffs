@@ -20,6 +20,7 @@ import { projects } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
+import { enableFix } from '../lib/fix.js';
 
 export const CHECK = 'rls-disabled';
 const extensionSchema = JSON.parse(readFileSync(new URL('../schema/finding-kerckhoffs.schema.json', import.meta.url), 'utf8'));
@@ -78,7 +79,7 @@ export function run(root) {
         detection: ['static'],
         rules: ['AUZ-05'],
         where: { locations, resources: [{ kind: 'table', name: id }] },
-        extension: checked({ strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, policies: [...t.policies.keys()] }, id),
+        extension: checked({ strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, policies: [...t.policies.keys()], fix: enableFix(p, t) }, id),
       }));
     }
   }

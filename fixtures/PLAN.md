@@ -10,6 +10,7 @@ A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a 
 4. **One source of truth.** As in ITTEN, one script (`fixtures/make.js`) writes every check's twins and `defects.json` from one table, so they cannot drift apart. The table below is the first draft of that table.
 5. **Outputs go to `dist/`.** Reports from fixture runs go to `dist/`, never `/tmp`.
 6. **One directory per check.** Each check's pair lives in `fixtures/<check>/` and differs only in that check's planted lines, and each pair is scanned with its own check alone. One shared app would make a clean twin hold another check's defects (k11's clean twin keeps unprefixed secrets in committed env files, which k12 must report), so no pair could be clean for every check. A combination check (k05) gets a pair that holds both halves.
+7. **Every suggested fix is tested.** A check that suggests a fix gives it as edits a program can apply (`kerckhoffs.fix`, `lib/fix.js`), built by the same code that writes the fix into the message, so the two cannot drift apart. `scripts/fix-test.js` applies each planted finding's fix to a fresh copy of the vulnerable twin and re-runs the check: the report must be complete, the finding gone, and nothing reported that was not before. Then it applies every fix in the report together, and the check must come back clean. A fix for a migration is a new migration, never an edit to one already applied. A check that cannot name an edit says why in the test's exempt list (`brief-missing`: which access a table has is the owner's to declare). A new check is not built until its fixes pass.
 
 ## Shape of the app
 
@@ -178,6 +179,8 @@ For k11, 23 decoys are in both twins (`secret-public-prefix/defects.json`, ids x
 ## Tests that will read this
 
 As with ITTEN: recall on the vulnerable twin (every planted defect found by its check), precision on the clean twin (nothing reported), and the decoys above reported on neither. Each check's pair is scanned with that check alone, and each check publishes its own recall and precision, in `dist/fixtures/result.json`. The local-mode tests start the fixture server on a free loopback port, run, and stop it; they never leave the machine.
+
+The fix test (ground rule 7) runs after these, on the same twins: each planted finding's suggested fix applied alone, then all together, with the check re-run each time.
 
 ## Database for row-level security
 

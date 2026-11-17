@@ -24,7 +24,7 @@ const at = (loc, w) => loc.file === w.file
   && (w.column === undefined || loc.column === w.column)
   && (w.symbol === undefined || loc.symbol === w.symbol);
 const names = (f, where) => [where].flat().every((w) => (f.where?.locations ?? []).some((loc) => at(loc, w)));
-const catches = (f, d) => f.check === d.check && names(f, d.where) && (!d.severity || f.severity === d.severity);
+export const catches = (f, d) => f.check === d.check && names(f, d.where) && (!d.severity || f.severity === d.severity);
 
 // A report that did not run every check cannot vouch for a clean result.
 function usable(r, name) {

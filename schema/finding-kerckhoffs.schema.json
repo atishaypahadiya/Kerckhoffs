@@ -24,6 +24,26 @@
     "roles": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["anon", "authenticated"] }, "description": "The API roles that can do what the finding says." },
     "commands": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["select", "insert", "update", "delete"] } },
     "policies": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Policy names: those that make it so, or, for rls-disabled, those left without effect." },
+    "fix": {
+      "type": "object",
+      "required": ["edits"],
+      "additionalProperties": false,
+      "description": "The suggested fix as edits that, applied to the subject, make the check stop reporting the finding (lib/fix.js). Every check that gives one is tested by applying it to its planted rows and re-running (fixtures/PLAN.md, ground rule 7). Never holds a secret's value.",
+      "properties": {
+        "edits": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } },
+              { "type": "object", "required": ["create", "text"], "additionalProperties": false, "properties": { "create": { "type": "string", "minLength": 1 }, "text": { "type": "string" } } },
+              { "type": "object", "required": ["remove"], "additionalProperties": false, "properties": { "remove": { "type": "string", "minLength": 1 } } }
+            ]
+          }
+        },
+        "note": { "type": "string", "minLength": 1, "description": "What the edits leave to the owner." }
+      }
+    },
     "publicKey": {
       "type": "object",
       "required": ["issuer", "kind"],

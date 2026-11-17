@@ -32,8 +32,9 @@ const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
 const extensionSchema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
 const JWT_SHAPED = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./;
 
-function copyTwin(name, twin) {
-  const to = join(OUT, name, 'work', twin);
+// A fresh copy of a twin as the checks scan it (real names, signed JWTs),
+// at to (default dist/fixtures/<name>/work/<twin>).
+export function copyTwin(name, twin, to = join(OUT, name, 'work', twin)) {
   rmSync(to, { recursive: true, force: true });
   cpSync(join(ROOT, 'fixtures', name, twin), to, { recursive: true });
   realNames(to);

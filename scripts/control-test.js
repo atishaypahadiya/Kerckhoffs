@@ -320,6 +320,21 @@ for (const signup of [true, false]) {
   ok(`roles: a policy open to authenticated only is reached with the key ${signup ? 'when sign-ups are on' : 'not at all when sign-ups are off'}`, hit === signup);
 }
 
+// ---- the fix test (ground rule 7) ----
+{
+  const { apply } = await import('../lib/fix.js');
+  const d = copy(RP, 'bad-fix');
+  const before = scan(d, { only: PCHECKS });
+  const f = before.findings.find((x) => x.fingerprint === `${RP}|supabase|public.org_files|select`);
+  // The fix as an agent might get it wrong: the outer column left bare.
+  const bad = JSON.parse(JSON.stringify(f.kerckhoffs.fix).replaceAll('org_files.org_id', 'org_id'));
+  apply(d, [bad]);
+  ok('fix test: a fix with the outer column bare leaves k02e reported, so the fix test would fail it', fps(scan(d, { only: PCHECKS })).includes(f.fingerprint));
+  let threw = false;
+  try { apply(d, [{ edits: [{ file: 'kerckhoffs.brief.json', line: 1, column: 1, length: 5, replace: '' }, { file: 'kerckhoffs.brief.json', line: 1, column: 3, length: 1, replace: '' }] }]); } catch { threw = true; }
+  ok('fix test: overlapping edits are refused, not applied in some order', threw);
+}
+
 // ---- k11 ----
 const P = 'secret-public-prefix';
 {

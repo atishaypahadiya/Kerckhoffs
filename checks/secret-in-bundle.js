@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { findKeys } from '../lib/keys.js';
 import { served, unhashed, lineColumn, mapFor, sourcePath } from '../lib/bundle.js';
 import * as sourcemap from '../lib/sourcemap.js';
+import { sourcesContentSpan, place } from '../lib/fix.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
 
@@ -73,6 +74,10 @@ function scanFile(root, file, framework, notes, gaps) {
   const forbidden = hits.map((h) => h.value);
   const isMap = file.endsWith('.map');
   const mapped = isMap ? null : mapFor(root, file, text);
+  // A map's fix: an empty sourcesContent. A key inside it gets the same
+  // edit, so the two fixes never overlap.
+  const span = isMap ? sourcesContentSpan(text) : null;
+  const stripSources = span && { edits: [{ file, ...place(text, span.index), length: span.length, replace: '[]' }], note: 'Build without sourcesContent (Vite: build.sourcemap \'hidden\' or no map; webpack: noSources), or keep the map off the server.' };
 
   if (isMap) {
     let parsed = null;
@@ -89,7 +94,7 @@ function scanFile(root, file, framework, notes, gaps) {
         detection: ['static'],
         rules: ['ERR-02'],
         where: { locations: [{ file }] },
-        extension: checked({ ...SOURCES_BASE, frameworks: [framework], sourcesContent: embedded }, file),
+        extension: checked({ ...SOURCES_BASE, frameworks: [framework], sourcesContent: embedded, ...(stripSources ? { fix: stripSources } : {}) }, file),
       }, { forbidden }));
     }
   }
@@ -132,6 +137,10 @@ function scanFile(root, file, framework, notes, gaps) {
         basis: 'value',
         original: !!original,
         secret: { issuer: k.issuer, kind: k.kind, ...(k.test !== undefined ? { test: k.test } : {}), ...(k.prefix ? { prefix: k.prefix } : {}), ...(k.role ? { role: k.role } : {}), length: k.length },
+        fix: span && h.index > span.index && h.index < span.index + span.length ? stripSources
+          // Blanked in place, not cut: the same length keeps every later column,
+          // and with it what the source map says about the other keys.
+          : { edits: [{ file, line: pos.line, column: pos.column, length: h.length, replace: ' '.repeat(h.length) }], note: `The edit shows ${file} once the key is gone from client code: move the code that reads it to the server, rebuild, and rotate the key, since it has been served.` },
       }, file),
     }, { forbidden }));
   }

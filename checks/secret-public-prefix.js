@@ -96,6 +96,11 @@ export function run(root) {
         frameworks: exposedBy.map((f) => f.id),
         basis: key ? 'value' : 'name',
         ...(key ? { secret: { issuer: key.issuer, kind: key.kind, test: key.test, prefix: key.prefix, length: key.length } } : { token }),
+        // The fix: drop the prefix, so no framework sends it to the client.
+        fix: {
+          edits: [{ file, line: v.line, column: nameColumn(root, file, v), length: prefix.length, replace: '' }],
+          note: key ? `Code that reads ${v.name} must read ${v.name.slice(prefix.length)} on the server instead; rotate the key, since it has shipped.` : `Code that reads ${v.name} must read ${v.name.slice(prefix.length)} on the server instead. If the value is public, rename it so it does not look secret, rather than drop the prefix.`,
+        },
       };
       const errors = validate(extensionSchema, extension);
       if (errors.length) throw new Error(`kerckhoffs extension for ${v.name}: ${errors.join('; ')}`);
@@ -121,6 +126,14 @@ export function run(root) {
       notes,
     },
   };
+}
+
+// The 1-based column where a variable's name starts on its line.
+function nameColumn(root, file, v) {
+  const line = readFileSync(join(root, file), 'utf8').split(/\r?\n/)[v.line - 1] ?? '';
+  const m = new RegExp(`^(\\s*(?:export\\s+)?)${v.name.replace(/[.$]/g, '\\$&')}\\s*=`).exec(line);
+  if (!m) throw new Error(`${file}:${v.line}: ${v.name} not found where the parser put it`);
+  return m[1].length + 1;
 }
 
 const cap = (s) => ({ stripe: 'Stripe', supabase: 'Supabase' }[s] ?? s);

@@ -6,7 +6,7 @@
   "type": "module",
   "bin": { "kerckhoffs": "bin/kerckhoffs.js" },
   "scripts": {
-    "test": "node scripts/unit-test.js && node scripts/pgrls-check.js && node scripts/control-test.js"
+    "test": "node scripts/unit-test.js && node scripts/pgrls-check.js && node scripts/control-test.js && node scripts/fix-test.js"
   },
   "engines": { "node": ">=22" }
 }
