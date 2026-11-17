@@ -89,6 +89,11 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('lex: an unclosed string is an error', threw);
   const c = readConfig('[api]\nenabled = true # on\nschemas = [\n  "public", # main\n  "api"\n]\n[auth]\nenable_signup = false\n');
   ok('config.toml: a multi-line array with comments, and a boolean', JSON.stringify(c) === '{"schemas":["public","api"],"signup":false}', JSON.stringify(c));
+  const cfg = (s) => { try { return JSON.stringify(readConfig(s)); } catch { return 'throws'; } };
+  ok('config.toml: a dotted key at the top level', cfg('api.schemas = ["x"]') === '{"schemas":["x"],"signup":true}');
+  ok('config.toml: quoted table and key names', cfg('["api"]\n"schemas" = ["y"]') === '{"schemas":["y"],"signup":true}');
+  ok('config.toml: an inline table that may set the key throws (a gap, not a default)', cfg('api = { schemas = ["z"] }') === 'throws');
+  ok('config.toml: auth.email.enable_signup is another key', cfg('[auth]\nenable_signup = false\n[auth.email]\nenable_signup = true') === '{"schemas":["public","storage","graphql_public"],"signup":false}');
   ok('config.toml: defaults when the keys are absent', JSON.stringify(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
 }
 {
@@ -119,6 +124,22 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('migrations: alter default privileges grants later tables', t.get('app.later')?.grants.get('anon').has('select') && !t.get('app.things').grants.get('anon').has('select'));
   ok('migrations: a schema without usage is not reachable', !reachable(project, st.schemaUsage, t.get('app.later'), 'anon'));
   ok('migrations: nothing here is a gap', st.gaps.length === 0, st.gaps.join('; '));
+  const two = (a, b) => {
+    writeFileSync(join(dir, 'supabase', 'migrations', '1_a.sql'), a);
+    writeFileSync(join(dir, 'supabase', 'migrations', '2_b.sql'), b);
+    return read(dir, { migrations: ['supabase/migrations/1_a.sql', 'supabase/migrations/2_b.sql'], exposed: ['public'] });
+  };
+  let s2 = two('create schema app; set local search_path to app; create table x (id int);', 'create table y (id int);');
+  ok('migrations: set local search_path ends with its file', s2.tables.has('app.x') && s2.tables.has('public.y'));
+  s2 = two('create schema app; set search_path to app;', 'create table y (id int);');
+  ok('migrations: a session set search_path carries into later files, with a note', s2.tables.has('app.y') && s2.notes.some((n) => /set by an earlier migration/.test(n)));
+  s2 = two('alter default privileges for role other_owner in schema public revoke all on tables from anon, authenticated;', 'create table y (id int);');
+  ok('migrations: default privileges for another role do not apply to tables the migrations create', s2.tables.get('public.y').grants.get('anon').size > 0);
+  s2 = two("do 'begin execute ''alter table public.y disable row level security''; end';", 'select 1;');
+  ok('migrations: a do block with a quoted body that talks about row-level security is a gap', s2.gaps.some((g) => /do block/.test(g)));
+  s2 = two('set role other_owner;', 'select 1;');
+  ok('migrations: set role is a gap', s2.gaps.some((g) => /set role/.test(g)));
+  rmSync(join(dir, 'supabase', 'migrations', '2_b.sql'));
   rmSync(dir, { recursive: true, force: true });
 }
 

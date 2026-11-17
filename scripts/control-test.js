@@ -206,6 +206,14 @@ const MIG = 'supabase/migrations';
   ok('gap: an alter table on row-level security that cannot be read makes the report partial', r.status === 'partial' && /cannot be read/.test(r.reason ?? ''), `status ${r.status}`);
 }
 {
+  const d = copy(R, 'linked-migration');
+  const outside = join(OUT, 'linked-migration-target.sql');
+  writeFileSync(outside, 'alter table public.orders enable row level security;\n');
+  symlinkSync(outside, join(d, MIG, '20260106000000_linked.sql'));
+  const r = scan(d, { only: [R] });
+  ok('gap: a symlinked migration is not followed and makes the report partial', r.status === 'partial' && /symlink/.test(r.reason ?? ''), `status ${r.status}`);
+}
+{
   const d = copy(R, 'enable-after');
   writeFileSync(join(d, MIG, '20260106000000_fix.sql'), 'alter table public.orders enable row level security;\nalter table public.coupons enable row level security;\nalter table public.invoices enable row level security;\n');
   const r = scan(d, { only: [R] });
