@@ -30,12 +30,13 @@ import * as secretInBundle from '../checks/secret-in-bundle.js';
 import * as rlsDisabled from '../checks/rls-disabled.js';
 import * as rlsPermissive from '../checks/rls-permissive.js';
 import * as publicKeyOpenTable from '../checks/public-key-open-table.js';
+import * as firebaseOpenRules from '../checks/firebase-open-rules.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, secretInBundle, secretPublicPrefix];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, secretInBundle, secretPublicPrefix];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
@@ -67,16 +68,18 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
-  try { runChecks(root, { only, modules, findings, incomplete, run }); } finally { leave(); }
+  try { runChecks(root, { only, modules, findings, incomplete, run, started }); } finally { leave(); }
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
   return report({ ...base, findings, run });
 }
 
-function runChecks(root, { only, modules, findings, incomplete, run }) {
+// Each check gets the root and the scan's start time (rules that compare
+// with the time, such as Firebase's test mode, are judged at that moment).
+function runChecks(root, { only, modules, findings, incomplete, run, started }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
-    try { r = c.run(root); } catch (e) {
+    try { r = c.run(root, { started }); } catch (e) {
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }

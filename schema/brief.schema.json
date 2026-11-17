@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/brief.schema.json",
   "title": "KERCKHOFFS brief",
-  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory (or in a directory above it): who may reach each table the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10). Version 1.",
+  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections and anonymousAuth were added without changing it, and every section is optional.",
   "type": "object",
-  "required": ["brief", "tables"],
+  "required": ["brief"],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
@@ -14,9 +14,68 @@
       "description": "Keyed by schema-qualified table name, as public.orders.",
       "propertyNames": { "pattern": "^[a-z_][a-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
       "additionalProperties": { "$ref": "#/$defs/table" }
+    },
+    "anonymousAuth": {
+      "type": "boolean",
+      "description": "Firebase: whether anonymous sign-in is on in the project's Authentication settings, which live in the console, not the repository. true: a rule that admits any signed-in user admits anyone, since anyone can sign in anonymously. Absent: findings say it cannot be judged from the repository."
+    },
+    "firestore": {
+      "type": "object",
+      "description": "Cloud Firestore: keyed by document path pattern below /databases/{database}/documents, as users/{userId} or users/{userId}/notes/{noteId}. A last segment {name=**} stands for every document below the path before it. Wildcard names need not match the rules'.",
+      "propertyNames": { "pattern": "^(?:(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})(?:/(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\}))*(?:/\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})?|\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})$" },
+      "additionalProperties": { "$ref": "#/$defs/firebasePath" }
+    },
+    "storage": {
+      "type": "object",
+      "description": "Cloud Storage: keyed by object path pattern below /b/{bucket}/o, as users/{userId}/{file=**}. The owner is a path wildcard.",
+      "propertyNames": { "pattern": "^(?:(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\})(?:/(?:[A-Za-z0-9_.~%@+:-]+|\\{[A-Za-z_][A-Za-z0-9_]*\\}))*(?:/\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})?|\\{[A-Za-z_][A-Za-z0-9_]*=\\*\\*\\})$" },
+      "additionalProperties": { "$ref": "#/$defs/firebasePath" }
+    },
+    "database": {
+      "type": "object",
+      "description": "Realtime Database: keyed by path, as users/$uid, with $ wildcards as the rules write them.",
+      "propertyNames": { "pattern": "^(?:[^./#$\\[\\]]+|\\$[A-Za-z_][A-Za-z0-9_]*)(?:/(?:[^./#$\\[\\]]+|\\$[A-Za-z_][A-Za-z0-9_]*))*$" },
+      "additionalProperties": { "$ref": "#/$defs/firebasePath" }
     }
   },
   "$defs": {
+    "firebasePath": {
+      "oneOf": [
+        {
+          "title": "owner",
+          "type": "object",
+          "required": ["access", "owner"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["owner"], "description": "Only the signed-in user who owns it may read or write it." },
+            "owner": { "type": "string", "pattern": "^(?:\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)$", "description": "Who owns it: a wildcard of the key holding the owner's user id ({userId}, or $uid in the Realtime Database), or a field of the document (Firestore) or child of the node (Realtime Database) holding it, compared with request.auth.uid or auth.uid." },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "public-read or signed-in-read",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public-read", "signed-in-read"], "description": "public-read: anyone may read it; no client may write it. signed-in-read: any signed-in user may read it; no client may write it." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "public, signed-in or server, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "signed-in", "server"], "description": "public: anyone may read and write it. signed-in: any signed-in user may read and write it. server: no client may reach it; the server uses the Admin SDK, which rules do not apply to." },
+            "reason": { "type": "string", "minLength": 1, "description": "Why, in the owner's words. Required, because each is easy to choose by mistake." },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
     "column": { "type": "string", "pattern": "^[a-z_][a-z0-9_$]*$" },
     "table": {
       "oneOf": [

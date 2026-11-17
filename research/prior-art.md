@@ -74,23 +74,36 @@ Read on 17 November 2026, for k01 to k05 ([../fixtures/PLAN.md](../fixtures/PLAN
 - **rls-doctor** (0.5.8, 11 October 2026, MIT) [P39]. Reads a live catalog, and `probe` impersonates app roles in a transaction it rolls back; for the local checks (k06, k07), not static.
 - **Squawk** [P40]. Lints migrations for safe deployment (locks, breaking changes); its policy rules ban statements by name (`ban-create-policy`, `ban-alter-row-level-security`) and do not judge whether row-level security is right.
 
+### Firebase rules, without a deployment
+
+Read on 17 November 2026, for k04 ([../fixtures/PLAN.md](../fixtures/PLAN.md)). Every static tool found matches text; none reads the rules as Firebase evaluates them, and none judges them against what the owner says each path is for. What is left for KERCKHOFFS's `firebase-open-rules` and `firebase-rules-permissive`: overlapping matches combined with OR (one catch-all grant overrides careful rules elsewhere), version 1 and 2 recursive wildcards, helper functions and `let`, `read` and `write` split into their methods, the Realtime Database cascade, test-mode dates judged against the scan's start, the owner mistakes agents write (create for anyone, an update that checks only the new owner, list open where get is not), and which files `firebase.json` actually deploys.
+
+- **Firebase's own tooling** [P45][P46]. The Emulator Suite runs only the tests a developer writes with `@firebase/rules-unit-testing` (6.0.0, Apache-2.0: `assertSucceeds`, `assertFails`), and needs Java 21 or later by firebase-tools' source. The Rules Playground in the console simulates one request at a time and has no command line. `firebase deploy` (firebase-tools 15.36.0) and the MCP server's `validate_security_rules` compile rules through the Rules API: syntax and type errors, not security. The templates `firebase init` writes are the test-mode catch-all for Firestore, `auth != null` for the Realtime Database, and `if false` for Storage. KERCKHOFFS uses the emulators as a development and CI cross-check of its fixtures (`scripts/emulator-check.sh`), never for a user.
+- **@firebase/eslint-plugin-security-rules** (0.0.2, 21 April 2026, Apache-2.0) [P41]. Google's own. Parses `.rules` files with Firebase's ANTLR grammar, then `no-open-reads` and `no-open-writes` match the permission text with whitespace removed against `/^allow.*read.*:iftrue;?$/i`; the write rule runs only on files named `firestore.rules`. `no-redundant-matches` finds identical match paths in one scope. No dates, no `auth != null`, no Realtime Database.
+- **react-doctor**, rule `firebase-permissive-rules` (0.9.23) [P42]. One regex over `firestore.rules`, `storage.rules` and `database.rules.json`: `if true`, or `if request.auth != null` unless directly followed by `&& request.auth.uid == resource.data.<field>;`.
+- **Small linters, 2026** [P43][P44]. firestore-lint (0.1.1, MIT) and firecheck (0.1.0, MIT), and a handful of others with 0 to 2 stars, list test-mode dates, auth-only reads, catch-all wildcards and, for firecheck, an owner taken from the new data. Their READMEs were read, not their code, and none was run; every one describes matching patterns in the text.
+- **Semgrep and CodeQL.** No rule for rules files; CodeQL models the client SDK (`Firebase.qll`).
+- **Live probers** [P47]. MobSF, the Nuclei template `insecure-firebase-database` and OpenFirebase request a deployed project's data without credentials. Out of scope (KERCKHOFFS reads the owner's own code), but they fix what "open" means: an anonymous read, or a path anyone can write.
+
 ## What each one sees
 
-| | Object ownership (IDOR) | Built client bundle | Running local app | Database RLS | Rate limits | Public env prefix |
-|---|---|---|---|---|---|---|
-| Semgrep CE | no rule found | skipped by default | no | no | no rule found | not documented |
-| CodeQL | no query | not documented | no | no | `js/missing-rate-limiting` | not documented |
-| gitleaks | no | if pointed at it | no | no | no | not documented |
-| TruffleHog | no | if pointed at it | no | no | no | not documented |
-| OSV-Scanner | no | no | no | no | no | no |
-| npm audit | no | no | no | no | no | no |
-| ZAP baseline | no | served responses only; no secret rule | yes | no | no | not documented |
-| Supabase advisors | structure of policies only | no | live database | yes, structurally | no | no |
-| pgrls | no | no | live or throwaway database; offline in part | yes, structurally, with a prover | no | no |
-| HTTP Observatory | no | no | yes, by host and port | no | no | no |
-| @snytch/nextjs | no | Next.js builds, with source maps | no | no | no | `NEXT_PUBLIC_`, by value, in `.env` and the build |
-| react-doctor | no | browser artifacts | no | no | no | four prefixes, by name, in artifacts and `package.json` |
-| squirrelscan | no | served scripts only | yes, by crawling | no | no | by value; the prefix only softens a generic match |
+| | Object ownership (IDOR) | Built client bundle | Running local app | Database RLS | Rate limits | Public env prefix | Firebase rules |
+|---|---|---|---|---|---|---|---|
+| Semgrep CE | no rule found | skipped by default | no | no | no rule found | not documented | no rule found |
+| CodeQL | no query | not documented | no | no | `js/missing-rate-limiting` | not documented | client SDK only |
+| gitleaks | no | if pointed at it | no | no | no | not documented | no |
+| TruffleHog | no | if pointed at it | no | no | no | not documented | no |
+| OSV-Scanner | no | no | no | no | no | no | no |
+| npm audit | no | no | no | no | no | no | no |
+| ZAP baseline | no | served responses only; no secret rule | yes | no | no | not documented | no |
+| Supabase advisors | structure of policies only | no | live database | yes, structurally | no | no | no |
+| pgrls | no | no | live or throwaway database; offline in part | yes, structurally, with a prover | no | no | no |
+| HTTP Observatory | no | no | yes, by host and port | no | no | no | no |
+| @snytch/nextjs | no | Next.js builds, with source maps | no | no | no | `NEXT_PUBLIC_`, by value, in `.env` and the build | no |
+| react-doctor | no | browser artifacts | no | no | no | four prefixes, by name, in artifacts and `package.json` | one regex: `if true`, `auth != null` |
+| squirrelscan | no | served scripts only | yes, by crawling | no | no | by value; the prefix only softens a generic match | no |
+| Firebase emulators | no | no | the developer's own tests | no | no | no | the real engine, for the requests a test makes |
+| @firebase/eslint-plugin-security-rules | no | no | no | no | no | no | `if true` only, by text |
 
 ## The gap
 
@@ -98,7 +111,7 @@ Each tool answers one question well. None of them answers the questions in [thre
 
 **1. Ownership.** No tool here checks that a handler which loads a record by an id from the request also checks that the record belongs to the caller. This is the most frequent class in studies of apps written by coding agents [E5][E6]. A useful first check is narrow and structural: a route handler that reads an id from its params or body, queries by that id, and has no comparison against the session user on that path. It will not be complete. It is a gate on the commonest shape of the mistake.
 
-**2. Policies against intent.** splinter finds a table with RLS off or a policy of `USING (true)`. It cannot know that `orders` should be readable only by its owner. KERCKHOFFS can read the migrations and the app's queries together, and ask the owner once, in the brief, which tables are per-user. The check then compares the policy with that answer. The CVE that hit 170 apps was a scanner that checked a policy existed, not that it was right [E8].
+**2. Policies against intent.** splinter finds a table with RLS off or a policy of `USING (true)`. It cannot know that `orders` should be readable only by its owner. KERCKHOFFS can read the migrations and the app's queries together, and ask the owner once, in the brief, which tables are per-user. The check then compares the policy with that answer. The CVE that hit 170 apps was a scanner that checked a policy existed, not that it was right [E8]. Firebase rules are the same problem: `request.auth != null` is right for a collection every signed-in user may read and a breach for per-user data, and the linters above match the text without knowing which.
 
 **3. A server-only value that reaches the browser without a public prefix.** Reading `.env` files and bundles with the frameworks' prefix rules is covered: by @snytch/nextjs for Next.js, by react-doctor for four frameworks by name, and by squirrelscan by value on a served site [P32][P33][P35]. KERCKHOFFS's `secret-public-prefix` check does the same job across seven frameworks and is not new. The part that is mostly open is a value with no public prefix that still ends up in client code because a module that reads it is imported across the client boundary (a shared module, a `'use client'` file). @snytch/nextjs starts on it for Next.js with `--graph`, which needs a production build's `.next/trace` and reports a structural warning from names the user lists as server-only [P32]; no tool reviewed here documents it for other frameworks or from source. That check is planned in [../fixtures/PLAN.md](../fixtures/PLAN.md#later-the-import-graph).
 
@@ -156,3 +169,10 @@ Tool sources are numbered P. Evidence sources (E) are listed in [threat-model.md
 | P38 | react-doctor rule `supabase-table-missing-rls`: https://www.react.doctor/docs/rules/react-doctor/supabase-table-missing-rls ; source `packages/oxlint-plugin-react-doctor/src/plugin/rules/security-scan/supabase-table-missing-rls.ts` in https://github.com/millionco/react-doctor |
 | P39 | rls-doctor: https://registry.npmjs.org/rls-doctor ; https://github.com/subhajitlucky/rls-doctor |
 | P40 | Squawk rules: https://squawkhq.com/docs/rules |
+| P41 | @firebase/eslint-plugin-security-rules: https://github.com/firebase/eslint-tools |
+| P42 | react-doctor rule `firebase-permissive-rules`, source in https://github.com/millionco/react-doctor |
+| P43 | firestore-lint: https://github.com/KoseiTanno/firestore-lint |
+| P44 | firecheck: https://github.com/Ivanko-del/firecheck ; firebase-rules-audit: https://github.com/cekuu35/firebase-rules-audit |
+| P45 | firebase-tools 15.36.0: https://github.com/firebase/firebase-tools ; init templates `templates/init/firestore/firestore.rules`, `templates/init/storage/storage.rules`, `src/init/features/database.ts` ; Emulator Suite: https://firebase.google.com/docs/emulator-suite/install_and_configure |
+| P46 | Firebase. *Test your Cloud Firestore Security Rules* (`@firebase/rules-unit-testing`): https://firebase.google.com/docs/firestore/security/test-rules-emulator ; *Rules Playground*: https://firebase.google.com/docs/rules/simulator |
+| P47 | MobSF: https://github.com/MobSF/Mobile-Security-Framework-MobSF ; Nuclei template `insecure-firebase-database`: https://github.com/projectdiscovery/nuclei-templates ; OpenFirebase: https://github.com/Icex0/OpenFirebase |

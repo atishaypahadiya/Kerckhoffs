@@ -321,6 +321,88 @@ for (const signup of [true, false]) {
   ok(`roles: a policy open to authenticated only is reached with the key ${signup ? 'when sign-ups are on' : 'not at all when sign-ups are off'}`, hit === signup);
 }
 
+// ---- firebase-open-rules (k04) ----
+const FO = 'firebase-open-rules';
+const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includes(from)) throw new Error(`control: ${from} is not in ${p}`); writeFileSync(p, t.replace(from, to)); };
+{
+  const d = copy(FO, 'time');
+  const at = (iso) => fps(scan(d, { only: [FO], started: new Date(iso) })).some((x) => x.startsWith(`${FO}|apps/prototype/`));
+  ok('time: test mode is judged at the scan\'s start: open in 2098, a note and no finding in 2100', at('2098-12-31T00:00:00Z') && !at('2100-01-02T00:00:00Z'));
+  const r = scan(d, { only: [FO], started: new Date('2100-01-02T00:00:00Z') });
+  ok('time: the expired rule\'s note says to write real rules, not extend the date', r.kerckhoffs.checks[FO].notes.some((n) => n.startsWith('apps/prototype/firestore.rules:6: test mode expired') && /do not extend the date/.test(n)));
+}
+{
+  const d = copy(FO, 'no-config');
+  rmSync(join(d, 'apps/shop/firebase.json'));
+  const r = scan(d, { only: [FO] });
+  ok('deploy: without firebase.json, the shop\'s rules are read by their conventional names, and legacy/firestore.rules with them',
+    fps(r).some((x) => x.startsWith(`${FO}|apps/shop/legacy/firestore.rules|`)) && fps(r).some((x) => x.startsWith(`${FO}|apps/shop/storage.rules|`)) && r.kerckhoffs.checks[FO].notes.some((n) => /pasted into the Firebase console/.test(n)));
+}
+{
+  const d = copy(FO, 'named-missing');
+  writeFileSync(join(d, 'apps/shop/firebase.json'), '{ "firestore": { "rules": "rules/firestore.rules" } }\n');
+  const r = scan(d, { only: [FO] });
+  ok('deploy: firebase.json naming a rules file that is not there makes the report partial', r.status === 'partial' && /apps\/shop\/firebase\.json: names firestore rules at apps\/shop\/rules\/firestore\.rules, which is not there/.test(r.reason), `${r.status}: ${r.reason}`);
+}
+{
+  const d = copy(FO, 'comments');
+  const p = join(d, 'apps/shop/firebase.json');
+  writeFileSync(p, `// KERCKHOFFS fixture\n/* firebase-tools reads this file with comments allowed */\n${readFileSync(p, 'utf8')}`);
+  const q = join(d, 'apps/shop/database.rules.json');
+  writeFileSync(q, readFileSync(q, 'utf8').replace('"rules": {', '"rules": { // comments are allowed here too'));
+  const r = scan(d, { only: [FO] });
+  ok('json: comments in firebase.json and database.rules.json are read past, as firebase-tools and the emulator do', r.status === 'complete' && fps(r).join() === fps(report(FO, 'vulnerable')).join(), `${r.status}: ${r.reason ?? ''}`);
+}
+{
+  const d = copy(FO, 'unparseable');
+  edit(join(d, 'apps/internal/firestore.rules'), 'allow read, write: if request.auth != null;', 'allow read, write: if (request.auth != null;');
+  const r = scan(d, { only: [FO] });
+  const others = fps(report(FO, 'vulnerable')).filter((x) => !x.includes('apps/internal/'));
+  ok('isolation: rules that cannot be parsed are a gap naming the line and column, and every other project is still read',
+    r.status === 'partial' && /apps\/internal\/firestore\.rules: not read, it could not be parsed as rules \(line 6, column [0-9]+: expected/.test(r.reason) && others.every((x) => fps(r).includes(x)), `${r.status}: ${r.reason}`);
+  ok('isolation: the parse error quotes nothing from the file', !/request\.auth/.test(r.reason));
+}
+{
+  const d = copy(FO, 'broken-config');
+  writeFileSync(join(d, 'apps/guest/firebase.json'), '{ "firestore": ');
+  const r = scan(d, { only: [FO] });
+  ok('isolation: a firebase.json that is not JSON is a gap, and the other projects are still read', r.status === 'partial' && /apps\/guest\/firebase\.json: not read, it is not valid JSON/.test(r.reason) && fps(r).some((x) => x.startsWith(`${FO}|apps/shop/`)), `${r.status}: ${r.reason}`);
+}
+{
+  const d = copy(FO, 'anonymous-undeclared');
+  edit(join(d, 'apps/guest/kerckhoffs.brief.json'), '"anonymousAuth": true,', '');
+  ok('anonymousAuth: undeclared, request.auth != null on one collection is not open whatever the intent', !fps(scan(d, { only: [FO] })).some((x) => x.startsWith(`${FO}|apps/guest/`)));
+  edit(join(d, 'apps/guest/kerckhoffs.brief.json'), '"brief": 1,', '"brief": 1, "anonymousAuth": false,');
+  ok('anonymousAuth: declared off, the same', !fps(scan(d, { only: [FO] })).some((x) => x.startsWith(`${FO}|apps/guest/`)));
+}
+{
+  const d = copy(FO, 'brief-public');
+  edit(join(d, 'apps/shop/kerckhoffs.brief.json'), '"orders/{orderId}": {\n      "access": "owner",\n      "owner": "owner"\n    }', '"orders/{orderId}": {\n      "access": "public",\n      "reason": "A public order board."\n    }');
+  ok('brief: if true on a path the brief declares public is not reported', !fps(scan(d, { only: [FO] })).some((x) => x.includes('/orders/')));
+  edit(join(d, 'apps/shop/kerckhoffs.brief.json'), '"access": "public",\n      "reason": "A public order board."', '"access": "public-read",\n      "reason": "A public order board."');
+  const f = scan(d, { only: [FO] }).findings.find((x) => x.fingerprint.includes('/orders/'));
+  ok('brief: declared public-read, the same rule is reported for its writes only', f?.kerckhoffs.methods.join() === 'create,update,delete', f?.kerckhoffs.methods.join());
+}
+{
+  const d = copy(FO, 'catch-all-declared');
+  writeFileSync(join(d, 'apps/internal/kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "{document=**}": { "access": "signed-in", "reason": "An internal tool: every signed-in employee reads and writes everything." } } }\n');
+  ok('brief: a catch-all for any signed-in user, declared signed-in, is not reported', !fps(scan(d, { only: [FO] })).some((x) => x.startsWith(`${FO}|apps/internal/`)));
+}
+{
+  const d = copy(FO, 'unknown-not-open');
+  edit(join(d, 'apps/shop/firestore.rules'), 'allow read, write: if true;', 'allow read, write: if get(/databases/$(database)/documents/flags/open).data.on == true;');
+  const r = scan(d, { only: [FO] });
+  ok('scope: a rule that reads another document is not open whatever the intent, and is no gap here', r.status === 'complete' && !fps(r).some((x) => x.includes('/orders/')));
+}
+{
+  const { guidedProblems } = await import('./fix-test.js');
+  const d = copy(FO, 'guided-incomplete');
+  const f = scan(d, { only: [FO] }).findings.find((x) => x.fingerprint.includes('/orders/'));
+  ok('fix test: k04b\'s guided fix lists every place that names orders', guidedProblems(d, f).length === 0, guidedProblems(d, f).join('; '));
+  f.kerckhoffs.fix.locations = f.kerckhoffs.fix.locations.filter((l) => l.file !== 'apps/shop/src/db.js');
+  ok('fix test: without the client query in src/db.js, k04b\'s guided fix fails the completeness check', guidedProblems(d, f).some((p) => /apps\/shop\/src\/db\.js:4/.test(p)));
+}
+
 // ---- the fix test (ground rule 7) ----
 {
   const { apply } = await import('../lib/fix.js');

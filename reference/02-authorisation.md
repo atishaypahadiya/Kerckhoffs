@@ -62,6 +62,8 @@ Maps to: CWE-862 · A01:2025
 
 Never deploy `allow read, write: if true`, or a test-mode rule that grants all users access until a date. Grant access to signed-in content owners.
 
+Read the rules as Firebase evaluates them: overlapping matches combine with OR, so one broad grant overrides every narrower rule it overlaps [S60]; in the Realtime Database a grant reaches everything below it and cannot be taken back deeper down [S62]; and `request.auth != null` admits everyone who can create an account, or anyone at all when anonymous sign-in is on. Give each per-user path a rule tied to its owner, for every method (`read` is get and list, `write` is create, update and delete [S60]).
+
 *Why:* Firebase's own guidance: "NEVER use this ruleset in production"; with open rules, "anyone who guesses your project ID can steal, modify, or delete the data" [S34]. An exposed Firebase storage bucket leaked about 72,000 user images in 2025 [E15].
 
 ### AUZ-08 · Keep elevated database keys out of request paths that act for a user

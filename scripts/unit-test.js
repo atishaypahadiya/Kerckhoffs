@@ -2,8 +2,9 @@
 // VLQ decoder against known values, and the source-map lookup against
 // Node's own implementation (node:module SourceMap) on every fixture map, so
 // the decoder is checked by code KERCKHOFFS did not write. Also key
-// classification, the hash-free file names fingerprints use, and the
-// command line's exit codes.
+// classification, the hash-free file names fingerprints use, the SQL and
+// Firebase rules readers, the policy and rule evaluators, and the command
+// line's exit codes.
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
@@ -180,6 +181,63 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('policy: a where inside a nested group is not taken for the outer one', kind('exists (select 1 from (select * from public.orders where true) o where o.id = order_id)') === 'unknown');
   ok('policy: a top-level or in the subquery\'s where is unknown', kind('exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()) or true)') === 'unknown');
   ok('policy: a join is unknown', kind('exists (select 1 from public.orders o join public.shares s on s.id = o.id where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
+}
+
+// Firebase rules: the reader, the path matcher and the evaluator.
+{
+  const { parseRules, parseExpr, parseJson, stripComments, RulesSyntax } = await import('../lib/firebase-rules.js');
+  const { matchPath, keySegments } = await import('../lib/firebase.js');
+  const { decide, testModeDate, OWNER, CALLER, ANY } = await import('../lib/firebase-eval.js');
+  const rules = (body, version = "rules_version = '2';\n") => parseRules(`${version}service cloud.firestore {\n  match /databases/{database}/documents {\n${body}\n  }\n}\n`);
+  const ast = rules('    function isOwner(u) { let me = request.auth.uid; return request.auth != null && me == u; }\n    match /users/{userId} {\n      allow read, write: if isOwner(userId);\n      match /notes/{noteId} { allow get; }\n    }');
+  const users = ast.services[0].body.matches[0].body.matches[0];
+  ok('rules: a service, nested matches, functions with let, and an allow with no condition are read', ast.version === '2' && users.path.map((s) => s.kind).join() === 'lit,var' && users.body.allows[0].methods.join() === 'read,write' && users.body.matches[0].body.allows[0].cond === null);
+  ok('rules: an allow keeps its line, column and span', users.body.allows[0].line === 6 && users.body.allows[0].column === 7);
+  ok('rules: no rules_version is version 1', rules('', '').version === '1');
+  const syntax = (text) => { try { parseRules(text); return null; } catch (e) { return e; } };
+  const e = syntax("service cloud.firestore { match /a/{b} { allow read: if request.auth.uid == 'sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY' && ; } }");
+  ok('rules: a syntax error names the line and column and quotes nothing', e instanceof RulesSyntax && /^line 1, column [0-9]+: expected an expression$/.test(e.message) && !e.message.includes('sk_test_'), e?.message);
+  ok('rules: an unknown method is an error', syntax('service cloud.firestore { match /a { allow peek: if true; } }') instanceof RulesSyntax);
+  ok('rules: a path literal with $(...) parts is read', parseExpr('get(/databases/$(database)/documents/users/$(request.auth.uid)).data.admin == true').t === 'bin');
+  ok('rules: === and /regex/ are read in Realtime Database rules only', parseExpr("auth.uid === $uid && auth.token.email.matches(/.*@example[.]com$/)", { mode: 'database' }).t === 'bin' && syntax('service cloud.firestore { match /a { allow read: if a === b; } }') instanceof RulesSyntax);
+  const json = '{\n  // a comment\n  "rules": { /* another */ ".read": "auth != null" }\n}\n';
+  const stripped = stripComments(json);
+  ok('json: comments are blanked, every position kept', stripped.length === json.length && stripped.split('\n').length === json.split('\n').length && !stripped.includes('comment'));
+  const read = parseJson(stripped).entries[0].value.entries[0];
+  ok('json: keys and values keep their line and column', read.at.line === 3 && read.value.line === 3 && read.value.column === json.split('\n')[2].indexOf('"auth') + 1);
+  ok('json: "//" inside a string is not a comment', stripComments('{"a": "http://x"}') === '{"a": "http://x"}');
+
+  const seg = (k) => keySegments(k);
+  ok('paths: {x=**} matches zero segments under version 2 and not under version 1', !!matchPath(seg('users/{u}/{rest=**}'), ['users', 'a'], true) && !matchPath(seg('users/{u}/{rest=**}'), ['users', 'a'], false));
+  ok('paths: a recursive wildcard in the middle (collection groups) matches', !!matchPath(seg('{path=**}/posts/{p}'), ['a', 'b', 'posts', 'p1'], true));
+  ok('paths: wildcards bind to their segments', matchPath(seg('users/{u}/notes/{n}'), ['users', 'a', 'notes', 'b'], true)?.get('n') === 'b');
+
+  const cond = (text) => parseExpr(text);
+  const probe = (over = {}) => ({ service: 'firestore', path: ['databases', '(default)', 'documents', 'docs', OWNER], vars: new Map([['id', OWNER]]), method: 'get', caller: 'signed-in', now: Date.UTC(2026, 10, 17), existing: new Map(), fixed: new Map(), ...over });
+  const v = (text, over) => decide(cond(text), probe(over)).verdict;
+  ok('eval: the owner wildcard denies a stranger and an anonymous caller', v('request.auth != null && request.auth.uid == id') === 'deny' && v('request.auth.uid == id', { caller: 'anonymous' }) === 'deny');
+  ok('eval: request.auth != null lets a stranger through, not an anonymous caller', v('request.auth != null') === 'allow' && v('request.auth != null', { caller: 'anonymous' }) === 'deny');
+  ok('eval: an error is false at the top, and true || error is true', v('request.auth.uid == id', { caller: 'anonymous' }) === 'deny' && v('true || request.auth.uid == 1', { caller: 'anonymous' }) === 'allow');
+  ok('eval: what the caller writes is the caller\'s choice', v('request.resource.data.owner == request.auth.uid', { method: 'update', existing: new Map([['owner', OWNER]]) }) === 'allow');
+  ok('eval: a fixed field of the new data is not', v('request.resource.data.owner == request.auth.uid', { method: 'create', existing: null, fixed: new Map([['owner', OWNER]]) }) === 'deny');
+  ok('eval: two tests of one written field must agree', v("request.resource.data.owner == request.auth.uid && request.resource.data.owner == 'someone else'", { method: 'update' }) === 'deny');
+  ok('eval: another document is unknown, and says why', decide(cond('get(/databases/$(database)/documents/a/b).data.x == 1'), probe()).why === 'it reads another document (get())');
+  ok('eval: the stored document\'s other fields are unknown', v('resource.data.visibility == "public"') === 'unknown');
+  ok('eval: ANY stored document: some document lets its owner through', v('request.auth.uid == resource.data.owner', { existing: ANY }) === 'allow');
+  ok('eval: test mode is open before its date and closed after', v('request.time < timestamp.date(2099, 1, 1)', { caller: 'anonymous' }) === 'allow' && v('request.time < timestamp.date(2020, 1, 1)', { caller: 'anonymous' }) === 'deny');
+  ok('eval: the test-mode date is read either way round', testModeDate(cond('timestamp.date(2099, 1, 1) > request.time')) === '2099-01-01' && testModeDate(parseExpr('now < 4070908800000', { mode: 'database' })) === '2099-01-01');
+  ok('eval: an anonymous sign-in has the anonymous provider', v("request.auth.token.firebase.sign_in_provider != 'anonymous'", { caller: 'anonymous-sign-in' }) === 'deny');
+  ok('eval: a stranger\'s token claims are unknown', v('request.auth.token.admin == true') === 'unknown');
+  ok('eval: string methods and regular expressions run whole-string', v("'a@example.com'.matches('.*@example[.]com')") === 'allow' && v("'a@example.com.evil'.matches('.*@example[.]com')") === 'deny');
+  ok('eval: functions nest at most 20 deep', (() => {
+    const deep = parseRules('service cloud.firestore { match /a { function f(n) { return f(n); } allow read: if f(1); } }').services[0].body.matches[0];
+    return decide(deep.body.allows[0].cond, probe(), [new Map(deep.body.functions.map((x) => [x.name, x]))]).verdict === 'unknown';
+  })());
+  const db = (text, over) => decide(parseExpr(text, { mode: 'database' }), probe({ service: 'database', vars: new Map([['$uid', OWNER]]), method: 'write', existing: new Map([['owner', OWNER]]), ...over })).verdict;
+  ok('eval (database): auth.uid === $uid denies a stranger; auth != null lets one through', db('auth != null && auth.uid === $uid') === 'deny' && db('auth != null') === 'allow');
+  ok('eval (database): data is the stored node, newData what the caller writes', db("data.child('owner').val() === auth.uid") === 'deny' && db("newData.child('owner').val() === auth.uid") === 'allow');
+  ok('eval (database): root reads another path, and is unknown', db("root.child('admins').child(auth.uid).exists()") === 'unknown');
+  void CALLER;
 }
 
 // The command line's exit codes (research/finding1-requirements.md).

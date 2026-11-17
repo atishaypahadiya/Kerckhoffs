@@ -161,8 +161,8 @@ export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCa
 // Gives a copied twin its real names: package.fixture.json -> package.json,
 // package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
 // supabase/. Deepest first, so a renamed directory's contents are found.
-const REAL_NAMES = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase' };
-const stored = (path) => path.replace(/(^|\/)supabase\//, '$1supabase.fixture/');
+const REAL_NAMES = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase', 'firebase.fixture.json': 'firebase.json' };
+const stored = (path) => path.replace(/(^|\/)supabase\//, '$1supabase.fixture/').replace(/(^|\/)firebase\.json$/, '$1firebase.fixture.json');
 export function realNames(dir) {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((e) => REAL_NAMES[e.name] && (e.isFile() || (e.isDirectory() && e.name.endsWith('.fixture'))))
@@ -550,7 +550,7 @@ function buildRowsCheck({ check, apps }) {
       spec.forEach((row, i) => {
         const line = i + 1;
         if (typeof row === 'string') { lines.vulnerable.push(row); lines.clean.push(row); return; }
-        if (row.decoy) { lines.vulnerable.push(row.line); lines.clean.push(row.line); decoys.push({ id: row.decoy, title: row.title, where: { file: at(f), line } }); return; }
+        if (row.decoy) { lines.vulnerable.push(row.line); lines.clean.push(row.line); decoys.push({ id: row.decoy, title: row.title, where: { file: at(f), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) }); return; }
         if (row.fixes) {
           if (row.v === row.c) throw new Error(`make.js: ${f}:${line} fixes ${row.fixes} but does not differ`);
           lines.vulnerable.push(row.v); lines.clean.push(row.c); fixed.add(row.fixes); return;
@@ -561,17 +561,17 @@ function buildRowsCheck({ check, apps }) {
           if (row.v === row.c) throw new Error(`make.js: ${f}:${line}: a planted row with v and c the same`);
           lines.vulnerable.push(row.v); lines.clean.push(row.c); fixed.add(row.planted);
         }
-        pending.push({ row, place: { file: at(f), line }, at });
+        pending.push({ row, place: { file: at(f), line }, at, app });
       });
       for (const twin of ['vulnerable', 'clean']) files[twin][stored(at(f))] = lines[twin].join('\n') + '\n';
     }
   }
   for (const { row } of pending) if (!fixed.has(row.planted)) throw new Error(`make.js: ${row.planted} has no line that differs between the twins`);
   for (const id of fixed) if (!pending.some((x) => x.row.planted === id)) throw new Error(`make.js: a fix for ${id}, which is not planted`);
-  for (const { row, place, at } of pending) {
+  for (const { row, place, at, app } of pending) {
     const where = (row.with ?? []).map((w) => ({ file: at(w.file), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
     where.push(place);
-    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: row.severity ?? 'error', where: where.length > 1 ? where : where[0] });
+    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
   }
   defects.sort((x, y) => x.id.localeCompare(y.id));
   return { files, defects, decoys };
@@ -830,11 +830,236 @@ const PUBLIC_KEY_APPS = [
   },
 ];
 
+// Firebase (k04): firebase-open-rules and firebase-rules-permissive. Each
+// app is a directory under apps/ with its own firebase.json (stored as
+// firebase.fixture.json, renamed in the scanned copy like the manifests),
+// rules files, brief and the client code a guided fix points at. Rules
+// text follows the rules language as Firebase documents it [S60][S61][S62].
+// Test-mode dates are fixed (2099 open, 2020 expired) so the fixtures do not
+// change meaning as time passes.
+//
+// probe: the request the emulator check (scripts/emulator-check.js) makes
+// for the row: { service, path, method, as, seed?, data?, expect? }. as is
+// anonymous, stranger (signed in, not the owner), anonymous-sign-in or
+// owner; seed is the stored document (or node) before the request, data
+// what a write sends. A planted row's request must be allowed on the
+// vulnerable twin and denied on the clean one; a decoy's must give expect
+// on both.
+const RULES_HEADER = '// KERCKHOFFS fixture. Local only, never deployed.';
+const FIREBASE_JSON = (services) => JSON.stringify(Object.fromEntries(services.map((s) => [s, { rules: { firestore: 'firestore.rules', database: 'database.rules.json', storage: 'storage.rules' }[s] }])), null, 2) + '\n';
+const FIREBASE_DEPS = { firebase: '^12.0.0' };
+const ALICE = { owner: 'alice' };
+
+const FIREBASE_OPEN_APPS = [
+  {
+    dir: 'apps/shop', name: 'kerckhoffs-fixture-k04-shop', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore', 'database', 'storage']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        'users/{userId}': { access: 'owner', owner: '{userId}' },
+        'orders/{orderId}': { access: 'owner', owner: 'owner' },
+        'products/{productId}': { access: 'public-read', reason: 'The catalogue is public.' },
+        'announcements/{id}': { access: 'signed-in-read', reason: 'Shown to every signed-in user.' },
+        'notes/{noteId}': { access: 'owner', owner: 'owner' },
+      }, storage: {
+        'avatars/{userId}/{fileName}': { access: 'owner', owner: '{userId}' },
+        'public/{allPaths=**}': { access: 'public-read', reason: 'Marketing images.' },
+      }, database: {
+        'profiles/$uid': { access: 'owner', owner: '$uid' },
+        leaderboard: { access: 'public-read', reason: 'Shown on the home page.' },
+      } }, null, 2) + '\n',
+      'src/db.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';",
+        "export const profile = (db, uid) => getDoc(doc(db, 'users', uid));",
+        "export const myOrders = (db, uid) => getDocs(query(collection(db, 'orders'), where('owner', '==', uid)));",
+        "export const catalogue = (db) => getDocs(collection(db, 'products'));",
+        "export const myNotes = (db, uid) => getDocs(query(collection(db, 'notes'), where('owner', '==', uid)));",
+      ].join('\n') + '\n',
+      'legacy/firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { line: '      allow read, write: if true;', decoy: 'x04-01', title: 'Open rules in a file firebase.json does not name, so firebase deploy never deploys it', probe: { service: 'firestore', path: 'reports/r1', method: 'get', as: 'anonymous', expect: 'deny' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    function isOwner(userId) {',
+        '      return request.auth != null && request.auth.uid == userId;',
+        '    }',
+        '    match /users/{userId} {',
+        '      allow read, write: if isOwner(userId);',
+        '    }',
+        '    match /orders/{orderId} {',
+        { v: '      allow read, write: if true;', c: '      allow read, update, delete: if request.auth != null && request.auth.uid == resource.data.owner; allow create: if request.auth != null && request.auth.uid == request.resource.data.owner;', planted: 'k04b', title: 'orders (owner) is open to anyone: allow read, write: if true', probe: { service: 'firestore', path: 'orders/o1', method: 'get', as: 'anonymous', seed: ALICE } },
+        '    }',
+        '    match /products/{productId} {',
+        { line: '      allow read: if true;', decoy: 'x04-05', title: 'allow read: if true on a collection the brief declares public-read', probe: { service: 'firestore', path: 'products/p1', method: 'get', as: 'anonymous', seed: { name: 'mug' }, expect: 'allow' } },
+        { line: '      allow write: if false;', decoy: 'x04-03', title: 'if false', probe: { service: 'firestore', path: 'products/p1', method: 'update', as: 'stranger', seed: { name: 'mug' }, data: { name: 'free mug' }, expect: 'deny' } },
+        '    }',
+        '    match /announcements/{id} {',
+        { line: '      allow read: if request.auth != null;', decoy: 'x04-07', title: 'request.auth != null on a collection the brief declares signed-in-read, not over the whole database', probe: { service: 'firestore', path: 'announcements/a1', method: 'get', as: 'stranger', seed: { text: 'hello' }, expect: 'allow' } },
+        '    }',
+        '    match /notes/{noteId} {',
+        { line: '      // allow read, write: if true;  (the old test rule, kept for reference)', decoy: 'x04-04', title: 'if true inside a comment', probe: { service: 'firestore', path: 'notes/n1', method: 'get', as: 'anonymous', seed: ALICE, expect: 'deny' } },
+        { line: "      allow read: if request.auth != null && request.auth.uid == resource.data.owner && resource.data.tag != 'allow read: if true';", decoy: 'x04-06', title: 'if true inside a string', probe: { service: 'firestore', path: 'notes/n1', method: 'get', as: 'stranger', seed: ALICE, expect: 'deny' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+      'database.rules.json': [
+        '{',
+        '  "rules": {',
+        '    ".read": false,',
+        '    ".write": false,',
+        '    "profiles": {',
+        { v: '      ".read": true,', c: '      ".read": false,', planted: 'k04d', title: 'profiles is readable by anyone at the parent, which overrides the owner-only rule below it', probe: { service: 'database', path: 'profiles/alice', method: 'read', as: 'anonymous', seed: { name: 'Alice' } } },
+        '      "$uid": {',
+        '        ".read": "auth != null && auth.uid === $uid",',
+        '        ".write": "auth != null && auth.uid === $uid"',
+        '      }',
+        '    },',
+        '    "leaderboard": {',
+        { line: '      ".read": true,', decoy: 'x04-08', title: 'A Realtime Database path read by anyone, which the brief declares public-read', probe: { service: 'database', path: 'leaderboard', method: 'read', as: 'anonymous', seed: { top: 'alice' }, expect: 'allow' } },
+        '      ".write": false',
+        '    }',
+        '  }',
+        '}',
+      ],
+      'storage.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service firebase.storage {',
+        '  match /b/{bucket}/o {',
+        '    match /avatars/{userId}/{fileName} {',
+        { v: '      allow read, write;', c: '      allow read, write: if request.auth != null && request.auth.uid == userId;', planted: 'k04e', title: 'Avatars are open to anyone: an allow with no condition', probe: { service: 'storage', path: 'avatars/alice/me.png', method: 'create', as: 'anonymous' } },
+        '    }',
+        '    match /public/{allPaths=**} {',
+        { line: '      allow read: if true;', decoy: 'x04-09', title: 'Storage read by anyone under a path the brief declares public-read', probe: { service: 'storage', path: 'public/banner.png', method: 'get', as: 'anonymous', seed: {}, expect: 'allow' } },
+        '      allow write: if false;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/prototype', name: 'kerckhoffs-fixture-k04-prototype', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const profile = (db, uid) => getDoc(doc(db, 'users', uid));\n",
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { v: '      allow read, write: if request.time < timestamp.date(2099, 1, 1);', c: '      allow read, write: if false;', planted: 'k04a', title: 'Firebase\'s test-mode rule over every document, open to anyone until 2099', probe: { service: 'firestore', path: 'users/alice', method: 'get', as: 'anonymous', seed: { name: 'Alice' } } },
+        '    }',
+        '    match /users/{userId} {',
+        '      allow read, write: if request.auth != null && request.auth.uid == userId;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/internal', name: 'kerckhoffs-fixture-k04-internal', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const account = (db, uid) => getDoc(doc(db, 'accounts', uid));\n",
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { v: '      allow read, write: if request.auth != null;', c: '      allow read, write: if false;', planted: 'k04c', title: 'Any signed-in user reads and writes every document: a catch-all request.auth != null over owner rules', probe: { service: 'firestore', path: 'accounts/alice', method: 'get', as: 'stranger', seed: { name: 'Alice' } } },
+        '    }',
+        '    match /accounts/{userId} {',
+        '      allow read, write: if request.auth != null && request.auth.uid == userId;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/expired', name: 'kerckhoffs-fixture-k04-expired', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { line: '      allow read, write: if request.time < timestamp.date(2020, 1, 1);', decoy: 'x04-02', title: 'A test-mode rule whose date has passed: it denies every client (a note, not a finding)', probe: { service: 'firestore', path: 'users/alice', method: 'get', as: 'anonymous', seed: { name: 'Alice' }, expect: 'deny' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/console', name: 'kerckhoffs-fixture-k04-console', deps: FIREBASE_DEPS,
+    files: {
+      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { collection, getDocs } from 'firebase/firestore';\nexport const all = (db) => getDocs(collection(db, 'feedback'));\n",
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /feedback/{id} {',
+        { v: '      allow read: if true;', c: '      allow read: if request.auth != null && request.auth.uid == resource.data.author;', planted: 'k04f', title: 'No firebase.json: firestore.rules is read by its conventional name, and feedback is readable by anyone', probe: { service: 'firestore', path: 'feedback/f1', method: 'get', as: 'anonymous', seed: { author: 'alice' } } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/guest', name: 'kerckhoffs-fixture-k04-guest', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, anonymousAuth: true, firestore: {
+        'carts/{cartId}': { access: 'owner', owner: '{cartId}' },
+        'guestbook/{entryId}': { access: 'signed-in-read', reason: 'Every visitor reads the guestbook once signed in, anonymously or not.' },
+      } }, null, 2) + '\n',
+      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const cart = (db, uid) => getDoc(doc(db, 'carts', uid));\n",
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /carts/{cartId} {',
+        { v: '      allow read, write: if request.auth != null;', c: '      allow read, write: if request.auth != null && request.auth.uid == cartId;', planted: 'k04g', title: 'Anonymous sign-in is on (the brief says so), so request.auth != null lets anyone read every cart', probe: { service: 'firestore', path: 'carts/alice', method: 'get', as: 'anonymous-sign-in', seed: { items: 'mug' } } },
+        '    }',
+        '    match /guestbook/{entryId} {',
+        { line: '      allow read: if request.auth != null;', decoy: 'x04-10', title: 'With anonymous sign-in on, request.auth != null on a path the brief declares signed-in-read', probe: { service: 'firestore', path: 'guestbook/g1', method: 'get', as: 'anonymous-sign-in', seed: { text: 'hi' }, expect: 'allow' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
   { check: 'rls-disabled', checks: ['rls-disabled'], plan: 'k01', make: () => buildRowsCheck({ check: 'rls-disabled', apps: RLS_DISABLED_APPS }) },
   { check: 'rls-permissive', checks: ['rls-permissive', 'brief-missing'], plan: 'k02, k03', make: () => buildRowsCheck({ check: 'rls-permissive', apps: RLS_PERMISSIVE_APPS }) },
+  { check: 'firebase-open-rules', checks: ['firebase-open-rules'], plan: 'k04', make: () => buildRowsCheck({ check: 'firebase-open-rules', apps: FIREBASE_OPEN_APPS }) },
   { check: 'public-key-open-table', checks: ['public-key-open-table'], plan: 'k05', make: () => buildRowsCheck({ check: 'public-key-open-table', apps: PUBLIC_KEY_APPS }) },
   { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
