@@ -420,6 +420,24 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   ok('gap: a rule that reads another document, on a briefed path, makes the report partial and names the rule', r.status === 'partial' && /profiles\/\{userId\} \(owner\): get by a signed-in user who is not the owner could not be judged against the brief: `?allow read, write: if exists/.test(r.reason) && /it reads another document \(exists\(\)\)/.test(r.reason), `${r.status}: ${r.reason}`);
 }
 {
+  // A rules file is input: one built to be slow must still scan quickly,
+  // and on a briefed path what cannot be evaluated is a gap, not a verdict.
+  const hostile = {
+    'helpers that fan out to 2^20 calls': [/too many steps/, `${['function f19(x) { return x == \'never\'; }', ...Array.from({ length: 19 }, (_, k) => `function f${18 - k}(x) { return f${19 - k}(x) || f${19 - k}(x); }`)].join('\n    ')}\n    match /profiles/{userId} {\n      allow read, write: if f0(userId);`],
+    'a string doubled by let 40 times': [/value too large/, `function grow(s0) { ${Array.from({ length: 40 }, (_, i) => `let s${i + 1} = s${i} + s${i};`).join(' ')} return s40.size() > 0; }\n    match /profiles/{userId} {\n      allow read, write: if grow(userId);`],
+    'a backtracking pattern': [/does not run/, `match /profiles/{userId} {\n      allow read, write: if '${'a'.repeat(40)}!'.matches('(a+)+');`],
+    'bounded repeats that cost what unbounded ones do': [/does not run/, `match /profiles/{userId} {\n      allow read, write: if '${'a'.repeat(200)}!'.matches('a{0,200}a{0,200}a{0,200}a{0,200}b');`],
+  };
+  for (const [label, [why, rules]] of Object.entries(hostile)) {
+    const d = copy(FP, `hostile-${label.split(' ')[1]}`);
+    edit(join(d, 'apps/shop/firestore.rules'), '    match /profiles/{userId} {\n      allow read, write: if isOwner(userId);', `    ${rules}`);
+    const t0 = Date.now();
+    const r = scan(d, { only: FPCHECKS });
+    const ms = Date.now() - t0;
+    ok(`cost: ${label} on a briefed path is a gap, and the scan finishes quickly`, r.status === 'partial' && /profiles\/\{userId\} \(owner\)/.test(r.reason) && why.test(r.reason) && ms < 10000, `${r.status} in ${ms} ms: ${(r.reason ?? '').slice(0, 160)}`);
+  }
+}
+{
   const d = copy(FP, 'unjudgeable-undeclared');
   edit(join(d, 'apps/shop/firestore.rules'), 'allow read, write: if isOwner(userId);\n    }\n    match /products', 'allow read, write: if exists(/databases/$(database)/documents/admins/$(request.auth.uid));\n    }\n    match /products');
   ok('scope: the same rule on an undeclared path is not a gap', scan(d, { only: FPCHECKS }).status === 'complete');
