@@ -1,8 +1,8 @@
 // report/1: one run of one specialist on one subject, and its findings.
 //
-// Tracks the unmerged contract: core/schema/report.schema.json is a copy of
-// ITTEN's schema/report.schema.json on release/0.3.5 at 0b8837b, which is not
-// yet merged. See core/schema/README.md.
+// Pinned to the released contract: core/schema/report.schema.json is a copy
+// of ITTEN's schema/report.schema.json at the release tag v0.3.5. See
+// core/schema/README.md.
 //
 // Shared code: nothing here imports from a specialist.
 

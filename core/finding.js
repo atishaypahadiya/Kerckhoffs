@@ -1,9 +1,9 @@
 // finding/1: the finding format every specialist in the set writes.
 //
-// Tracks the unmerged contract: core/schema/finding.schema.json is a copy of
-// ITTEN's schema/finding.schema.json on release/0.3.5 at 0b8837b, which is not
-// yet merged. When the contract merges or changes, copy it again (see
-// core/schema/README.md) and rerun the fixture tests.
+// Pinned to the released contract: core/schema/finding.schema.json is a copy
+// of ITTEN's schema/finding.schema.json at the release tag v0.3.5. When the
+// contract changes, copy it again from the new tag (see
+// core/schema/README.md) and rerun the tests.
 //
 // Shared code: nothing here imports from a specialist, so core/ can be lifted
 // out as it is. A specialist passes its name and its own fields; the core

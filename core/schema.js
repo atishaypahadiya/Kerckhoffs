@@ -1,5 +1,5 @@
 // A small JSON Schema validator, no dependencies. Copied unchanged in its
-// logic from ITTEN (scripts/lib/schema.js on release/0.3.5 at 0b8837b), so
+// logic from ITTEN (scripts/lib/schema.js at the release tag v0.3.5), so
 // both specialists read finding/1 and report/1 the same way. Shared code: it
 // imports nothing from KERCKHOFFS and can be lifted out with the rest of core/.
 // Supported: type, required, properties, additionalProperties, items,
