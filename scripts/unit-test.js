@@ -56,7 +56,7 @@ for (const f of maps) {
 }
 
 // Keys.
-ok('classify: Stripe secret', classify('sk_live_x')?.kind === 'secret key' && classify('sk_live_x').public === false);
+ok('classify: Stripe secret', classify('sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY')?.kind === 'secret key' && classify('sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY').public === false);
 ok('classify: Stripe publishable is public', classify('pk_test_x')?.public === true);
 ok('classify: service_role JWT by role claim', classify(fixtureJwt('service_role'))?.role === 'service_role' && classify(fixtureJwt('service_role')).public === false);
 ok('classify: anon JWT is public', classify(fixtureJwt('anon'))?.public === true);
