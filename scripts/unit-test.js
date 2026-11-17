@@ -237,6 +237,20 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('eval (database): auth.uid === $uid denies a stranger; auth != null lets one through', db('auth != null && auth.uid === $uid') === 'deny' && db('auth != null') === 'allow');
   ok('eval (database): data is the stored node, newData what the caller writes', db("data.child('owner').val() === auth.uid") === 'deny' && db("newData.child('owner').val() === auth.uid") === 'allow');
   ok('eval (database): root reads another path, and is unknown', db("root.child('admins').child(auth.uid).exists()") === 'unknown');
+  {
+    const helpers = Array.from({ length: 20 }, (_, i) => `function f${i}(x) { return ${i === 19 ? "x == 'never'" : `f${i + 1}(x) || f${i + 1}(x)`}; }`).join(' ');
+    const wide = parseRules(`service cloud.firestore { match /a { ${helpers} allow read: if f0('x'); } }`).services[0].body.matches[0];
+    const t0 = Date.now();
+    const r = decide(wide.body.allows[0].cond, probe(), [new Map(wide.body.functions.map((x) => [x.name, x]))]);
+    ok('eval: helpers that fan out to 2^20 calls stop at the step budget, as unknown, quickly', r.verdict === 'unknown' && /too many steps/.test(r.why) && Date.now() - t0 < 5000, `${r.verdict} in ${Date.now() - t0} ms`);
+  }
+  {
+    const { riskyRegex } = await import('../lib/firebase-eval.js');
+    ok('eval: a repeated group, a back-reference or many repeats is not run', riskyRegex('(a+)+$') && riskyRegex('(a|aa)*') && riskyRegex('(x)\\1') && riskyRegex('.*.*.*.*x') && !riskyRegex('.*@example[.]com') && !riskyRegex('[a-z]+_(draft|final)'));
+    const t0 = Date.now();
+    ok('eval: such a pattern on a string built to make it backtrack is unknown, quickly', v(`'${'a'.repeat(40)}!'.matches('(a+)+')`) === 'unknown' && Date.now() - t0 < 1000);
+    ok('eval: any pattern on a string over 256 characters is unknown', v(`'${'a'.repeat(300)}'.matches('a*')`) === 'unknown');
+  }
   void CALLER;
 }
 
