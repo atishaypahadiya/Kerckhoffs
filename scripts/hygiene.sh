@@ -16,7 +16,7 @@
 #   scripts/hygiene.sh msg <file>    a commit message (commit-msg hook)
 #   scripts/hygiene.sh all           every tracked file and every commit message
 #
-# Hooks: git config core.hooksPath scripts/hooks
+# Setup on a fresh clone: scripts/setup.sh
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -31,6 +31,9 @@ fi
 patterns="$(mktemp)"
 trap 'rm -f "$patterns"' EXIT
 grep -vE '^[[:space:]]*(#|$)' "$terms_file" | grep -v '^private ' > "$patterns" || true
+if [[ ! -s "$patterns" ]]; then
+  echo "hygiene: .kerckhoffs-private-terms has no patterns; nothing is checked" >&2
+fi
 private_paths=()
 while IFS= read -r line; do
   private_paths+=("${line#private }")

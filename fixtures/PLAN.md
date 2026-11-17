@@ -93,7 +93,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k34 | `unsafe-url-scheme` | INJ-04 | S | A profile's website is rendered as `href` without a scheme check, so `javascript:` runs. | `https:` and `http:` only. |
 | k35 | `dynamic-eval` | INJ-05 | S | A discount rule from the request is evaluated with `new Function`. | Rules are a fixed table. |
 | k36 | `known-vuln-dependency` | DEP-01 | S | The lockfile pins `lodash` 4.17.20, which has published advisories, among them GHSA-35jh-r3h4-6jhm (CVE-2021-23337). | No third-party dependencies. |
-| k37 | `missing-package` | DEP-02 | S | The manifest names an unpublished package under the owner's own npm scope. Analysed statically only, never installed. | Not present. |
+| k37 | `missing-package` | DEP-02 | S | The manifest names `@atishaypahadiya/kerckhoffs-fixture-missing-package`, under the owner's own npm scope. Nothing is ever published under that name; the fixture is analysed statically only, never installed. | Not present. |
 | k38 | `cors-origin` | HDR-08, HDR-09 | C, L | `/api/*` reflects any `Origin` with `Access-Control-Allow-Credentials: true`. | An exact-match allow-list of the fixture's own origin, with `Vary: Origin`. |
 | k39 | `error-detail` | ERR-01 | S, L | Malformed JSON returns `err.stack`; an unknown order returns the SQL error text. | A generic message and a reference id. |
 | k40 | `debug-mode` | ERR-02 | C | The start script sets `NODE_ENV=development`, and the source map is served. | `NODE_ENV=production`; the source map is not served. |
@@ -145,11 +145,10 @@ A second fixture on the stack agents actually produce: a Next.js-style app with 
 
 - Stack: the plain Node fixture first; the realistic fixture later, as above.
 - Fake keys: the issuer's real prefix with the body `KERCKHOFFS_FIXTURE_NOT_A_KEY`; `fixtures/**` excluded from secret scanning.
-- Missing package: a name under the owner's own npm scope, which no one else can publish to; analysed statically only, never installed.
+- Missing package: `@atishaypahadiya/kerckhoffs-fixture-missing-package`, under the owner's own npm scope, which no one else can publish to. Never published, analysed statically only, never installed.
 - Row-level security: plain Postgres with RLS first.
 - Dependabot: only real manifests; fixture manifests stored under names it does not read.
 
 ## Open
 
-- **The npm scope** for k37, to be filled in by the owner.
 - **finding/1.** What KERCKHOFFS needs from the shared format is set out in [../research/finding1-requirements.md](../research/finding1-requirements.md).
