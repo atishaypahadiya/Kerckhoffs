@@ -2,11 +2,13 @@
 // VLQ decoder against known values, and the source-map lookup against
 // Node's own implementation (node:module SourceMap) on every fixture map, so
 // the decoder is checked by code KERCKHOFFS did not write. Also key
-// classification and the hash-free file names fingerprints use.
+// classification, the hash-free file names fingerprints use, and the
+// command line's exit codes.
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SourceMap } from 'node:module';
@@ -66,6 +68,17 @@ ok('findKeys: never returns more than it matched', findKeys(`x=${fixtureJwt('ser
 // Hash-free names.
 const U = { 'dist/assets/app-3f9a1c2e.js': 'dist/assets/app-*.js', 'dist/assets/app-3f9a1c2e.js.map': 'dist/assets/app-*.js.map', 'build/static/js/main.4d5e6f7a.js': 'build/static/js/main.*.js', '_astro/checkout.B1c2D3e4.js': '_astro/checkout.*.js', 'nodes/2.Ab12Cd34.js': 'nodes/2.*.js', 'dist/assets/checkout-flow.js': 'dist/assets/checkout-flow.js', 'dist/index.html': 'dist/index.html' };
 for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, unhashed(a));
+
+// The command line's exit codes (research/finding1-requirements.md).
+const UNIT = join(ROOT, 'dist', 'unit');
+rmSync(UNIT, { recursive: true, force: true });
+mkdirSync(join(UNIT, 'empty'), { recursive: true });
+const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js'), ...args], { cwd: ROOT, encoding: 'utf8' }).status;
+ok('exit 64: no directory given', cli() === 64, `got ${cli()}`);
+ok('exit 64: --out without a file', cli(join(UNIT, 'empty'), '--out') === 64);
+ok('exit 2: a directory that does not exist is refused', cli(join(UNIT, 'missing'), '--out', join(UNIT, 'missing.json')) === 2);
+ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 0);
+rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

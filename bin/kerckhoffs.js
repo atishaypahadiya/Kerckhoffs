@@ -4,9 +4,10 @@
 //
 // Usage: node bin/kerckhoffs.js <dir> [--out <file>]
 //   The report goes to <file>, or dist/reports/<dir name>/report.json.
-// Exit codes: 0 complete with no findings, 1 findings, 2 refused or bad
-// usage, 3 partial with no findings (something could not be read, so the
-// silence vouches for nothing).
+// Exit codes: 0 complete with no findings, 1 findings, 2 refused, 3 partial
+// with no findings (something could not be read, so the silence vouches for
+// nothing), 64 bad usage (EX_USAGE in sysexits.h). The shared proposal is in
+// research/finding1-requirements.md.
 
 import { readFileSync, statSync, realpathSync } from 'node:fs';
 import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
@@ -62,7 +63,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const dir = args.find((a, i) => !a.startsWith('--') && i !== outAt + 1);
   if (!dir || (outAt >= 0 && !out)) {
     console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>]');
-    process.exit(2);
+    process.exit(64);
   }
   const r = scan(dir);
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
