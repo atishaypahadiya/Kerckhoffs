@@ -92,11 +92,14 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   const cfg = (s) => { try { return JSON.stringify(readConfig(s)); } catch { return 'throws'; } };
   ok('config.toml: a dotted key at the top level', cfg('api.schemas = ["x"]') === '{"schemas":["x"],"signup":true}');
   ok('config.toml: quoted table and key names', cfg('["api"]\n"schemas" = ["y"]') === '{"schemas":["y"],"signup":true}');
-  ok('config.toml: an inline table that may set the key throws (a gap, not a default)', cfg('api = { schemas = ["z"] }') === 'throws');
   ok('config.toml: auth.email.enable_signup is another key', cfg('[auth]\nenable_signup = false\n[auth.email]\nenable_signup = true') === '{"schemas":["public","storage","graphql_public"],"signup":false}');
   ok('config.toml: a header-like line inside another key\'s multi-line string is not a header', cfg('[api]\nnote = """\n[db]\n"""\nschemas = ["q"]') === '{"schemas":["q"],"signup":true}');
-  ok('config.toml: a quoted key with escapes that may be ours throws', cfg('[api]\n"sch\\u0065mas" = ["r"]') === 'throws');
   ok('config.toml: a header-like line inside another key\'s multi-line array is not a header', cfg('[api]\nx = [\n[1],\n]\nschemas = ["s"]') === '{"schemas":["s"],"signup":true}');
+  ok('config.toml: escapes in a quoted key are decoded', cfg('[api]\n"sch\\u0065mas" = ["r"]') === '{"schemas":["r"],"signup":true}');
+  ok('config.toml: a bracket inside a string in another array does not end it early', cfg('[api]\nx = ["]",\n"[db]"]\nschemas = ["t"]') === '{"schemas":["t"],"signup":true}');
+  ok('config.toml: an escaped quote does not close a multi-line string', cfg('[api]\nnote = """a \\""" b\n[db]\n"""\nschemas = ["u"]') === '{"schemas":["u"],"signup":true}');
+  ok('config.toml: an inline table that sets the key is read', cfg('api = { schemas = ["z"] }') === '{"schemas":["z"],"signup":true}');
+  ok('config.toml: a value never closed throws', cfg('[api]\nnote = """\nschemas = ["v"]') === 'throws');
   ok('config.toml: defaults when the keys are absent', JSON.stringify(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
 }
 {
