@@ -1,0 +1,66 @@
+# Secrets
+
+A secret is any value that grants access on its own: an API key that can spend money or read data, a database key that bypasses row-level security, a token-signing key, a password. Some keys are public by design and are not secrets; SEC-03 separates the two.
+
+### SEC-01 · No secret in the client bundle
+Strength: MUST · Evidence: standard · Applies to: everything shipped to a browser
+Maps to: CWE-798, CWE-540 · A07:2025, A01:2025 · ASVS 13.3.1 (L2)
+
+No secret may appear in any file served to the browser: JavaScript bundles, source maps, HTML, JSON fetched at load, or inlined environment values. Check the built output, not only the source, because build tools inline values that never appear as literals in source.
+
+*Why:* ASVS states that secrets "must not be included in application source code or included in build artifacts" [S2]. Anything sent to a browser can be read by anyone who loads the page. This is a Level 2 requirement held at MUST here because secrets in served JavaScript have been found across thousands of deployed apps of the kind KERCKHOFFS checks, including database keys that bypass row-level security [E10][E11][E18].
+
+### SEC-02 · Never give a secret a public prefix
+Strength: MUST · Evidence: platform · Applies to: Next.js, Vite and any framework that exposes variables by prefix
+Maps to: CWE-798, CWE-540 · A07:2025, A01:2025
+
+A variable whose name starts with the framework's public prefix (`NEXT_PUBLIC_` in Next.js, `VITE_` or the configured `envPrefix` in Vite) must hold only values that are safe to publish. A secret stays in an unprefixed variable read only by server code.
+
+*Why:* Next.js inlines `NEXT_PUBLIC_` values into the JavaScript sent to the browser at build time [S29]. Vite exposes `VITE_` values in client source and says they "should not contain sensitive information" [S30]. Adding the prefix is the usual way to make a "missing variable" error go away in the browser, and it publishes the value.
+
+### SEC-03 · Know which keys are public by design
+Strength: MUST · Evidence: platform · Applies to: services that issue both a public and a secret key
+Maps to: CWE-798 · A07:2025
+
+Treat a publishable key (Supabase `sb_publishable_…` or the legacy `anon` key; Stripe `pk_…`) as public, and protect data with authorisation rules (AUZ-05 to AUZ-07), not by hiding the key. Never send a secret key (Supabase `sb_secret_…` or the legacy `service_role` key; Stripe `sk_…` or `rk_…`) to a browser, even on localhost.
+
+*Why:* Supabase documents its publishable key as safe to expose because it only reaches what row-level security allows, and its secret and `service_role` keys as bypassing row-level security entirely [S31][S32]. Stripe documents only publishable keys as safe to expose [S35]. A checker that flags every key produces noise; one that flags none misses the key that matters.
+
+### SEC-04 · No secret in source or history
+Strength: MUST · Evidence: standard · Applies to: the repository, including every commit
+Maps to: CWE-798, CWE-540 · A07:2025, A01:2025 · ASVS 13.3.1 (L2)
+
+Keep secrets out of source files, committed `.env` files, configuration, container build arguments and git history. A secret that reached history stays compromised after the file is deleted; rotate it.
+
+*Why:* ASVS 13.3.1 [S2]. The Secrets Management cheat sheet recommends detecting secrets before commit, in the editor or a pre-commit hook, and never passing secrets through container `ENV` or `ARG` [S7]. A Level 2 requirement held at MUST here: millions of secrets are committed to public repositories each year [E13].
+
+### SEC-05 · No hard-coded fallback for a missing secret
+Strength: MUST · Evidence: standard · Applies to: code that reads a secret from the environment
+Maps to: CWE-798 · A07:2025 · ASVS 13.3.1 (L2)
+
+When a required secret is missing, fail at start-up. Do not fall back to a literal, as in `process.env.JWT_SECRET || 'dev-secret'`.
+
+*Why:* the fallback is a hard-coded credential that is used in production whenever the variable is not set, and anyone who reads the source can forge tokens with it [S2][S3]. Hard-coded fallback signing secrets were found in apps built by all three agents in one study [E6].
+
+### SEC-06 · Never serve repository or environment files
+Strength: MUST · Evidence: standard · Applies to: deployments
+Maps to: CWE-538 · A01:2025 · ASVS 13.4.1 (L1)
+
+`/.git/`, `/.env` and similar files must not be reachable on a deployed site.
+
+*Why:* ASVS 13.4.1 (L1) requires deploying without source-control metadata or making it inaccessible [S2]. A served `.git` directory lets anyone rebuild the source, history and any secret in it.
+
+### SEC-07 · No secret in a URL
+Strength: MUST · Evidence: standard · Applies to: requests the app makes or links it generates
+Maps to: CWE-598 · A06:2025 · ASVS 14.2.1 (L1)
+
+Never put an API key or session token in a URL or query string. Send it in a header or the body.
+
+*Why:* ASVS 14.2.1 names API keys and session tokens as data that must not appear in URLs [S2]. URLs are written to server logs, proxy logs and browser history, and leak to third parties in the `Referer` header.
+
+### SEC-08 · Use documented test secrets in tests and fixtures
+Strength: SHOULD · Evidence: craft · Applies to: test suites, fixtures, examples and documentation
+
+Where a test needs a value shaped like a secret, use a test format the issuer documents (Stripe's `sk_test_` prefix, AWS's published example key pair) or a value that is plainly not a key. Never use a realistic live-key shape.
+
+*Why:* the Secrets Management cheat sheet recommends standard test secrets used across the organisation, so that scanners can be tuned to them and real leaks stand out [S7]. Stripe documents its sandbox prefixes [S35]; AWS publishes `AKIAIOSFODNN7EXAMPLE` as an example access key ID [S36].

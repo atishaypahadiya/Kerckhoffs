@@ -1,0 +1,127 @@
+# Prior art
+
+What the established tools already check, what none of them check, and where KERCKHOFFS fits. Every claim below comes from the tool's own documentation or repository, fetched on 17 November 2026. A cell marked *not documented* means the documentation says nothing either way; it is not a claim that the tool lacks the feature.
+
+## The tools
+
+### Semgrep (Community Edition)
+
+Pattern and dataflow rules over source code. Engine under LGPL-2.1; community rules under the Semgrep Rules License v1.0, which is not an OSI licence. Latest release v1.185.0 (10 November 2026) [P1][P2].
+
+- **Analysis depth.** CE "can only analyze interactions within a single function" [P3]. Cross-file and cross-function analysis, secret validation and reachability for dependencies are in the paid products [P4].
+- **Rules relevant here.** `p/javascript` has CORS misconfiguration rules for Express and SQL injection rules for knex, pg, mysql and sequelize. No rule in it addresses rate limiting, object ownership or Supabase [P5]. `p/secrets` is regex rules filtered by entropy and placeholder patterns, with no validation [P5].
+- **Built output.** By default Semgrep skips `build/`, `dist/`, `*.min.js`, `node_modules/`, anything in `.gitignore`, and files over 1 MB [P6]. A secret inlined into a client bundle is in exactly the files it skips, unless told otherwise.
+
+### CodeQL
+
+Semantic queries over a database built from the code. Supports JavaScript and TypeScript among twelve languages [P7]. Free for analysis of open-source codebases, and for CI only when that codebase is hosted on GitHub.com; any other use needs a paid GitHub Advanced Security licence [P8].
+
+- **Queries relevant here.** `js/cors-misconfiguration-for-credentials` [P9], `js/cors-permissive-configuration` [P10], `js/missing-rate-limiting` (handlers that touch the file system, a shell or a database with no rate limiter; its one example is Express with `express-rate-limit`) [P11], `js/stack-trace-exposure` [P12], and the XSS and SQL injection families [P13]. `js/hardcoded-credentials` exists at low precision [P14].
+- **Not covered.** The JavaScript query index has no query for missing authorisation or object ownership [P13].
+
+### gitleaks
+
+Regex rules with optional entropy thresholds, over git history (`git`), files (`dir`) or `stdin`. MIT. Suppression by config allowlists, `gitleaks:allow` comments, `.gitleaksignore` fingerprints and baselines [P15].
+
+- **Status.** "Gitleaks is feature complete … Future releases will be security patches only." The maintainer's new work is Betterleaks [P15].
+- **Not covered.** The documentation does not mention checking whether a found secret is live [P15].
+
+### TruffleHog
+
+Over 800 secret types; over 700 detectors can verify a credential by calling the issuing service, and report it as verified, unverified or unknown. Sources include git hosts, file systems, containers, buckets and CI systems; there is no source for a running web app. AGPL-3.0 [P16].
+
+- **Caution for this project.** Verification sends the found credential to a third party's API. KERCKHOFFS checks the owner's code only and its fixtures use documented test keys, so verification must stay off for fixtures and be opt-in for real projects.
+
+### OSV-Scanner
+
+Matches lockfiles and container images against the OSV.dev database. Apache-2.0, v2.7.1 [P17]. Reads `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml` and `bun.lock` [P18]. Call analysis (is the vulnerable function reached?) is on by default for Go, experimental for Rust, and not documented for JavaScript [P19]. Guided remediation for npm is experimental [P17].
+
+### npm audit
+
+Sends the dependency tree from the lockfile to the registry's bulk advisory endpoint and reports known-vulnerable versions. `--audit-level` sets the failure threshold only [P20]. npm's own guide notes that some advisories apply only to particular function calls, that `peerDependencies` are not checked, and that a clean result means only that no known-vulnerable package was found [P21]. `npm audit signatures` verifies registry signatures and provenance attestations [P20].
+
+### ZAP baseline scan
+
+Spiders a running site for one minute by default, waits for passive scanning, and "doesn't perform any actual 'attacks'" [P22]. ZAP left OWASP in September 2023 and is now an independent project supported by Checkmarx [P23]. Exit codes: 0 clean, 1 a FAIL, 2 WARN only, 3 error. Each rule can be set to WARN, FAIL or IGNORE in a config file [P22].
+
+- **Passive rules relevant here** [P24]: 10038 CSP header not set, 10035 HSTS, 10020 anti-clickjacking, 10021 X-Content-Type-Options, 10010 / 10011 / 10054 cookie HttpOnly / Secure / SameSite, 10098 cross-domain (CORS) misconfiguration, 90022 application error disclosure, 10023 debug error messages, 10036 / 10037 server and X-Powered-By leaks, 10202 absence of anti-CSRF tokens.
+- **Not covered.** No passive rule for rate limiting [P24]. A secret in served JavaScript is not one of its documented rules.
+- **Local targets.** From inside its container, `localhost` does not reach the host; the docs give the bridge IP or a shared Docker network instead [P25].
+
+### Supabase database advisors (splinter)
+
+SQL lints run against the live Postgres. PostgreSQL licence [P26]. The ones relevant here [P27][P28]: 0013 `rls_disabled_in_public` (ERROR), 0007 `policy_exists_rls_disabled`, 0008 `rls_enabled_no_policy`, 0024 `permissive_rls_policy` (a policy of `USING (true)`, WARN), 0015 `rls_references_user_metadata`, 0002 `auth_users_exposed`, 0010 `security_definer_view`, and 0023 `sensitive_columns_exposed`. The documentation says findings "may be intentional"; the lints check the structure of policies, not whether a policy matches who should see what [P27].
+
+### Mozilla HTTP Observatory
+
+Grades response headers (CSP, HSTS, X-Frame-Options, Referrer-Policy, CORP), cookies and redirects, from 0 to 145 [P29]. A CLI, `@mdn/mdn-http-observatory`, accepts hosts with ports, MPL-2.0 [P30]. The hosted scanner publishes scan history [P31], so it must never be pointed at a deployment the owner has not made public.
+
+## What each one sees
+
+| | Object ownership (IDOR) | Built client bundle | Running local app | Database RLS | Rate limits |
+|---|---|---|---|---|---|
+| Semgrep CE | no rule found | skipped by default | no | no | no rule found |
+| CodeQL | no query | not documented | no | no | `js/missing-rate-limiting` |
+| gitleaks | no | if pointed at it | no | no | no |
+| TruffleHog | no | if pointed at it | no | no | no |
+| OSV-Scanner | no | no | no | no | no |
+| npm audit | no | no | no | no | no |
+| ZAP baseline | no | served responses only; no secret rule | yes | no | no |
+| Supabase advisors | structure of policies only | no | live database | yes, structurally | no |
+| HTTP Observatory | no | no | yes, by host and port | no | no |
+
+## The gap
+
+Each tool answers one question well. None of them answers the questions in [threat-model.md](threat-model.md) that matter most for agent-written apps, and none of them holds work open until it is fixed.
+
+**1. Ownership.** No tool here checks that a handler which loads a record by an id from the request also checks that the record belongs to the caller. This is the most frequent class in studies of apps written by coding agents [E5][E6]. A useful first check is narrow and structural: a route handler that reads an id from its params or body, queries by that id, and has no comparison against the session user on that path. It will not be complete. It is a gate on the commonest shape of the mistake.
+
+**2. Policies against intent.** splinter finds a table with RLS off or a policy of `USING (true)`. It cannot know that `orders` should be readable only by its owner. KERCKHOFFS can read the migrations and the app's queries together, and ask the owner once, in the brief, which tables are per-user. The check then compares the policy with that answer. The CVE that hit 170 apps was a scanner that checked a policy existed, not that it was right [E8].
+
+**3. The built output, read with the framework's rules.** Secret scanners match key shapes. KERCKHOFFS knows that `NEXT_PUBLIC_` and `VITE_` values are inlined into the browser bundle [S29][S30], that a Supabase publishable key is public by design while a secret or `service_role` key must never reach a browser [S31], and so which key in `.next/static` or `dist/assets` is a defect and which is expected. It scans the build, which source scanners skip by default [P6].
+
+**4. Things that are written but not connected.** One study found a rate limiter defined in every codebase and wired into none [E6]. A rule that looks for a missing limiter misses this; a rule that checks the limiter is mounted on the login, signup and reset routes catches it. The same applies to auth middleware never attached to a WebSocket upgrade [E6].
+
+**5. Findings that only matter together.** A public key in the bundle is expected. RLS off on one table is a defect. Both together are a breach that needs no credentials. KERCKHOFFS reports the combination as its own finding with its own severity, instead of two findings that each look minor.
+
+**6. The loop.** Every tool above reports and stops. KERCKHOFFS runs in the same supervisor loop as ITTEN (brief, lint, inspect, gate, fix): the gate holds the work open while any check fails, the fix goes back to the agent that wrote the code, and the run repeats until the gate passes. Findings use the same contract as ITTEN's (finding/1), so one gate covers design and security. Where they conflict, security floors come first [ITTEN ROADMAP, "Architecture"].
+
+**7. Reuse, not reinvention.** Dependency advisories, header grading and secret patterns are solved problems. KERCKHOFFS should run OSV-Scanner for dependencies, read splinter's output where the project uses Supabase, and translate both into finding/1, rather than maintain its own advisory database or key catalogue. Its own checks are the ones in the gap above. Which tools to wrap, and whether to require them or treat them as optional, is a structural choice for the plan, not settled here.
+
+## Sources
+
+Tool sources are numbered P. Evidence sources (E) are listed in [threat-model.md](threat-model.md#sources); standards and platform documentation (S) in [../reference/SOURCES.md](../reference/SOURCES.md).
+
+| ID | Source |
+|---|---|
+| P1 | Semgrep releases. https://github.com/semgrep/semgrep/releases/latest |
+| P2 | Semgrep README and rules licence. https://github.com/semgrep/semgrep ; https://github.com/semgrep/semgrep-rules |
+| P3 | Semgrep docs, cross-file analysis. https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro |
+| P4 | Semgrep docs, CE and paid products compared. https://docs.semgrep.dev/semgrep-pro-vs-oss |
+| P5 | Semgrep registry configs. https://semgrep.dev/c/p/javascript ; https://semgrep.dev/c/p/secrets ; https://semgrep.dev/c/p/owasp-top-ten |
+| P6 | Semgrep docs, ignoring files. https://docs.semgrep.dev/ignoring-files-folders-code |
+| P7 | CodeQL supported languages. https://codeql.github.com/docs/codeql-overview/supported-languages-and-frameworks/ |
+| P8 | CodeQL CLI licence. https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md |
+| P9 | https://codeql.github.com/codeql-query-help/javascript/js-cors-misconfiguration-for-credentials/ |
+| P10 | https://codeql.github.com/codeql-query-help/javascript/js-cors-permissive-configuration/ |
+| P11 | https://codeql.github.com/codeql-query-help/javascript/js-missing-rate-limiting/ |
+| P12 | https://codeql.github.com/codeql-query-help/javascript/js-stack-trace-exposure/ |
+| P13 | CodeQL JavaScript query index. https://codeql.github.com/codeql-query-help/javascript/ |
+| P14 | https://github.com/github/codeql/blob/main/javascript/ql/src/Security/CWE-798/HardcodedCredentials.ql |
+| P15 | gitleaks README. https://github.com/gitleaks/gitleaks |
+| P16 | TruffleHog README. https://github.com/trufflesecurity/trufflehog |
+| P17 | OSV-Scanner README. https://github.com/google/osv-scanner |
+| P18 | https://google.github.io/osv-scanner/supported-languages-and-lockfiles/ |
+| P19 | https://google.github.io/osv-scanner/usage/scan-source |
+| P20 | npm audit, CLI v11. https://docs.npmjs.com/cli/v11/commands/npm-audit |
+| P21 | https://docs.npmjs.com/auditing-package-dependencies-for-security-vulnerabilities |
+| P22 | ZAP baseline scan. https://www.zaproxy.org/docs/docker/baseline-scan/ |
+| P23 | ZAP ownership. https://www.zaproxy.org/docs/zap-ownership/ |
+| P24 | ZAP alert index. https://www.zaproxy.org/docs/alerts/ |
+| P25 | ZAP in Docker. https://www.zaproxy.org/docs/docker/about/ |
+| P26 | splinter. https://github.com/supabase/splinter |
+| P27 | Supabase database advisors. https://supabase.com/docs/guides/database/database-advisors |
+| P28 | https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public |
+| P29 | https://developer.mozilla.org/en-US/observatory/docs/tests_and_scoring |
+| P30 | https://github.com/mdn/mdn-http-observatory |
+| P31 | https://developer.mozilla.org/en-US/observatory/docs/faq |
