@@ -14,7 +14,7 @@ import { scan } from '../bin/kerckhoffs.js';
 import { score, passed } from '../core/fixture-score.js';
 import { finding } from '../core/finding.js';
 import { decodeVlq } from '../lib/sourcemap.js';
-import { fixtureJwt } from '../fixtures/make.js';
+import { fixtureJwt, realNames } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'control');
@@ -30,7 +30,7 @@ function copy(check, name, { tracked = false, twin = 'vulnerable' } = {}) {
   const to = join(OUT, check, name);
   rmSync(to, { recursive: true, force: true });
   cpSync(tracked ? join(ROOT, 'fixtures', check, twin) : join(ROOT, 'dist', 'fixtures', check, 'work', twin), to, { recursive: true });
-  if (tracked) for (const e of readdirSync(to, { recursive: true, withFileTypes: true })) if (e.isFile() && e.name === 'package.fixture.json') renameSync(join(e.parentPath, e.name), join(e.parentPath, 'package.json'));
+  if (tracked) realNames(to);
   return to;
 }
 const scored = (check, dir) => {
@@ -182,6 +182,47 @@ function outsideMap() {
   const d = copy(B, 'tracked-placeholders', { tracked: true });
   const r = scored(B, d);
   ok('jwt: the tracked fixture, with placeholders only, has no JWT to find', ['k10c', 'k10i'].every((id) => r.missed.includes(id)), `missed ${r.missed}`);
+}
+
+// ---- rls-disabled (k01) ----
+const R = 'rls-disabled';
+const MIG = 'supabase/migrations';
+{
+  const d = copy(R, 'out-of-order');
+  renameSync(join(d, MIG, '20260104000000_debug_checkout.sql'), join(d, MIG, '20260101500000_debug_checkout.sql'));
+  const r = scored(R, d);
+  ok('order: the disable read before the table exists is not applied, so k01b is missed', !passed(r) && r.missed.join() === 'k01b', `missed ${r.missed}`);
+}
+{
+  const d = copy(R, 'do-block');
+  writeFileSync(join(d, MIG, '20260106000000_fix.sql'), "do $$ begin execute 'alter table public.orders enable row level security'; end $$;\n");
+  const r = scan(d, { only: [R] });
+  ok('gap: a do block that runs row-level-security statements makes the report partial', r.status === 'partial' && /do block/.test(r.reason ?? ''), `status ${r.status}`);
+}
+{
+  const d = copy(R, 'unparseable');
+  writeFileSync(join(d, MIG, '20260106000000_fix.sql'), 'alter table public.orders enable row level security nowait;\n');
+  const r = scan(d, { only: [R] });
+  ok('gap: an alter table on row-level security that cannot be read makes the report partial', r.status === 'partial' && /cannot be read/.test(r.reason ?? ''), `status ${r.status}`);
+}
+{
+  const d = copy(R, 'enable-after');
+  writeFileSync(join(d, MIG, '20260106000000_fix.sql'), 'alter table public.orders enable row level security;\nalter table public.coupons enable row level security;\nalter table public.invoices enable row level security;\n');
+  const r = scan(d, { only: [R] });
+  ok('state: enabling every table in a later migration leaves nothing to report', r.status === 'complete' && r.findings.length === 0, `${r.findings.length} findings`);
+}
+{
+  const d = copy(R, 'schemas-without-public');
+  const p = join(d, 'supabase/config.toml');
+  writeFileSync(p, readFileSync(p, 'utf8').replace('schemas = ["public", "graphql_public"]', 'schemas = ["graphql_public"]'));
+  ok('exposure: public is exposed even when api.schemas leaves it out', scan(d, { only: [R] }).findings.length === 3);
+}
+{
+  const d = copy(R, 'private-exposed');
+  const p = join(d, 'supabase/config.toml');
+  writeFileSync(p, readFileSync(p, 'utf8').replace('schemas = ["public", "graphql_public"]', 'schemas = ["public", "private"]'));
+  writeFileSync(join(d, MIG, '20260106000000_grant.sql'), 'grant usage on schema private to anon;\ngrant select on private.audit_log to anon;\n');
+  ok('exposure: an exposed schema with usage and a grant makes private.audit_log reachable', fps(scan(d, { only: [R] })).includes(`${R}|supabase|private.audit_log`));
 }
 
 // ---- k11 ----

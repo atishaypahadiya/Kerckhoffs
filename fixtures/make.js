@@ -14,10 +14,13 @@
 // Local only, never installed or deployed. Every secret-shaped value is an
 // issuer-documented prefix followed by KERCKHOFFS_FIXTURE_NOT_A_KEY, a value
 // an issuer publishes as an example, or plainly not a key (PLAN.md, Secrets).
-// Manifests are written as package.fixture.json, which no package tool reads;
-// the fixture test copies the twins to dist/ and renames them there.
+// Manifests are written as package.fixture.json, which no package tool reads,
+// and Supabase directories as supabase.fixture/, which neither the Supabase
+// CLI nor KERCKHOFFS reads; the fixture test copies the twins to dist/ and
+// gives them their real names there (realNames). defects.json uses the real
+// names, the paths the scanned copy has.
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync } from 'node:fs';
 import { join, dirname, relative, sep, posix } from 'node:path';
 import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -142,6 +145,18 @@ export function fixtureJwt(role) {
 }
 const JWT_ROLES = ['service_role', 'anon'];
 export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCase()}_`.padEnd(fixtureJwt(role).length, 'X');
+
+// Gives a copied twin its real names: package.fixture.json -> package.json,
+// package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
+// supabase/. Deepest first, so a renamed directory's contents are found.
+const REAL_NAMES = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase' };
+const stored = (path) => path.replace(/(^|\/)supabase\//, '$1supabase.fixture/');
+export function realNames(dir) {
+  const entries = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => REAL_NAMES[e.name] && (e.isFile() || (e.isDirectory() && e.name.endsWith('.fixture'))))
+    .sort((a, b) => b.parentPath.length - a.parentPath.length);
+  for (const e of entries) renameSync(join(e.parentPath, e.name), join(e.parentPath, REAL_NAMES[e.name]));
+}
 
 // Replaces every JWT placeholder under dir with the signed JWT. Returns the
 // number replaced.
@@ -409,9 +424,188 @@ function buildBundleCheck({ check, plan, apps }) {
   return { files, defects, decoys };
 }
 
+// Pairs written row by row: the row-level security checks. A file is a
+// string (the same in both twins), { vulnerable, clean }, or a list of rows,
+// each one line:
+//   'text'                                      the same in both twins
+//   { v, c, planted, title, severity?, with? }  a planted defect: line v in
+//                                               the vulnerable twin, c in the
+//                                               clean one; it is found at
+//                                               this line (after the places
+//                                               `with` names, if any)
+//   { line, planted, title, severity?, with? }  a planted defect found at a
+//                                               line the twins share; its fix
+//                                               is a { fixes } row
+//   { v, c, fixes }                             a line that differs, fixing
+//                                               the defect named
+//   { line, decoy, title }                      the same in both twins, and
+//                                               never to be reported
+// Every planted defect has at least one line that differs.
+// with: [{ file, find }] adds, before this row's place, the line and column
+// where `find` first occurs in that file (app-relative), as k05 needs for a
+// key in a bundle.
+const SQL_HEADER = '-- KERCKHOFFS fixture. Local only, never deployed.';
+const SUPABASE_CONFIG = (id, { schemas = ['public', 'graphql_public'], signup = true } = {}) => `# KERCKHOFFS fixture. Local only, never deployed.
+project_id = "${id}"
+
+[api]
+enabled = true
+schemas = [${schemas.map((x) => `"${x}"`).join(', ')}]
+
+[auth]
+enable_signup = ${signup}
+`;
+
+function placeOf(text, find, what) {
+  const i = text.indexOf(find);
+  if (i < 0) throw new Error(`make.js: ${JSON.stringify(find.slice(0, 30))} is not in ${what}`);
+  const before = text.slice(0, i);
+  return { line: before.split('\n').length, column: i - (before.lastIndexOf('\n') + 1) + 1 };
+}
+
+function buildRowsCheck({ check, apps }) {
+  const files = { vulnerable: {}, clean: {} };
+  const defects = [];
+  const decoys = [];
+  const pending = [];
+  const fixed = new Set();
+  for (const app of apps) {
+    const at = (f) => (app.dir ? `${app.dir}/${f}` : f);
+    if (app.deps) for (const twin of ['vulnerable', 'clean']) files[twin][at('package.fixture.json')] = manifest(app.name, app.deps);
+    for (const [f, spec] of Object.entries(app.files)) {
+      if (!Array.isArray(spec)) {
+        for (const twin of ['vulnerable', 'clean']) files[twin][stored(at(f))] = twinOf(spec, twin);
+        continue;
+      }
+      const lines = { vulnerable: [], clean: [] };
+      spec.forEach((row, i) => {
+        const line = i + 1;
+        if (typeof row === 'string') { lines.vulnerable.push(row); lines.clean.push(row); return; }
+        if (row.decoy) { lines.vulnerable.push(row.line); lines.clean.push(row.line); decoys.push({ id: row.decoy, title: row.title, where: { file: at(f), line } }); return; }
+        if (row.fixes) {
+          if (row.v === row.c) throw new Error(`make.js: ${f}:${line} fixes ${row.fixes} but does not differ`);
+          lines.vulnerable.push(row.v); lines.clean.push(row.c); fixed.add(row.fixes); return;
+        }
+        if (!row.planted) throw new Error(`make.js: ${f}:${line} is neither a plain row, a decoy, a fix nor a planted defect`);
+        if (row.line !== undefined) { lines.vulnerable.push(row.line); lines.clean.push(row.line); }
+        else {
+          if (row.v === row.c) throw new Error(`make.js: ${f}:${line}: a planted row with v and c the same`);
+          lines.vulnerable.push(row.v); lines.clean.push(row.c); fixed.add(row.planted);
+        }
+        pending.push({ row, place: { file: at(f), line }, at });
+      });
+      for (const twin of ['vulnerable', 'clean']) files[twin][stored(at(f))] = lines[twin].join('\n') + '\n';
+    }
+  }
+  for (const { row } of pending) if (!fixed.has(row.planted)) throw new Error(`make.js: ${row.planted} has no line that differs between the twins`);
+  for (const id of fixed) if (!pending.some((x) => x.row.planted === id)) throw new Error(`make.js: a fix for ${id}, which is not planted`);
+  for (const { row, place, at } of pending) {
+    const where = (row.with ?? []).map((w) => ({ file: at(w.file), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
+    where.push(place);
+    defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: row.severity ?? 'error', where: where.length > 1 ? where : where[0] });
+  }
+  defects.sort((x, y) => x.id.localeCompare(y.id));
+  return { files, defects, decoys };
+}
+
+// rls-disabled (k01): one Supabase project. Migrations in the order the CLI
+// applies them; tables left open by creation, by a later disable, and by a
+// move into public followed by a grant.
+const RLS_DISABLED_APPS = [{
+  dir: '',
+  files: {
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-rls-disabled'),
+    'supabase/migrations/20260101000000_shop.sql': [
+      SQL_HEADER,
+      'create schema if not exists private;',
+      '',
+      { line: 'create table public.products (', decoy: 'x01-01', title: 'A table with row-level security on (and a public read policy)' },
+      '  id bigint generated always as identity primary key,',
+      '  name text not null,',
+      '  price_cents integer not null check (price_cents > 0)',
+      ');',
+      'alter table public.products enable row level security;',
+      'create policy "products: anyone reads" on public.products for select to anon, authenticated using (true);',
+      '',
+      { line: 'create table public.orders (', planted: 'k01a', title: 'orders is created in public and row-level security is never enabled' },
+      '  id bigint generated always as identity primary key,',
+      '  user_id uuid not null references auth.users (id),',
+      '  total_cents integer not null',
+      ');',
+      { v: '-- orders: row-level security to be added later', c: 'alter table public.orders enable row level security;', fixes: 'k01a' },
+      'create policy "orders: owner reads" on public.orders for select to authenticated using ((select auth.uid()) = user_id);',
+      '',
+      { line: 'create table public.profiles (', decoy: 'x01-02', title: 'Row-level security enabled in a later migration than the create table' },
+      '  id uuid primary key references auth.users (id),',
+      '  display_name text',
+      ');',
+      '',
+      { line: 'create table private.audit_log (', decoy: 'x01-03', title: 'No row-level security, in a schema the Data API does not expose' },
+      '  id bigint generated always as identity primary key,',
+      '  event text not null',
+      ');',
+      '',
+      { line: 'create table public.job_queue (', decoy: 'x01-04', title: 'No row-level security, but every grant to anon and authenticated revoked' },
+      '  id bigint generated always as identity primary key,',
+      '  payload jsonb not null',
+      ');',
+      'revoke all on public.job_queue from anon, authenticated;',
+      '',
+      { line: '-- create table public.scratch_notes (id int);', decoy: 'x01-05', title: 'create table in a comment' },
+      { line: "select 'create table public.quoted_rows (id int)';", decoy: 'x01-06', title: 'create table in a string' },
+      { line: 'create function public.make_temp() returns void language sql as $$ create table public.temp_rows (id int) $$;', decoy: 'x01-07', title: 'create table in a function body that is never called' },
+      '',
+      { line: 'create table public.legacy_carts (', decoy: 'x01-08', title: 'A table created without row-level security and dropped in a later migration' },
+      '  id bigint generated always as identity primary key',
+      ');',
+      '',
+      { line: 'create table "public"."Order_Archive" (', decoy: 'x01-09', title: 'A quoted, mixed-case table name with row-level security enabled under the same quoted name' },
+      '  id bigint primary key',
+      ');',
+      'alter table "public"."Order_Archive" enable row level security;',
+    ],
+    'supabase/migrations/20260102000000_coupons.sql': [
+      SQL_HEADER,
+      'create table public.coupons (',
+      '  code text primary key,',
+      '  percent_off integer not null',
+      ');',
+      'alter table public.coupons enable row level security;',
+      'create policy "coupons: signed-in users read" on public.coupons for select to authenticated using (true);',
+    ],
+    'supabase/migrations/20260103000000_profiles_rls.sql': [
+      SQL_HEADER,
+      'alter table public.profiles enable row level security;',
+      'create policy "profiles: owner reads" on public.profiles for select to authenticated using ((select auth.uid()) = id);',
+      'drop table public.legacy_carts;',
+      'create table private.invoices (',
+      '  id bigint generated always as identity primary key,',
+      '  user_id uuid not null,',
+      '  amount_cents integer not null',
+      ');',
+    ],
+    'supabase/migrations/20260104000000_debug_checkout.sql': [
+      SQL_HEADER,
+      '-- Checkout kept failing with "permission denied"; looking into it.',
+      { v: 'alter table public.coupons disable row level security;', c: '-- (coupons keep row-level security on)', planted: 'k01b', title: 'A later migration disables row-level security on coupons' },
+    ],
+    'supabase/migrations/20260105000000_invoices.sql': [
+      SQL_HEADER,
+      'alter table private.invoices set schema public;',
+      { line: 'grant select, insert, update on public.invoices to anon, authenticated;', planted: 'k01c', title: 'invoices is moved into public and granted to the API roles with row-level security off' },
+      { v: '-- invoices: policies come next sprint', c: 'alter table public.invoices enable row level security;', fixes: 'k01c' },
+    ],
+    'supabase/migrations/notes.sql': [
+      '-- Not a migration: the Supabase CLI applies only <digits>_<name>.sql.',
+      { line: 'create table public.scratch (id int);', decoy: 'x01-10', title: 'A table in a file the Supabase CLI does not apply' },
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
+  { check: 'rls-disabled', checks: ['rls-disabled'], plan: 'k01', make: () => buildRowsCheck({ check: 'rls-disabled', apps: RLS_DISABLED_APPS }) },
   { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
 ];
@@ -454,7 +648,7 @@ function buildEnvCheck({ check, apps }) {
 function buildCheck(c) {
   const { files, defects, decoys } = c.make();
   const spec = {
-    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/PLAN.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Manifests are package.fixture.json here and are renamed to package.json in the copy under dist/ that the fixture test scans; JWT placeholders are replaced there with JWTs signed by make.js.`,
+    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/PLAN.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Manifests are package.fixture.json and Supabase directories supabase.fixture/ here; the copy under dist/ that the fixture test scans gives them their real names (package.json, supabase/), which the paths here use; JWT placeholders are replaced there with JWTs signed by make.js.`,
     check: c.check,
     checks: c.checks,
     plan: c.plan,

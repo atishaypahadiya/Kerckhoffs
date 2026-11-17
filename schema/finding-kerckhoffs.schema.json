@@ -18,6 +18,23 @@
     "original": { "type": "boolean", "description": "Whether where.locations holds, after the place in built output, the original source position a served source map leads back to." },
     "sourcesContent": { "type": "integer", "minimum": 1, "description": "For source-map-sources: how many of the map's sources it embeds in full." },
     "token": { "type": "string", "minLength": 1, "description": "For basis name: the secret token in the name." },
+    "supabase": { "type": "string", "minLength": 1, "description": "The Supabase project's directory (supabase/, or a path ending in it), relative to the subject; . for none." },
+    "table": { "type": "string", "pattern": "^[^.]+\\.[^.]+$", "description": "The table, schema-qualified." },
+    "access": { "enum": ["owner", "tenant", "public-read", "public", "server", "undeclared"], "description": "What the brief (kerckhoffs.brief.json) declares for the table; undeclared when it names no access for it." },
+    "roles": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["anon", "authenticated"] }, "description": "The API roles that can do what the finding says." },
+    "commands": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["select", "insert", "update", "delete"] } },
+    "policies": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "Policy names: those that make it so, or, for rls-disabled, those left without effect." },
+    "publicKey": {
+      "type": "object",
+      "required": ["issuer", "kind"],
+      "additionalProperties": false,
+      "description": "For public-key-open-table: the publishable key found in client output. Never its value.",
+      "properties": {
+        "issuer": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "kind": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 }
+      }
+    },
     "secret": {
       "type": "object",
       "required": ["issuer", "kind", "length"],

@@ -64,6 +64,16 @@ Three tools already know that a framework's public prefix sends a variable to th
 - **react-doctor** (0.9.23, 13 November 2026; the rules ship in `oxlint-plugin-react-doctor`) [P33][P34]. Recognises `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_` and `EXPO_PUBLIC_`, and decides by name: a public prefix joined with one of `SECRET`, `TOKEN`, `PASSWORD`, `PRIVATE`, `DATABASE_URL`, `SERVICE_ROLE`, `AWS_ACCESS_KEY` or `AWS_SECRET`. A client-safe list keeps `SENTRY_DSN`, `*PUBLISHABLE*`, `*ANON_KEY*`, several vendors' public tokens and `ENABLE_`/`DISABLE_`/`ALLOW_`/`REQUIRE_` feature flags quiet. `artifact-env-leak` (default `error`) reads browser artifacts only ("generated bundles, .map, public/, dist/assets, .next/static, out/, storybook-static"); `package-metadata-secret` (default `warn`) reads `package.json` files and adds value patterns such as Stripe `sk_live/test_`. Its docs list the remaining false positive as "a secret-looking NAME that holds no real secret value". The registry gives the licence as `SEE LICENSE IN LICENSE`; that file is a "Modified MIT License".
 - **squirrelscan**, rule `security/leaked-secrets` (0.0.183, 16 November 2026, MIT) [P35]. Crawls a running site and reads "the HTML of every crawled page, every inline `<script>`" and the external scripts it fetched. It decides by value: a value under `NEXT_PUBLIC_` "is reported by the pattern that matches its value, not by its name", and is critical when the value belongs to a server-only class. Public-by-design values (Stripe `pk_` keys, Supabase publishable and anon keys, Sentry DSNs, Google browser keys) are reported separately and never count as leaks. Its docs mention neither `.env` files nor source maps, and say "each script is read by itself".
 
+### Row-level security, without a database
+
+Read on 17 November 2026, for k01 to k05 ([../fixtures/PLAN.md](../fixtures/PLAN.md)). The structural checks are covered; KERCKHOFFS's `rls-disabled` claims nothing new. What is left is judging policies against what the owner says each table is for, and joining that with what the client bundle ships.
+
+- **splinter** (release 2026.11.0, 17 November 2026, PostgreSQL licence) [P26]. Runs against a live database only: each lint is a SQL view over the catalog, and the exposure lints read a setting PostgREST sets at run time, "**not** present in a plain `psql` connection". Studio's advisors and `supabase db advisors` (local stack or `--remote`) run the same lint set [P27][P36]. Beyond those listed above: 0026 to 0032, GraphQL exposure and security-definer or dynamic-SQL functions that `anon` or `authenticated` can execute.
+- **pgrls** (0.57.1, 19 October 2026, MIT, Python) [P37]. 68 rules over a live database, a throwaway one built from the migrations (needs Docker), or **offline**: `--sql-file` parses the DDL with "no Postgres, no container", which it calls "sound but partial", listing the rules it had to skip. SEC001 and SEC032 cover RLS off; SEC006 write policies with nothing to check against (it notes that `update` and `all` reuse `USING`, and that a clause-less `insert` policy grants no write); SEC020 `WITH CHECK (true)`; SEC033 `user_metadata`; SEC049 an exposed, granted table with no effective row filter for `anon` or `authenticated`, where only a literal `true` counts as unfiltered; SEC027 (info) an owner-like column that no policy scopes by. A Z3 prover answers anonymous and cross-tenant reads. Intent is expressed only per rule (allow-lists) or for generating policies (`--model owner`); it reads no bundles. KERCKHOFFS uses it as a development cross-check only (`scripts/pgrls-check.js`, run when installed).
+- **react-doctor**, rule `supabase-table-missing-rls` [P38]. Static, per migration file: a `create table` in `public` with no later `enable row level security` in the same file. Its source says an enable in a different migration "is not seen", so a table secured in a later migration is reported, and a later `disable` is missed.
+- **rls-doctor** (0.5.8, 11 October 2026, MIT) [P39]. Reads a live catalog, and `probe` impersonates app roles in a transaction it rolls back; for the local checks (k06, k07), not static.
+- **Squawk** [P40]. Lints migrations for safe deployment (locks, breaking changes); its policy rules ban statements by name (`ban-create-policy`, `ban-alter-row-level-security`) and do not judge whether row-level security is right.
+
 ## What each one sees
 
 | | Object ownership (IDOR) | Built client bundle | Running local app | Database RLS | Rate limits | Public env prefix |
@@ -76,6 +86,7 @@ Three tools already know that a framework's public prefix sends a variable to th
 | npm audit | no | no | no | no | no | no |
 | ZAP baseline | no | served responses only; no secret rule | yes | no | no | not documented |
 | Supabase advisors | structure of policies only | no | live database | yes, structurally | no | no |
+| pgrls | no | no | live or throwaway database; offline in part | yes, structurally, with a prover | no | no |
 | HTTP Observatory | no | no | yes, by host and port | no | no | no |
 | @snytch/nextjs | no | Next.js builds, with source maps | no | no | no | `NEXT_PUBLIC_`, by value, in `.env` and the build |
 | react-doctor | no | browser artifacts | no | no | no | four prefixes, by name, in artifacts and `package.json` |
@@ -140,3 +151,8 @@ Tool sources are numbered P. Evidence sources (E) are listed in [threat-model.md
 | P33 | react-doctor: https://github.com/millionco/react-doctor ; rule `artifact-env-leak`, https://react.doctor/docs/rules/react-doctor/artifact-env-leak |
 | P34 | react-doctor rule `package-metadata-secret`, https://react.doctor/docs/rules/react-doctor/package-metadata-secret |
 | P35 | squirrelscan rule `security/leaked-secrets`, https://docs.squirrelscan.com/rules/security/leaked-secrets ; https://github.com/squirrelscan/squirrelscan |
+| P36 | Supabase CLI reference, `supabase db lint` (plpgsql_check only) and `supabase db advisors` (`--type`, `--level`, `--fail-on`, `--remote`). https://supabase.com/docs/reference/cli/supabase-db-lint |
+| P37 | pgrls: https://pypi.org/project/pgrls/ ; https://github.com/pgrls/pgrls ; rules https://github.com/pgrls/pgrls/blob/main/docs/RULES.md |
+| P38 | react-doctor rule `supabase-table-missing-rls`: https://www.react.doctor/docs/rules/react-doctor/supabase-table-missing-rls ; source `packages/oxlint-plugin-react-doctor/src/plugin/rules/security-scan/supabase-table-missing-rls.ts` in https://github.com/millionco/react-doctor |
+| P39 | rls-doctor: https://registry.npmjs.org/rls-doctor ; https://github.com/subhajitlucky/rls-doctor |
+| P40 | Squawk rules: https://squawkhq.com/docs/rules |

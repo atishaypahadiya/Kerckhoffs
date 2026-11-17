@@ -7,7 +7,7 @@
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
-import { readFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,6 +68,59 @@ ok('findKeys: never returns more than it matched', findKeys(`x=${fixtureJwt('ser
 // Hash-free names.
 const U = { 'dist/assets/app-3f9a1c2e.js': 'dist/assets/app-*.js', 'dist/assets/app-3f9a1c2e.js.map': 'dist/assets/app-*.js.map', 'build/static/js/main.4d5e6f7a.js': 'build/static/js/main.*.js', '_astro/checkout.B1c2D3e4.js': '_astro/checkout.*.js', 'nodes/2.Ab12Cd34.js': 'nodes/2.*.js', 'dist/assets/checkout-flow.js': 'dist/assets/checkout-flow.js', 'dist/index.html': 'dist/index.html' };
 for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, unhashed(a));
+
+// SQL: the lexer, the splitter, config.toml, the migration reader.
+{
+  const { lex, statements, render } = await import('../lib/sql.js');
+  const { readConfig } = await import('../lib/supabase.js');
+  const kinds = (t) => lex(t).map((x) => `${x.type}:${x.value}`).join(' ');
+  ok('lex: nested block comments are skipped', kinds('a /* x /* y */ z */ b') === 'word:a word:b');
+  ok('lex: line comments are skipped', kinds('a -- b; c\nd') === 'word:a word:d');
+  ok("lex: '' inside a string", kinds("'it''s'") === "string:it's");
+  ok("lex: E'' strings take backslash escapes", kinds("E'a\\'b'") === "string:a'b");
+  ok('lex: a $tag$ body holds ; and quotes', kinds("$f$ a; 'b $$ $f$") === "dollar: a; 'b $$ ");
+  ok('lex: $1 is a parameter, not a body', kinds('$1') === 'param:$1');
+  ok('lex: "quoted" identifiers keep case and "" is a quote', kinds('"Ab""c"') === 'ident:Ab"c');
+  ok('lex: words fold to lower case', kinds('CREATE Table') === 'word:create word:table');
+  ok('statements: ; inside strings, bodies and comments does not split', statements("select ';'; do $$ a; b $$; -- c;\nselect 1").length === 3);
+  ok('statements: lines are the first token\'s', JSON.stringify(statements('\n\n  select 1;\nselect 2').map((x) => x.line)) === '[3,4]');
+  ok('render: spacing is normalised', render(lex('( select  auth.uid( ) ) =  user_id')) === '(select auth.uid())=user_id');
+  let threw = false; try { lex("select 'x"); } catch { threw = true; }
+  ok('lex: an unclosed string is an error', threw);
+  const c = readConfig('[api]\nenabled = true # on\nschemas = [\n  "public", # main\n  "api"\n]\n[auth]\nenable_signup = false\n');
+  ok('config.toml: a multi-line array with comments, and a boolean', JSON.stringify(c) === '{"schemas":["public","api"],"signup":false}', JSON.stringify(c));
+  ok('config.toml: defaults when the keys are absent', JSON.stringify(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
+}
+{
+  const { read, reachable } = await import('../lib/migrations.js');
+  const dir = join(ROOT, 'dist', 'unit', 'migrations');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  const sql = [
+    'create table orders (id int, user_id uuid);',
+    'set search_path to app, public;',
+    'create schema app;',
+    'create table things (id int);',
+    'alter table public.orders rename to purchases;',
+    'alter default privileges in schema app grant select on tables to anon;',
+    'create table app.later (id int);',
+    'create policy "p" on purchases for select to authenticated using (true);',
+    'alter policy "p" on purchases rename to "q";',
+    'alter table purchases enable row level security, add column note text;',
+  ].join('\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '1_a.sql'), sql);
+  const project = { migrations: ['supabase/migrations/1_a.sql'], exposed: ['public', 'storage', 'app'] };
+  const st = read(dir, project);
+  const t = st.tables;
+  ok('migrations: rename follows the table', t.has('public.purchases') && !t.has('public.orders'));
+  ok('migrations: set search_path decides where an unqualified table goes', t.has('app.things'));
+  ok('migrations: a policy follows its rename', t.get('public.purchases')?.policies.has('q'));
+  ok('migrations: one action of a multi-action alter table is read', t.get('public.purchases')?.rls.on === true && t.get('public.purchases').columns.has('note'));
+  ok('migrations: alter default privileges grants later tables', t.get('app.later')?.grants.get('anon').has('select') && !t.get('app.things').grants.get('anon').has('select'));
+  ok('migrations: a schema without usage is not reachable', !reachable(project, st.schemaUsage, t.get('app.later'), 'anon'));
+  ok('migrations: nothing here is a gap', st.gaps.length === 0, st.gaps.join('; '));
+  rmSync(dir, { recursive: true, force: true });
+}
 
 // The command line's exit codes (research/finding1-requirements.md).
 const UNIT = join(ROOT, 'dist', 'unit');

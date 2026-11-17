@@ -1,11 +1,11 @@
 # Fixture plan
 
-A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. Two checks are built (k10 and k11, below): `make.js` writes `secret-in-bundle/` and `secret-public-prefix/` from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The rest of this file is the plan for the other checks.
+A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. Three checks are built (k01, k10 and k11, below): `make.js` writes `rls-disabled/`, `secret-in-bundle/` and `secret-public-prefix/` from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The rest of this file is the plan for the other checks.
 
 ## Ground rules
 
 1. **Local only.** The fixture app is never deployed, published, tunnelled or exposed. Its server binds `127.0.0.1` and exits if asked to bind anything else. It has no deployment configuration that a hosting platform would pick up automatically. `package.json` is `"private": true`, and the fixtures are excluded from any package KERCKHOFFS publishes.
-2. **Never installed.** The vulnerable twin's lockfile pins a known-vulnerable package and its manifest names a package that does not exist. Nothing runs `npm install` in the fixture; the server uses only Node's standard library. Both files are stored under names no package tool or dependency graph reads (`package.fixture.json`, `package-lock.fixture.json`) and are copied to their real names in a working copy under `dist/` when a test runs. They exist to be read.
+2. **Never installed.** The vulnerable twin's lockfile pins a known-vulnerable package and its manifest names a package that does not exist. Nothing runs `npm install` in the fixture; the server uses only Node's standard library. Both files are stored under names no package tool or dependency graph reads (`package.fixture.json`, `package-lock.fixture.json`), as are Supabase directories (`supabase.fixture/`, which neither the Supabase CLI nor KERCKHOFFS reads), and are copied to their real names in a working copy under `dist/` when a test runs. They exist to be read.
 3. **Fake secrets in documented test formats only.** See [Secrets](#secrets). No value in the fixtures has the shape of a live key.
 4. **One source of truth.** As in ITTEN, one script (`fixtures/make.js`) writes every check's twins and `defects.json` from one table, so they cannot drift apart. The table below is the first draft of that table.
 5. **Outputs go to `dist/`.** Reports from fixture runs go to `dist/`, never `/tmp`.
@@ -19,6 +19,13 @@ A small shop: users sign in, list products, place orders, see their own orders, 
 fixtures/
   PLAN.md                        this file
   make.js                        writes every pair and defects.json
+  rls-disabled/                  k01, built
+    defects.json
+    vulnerable/
+      supabase.fixture/          renamed supabase/ in dist/ at test time:
+        config.toml              the API's exposed schemas, sign-ups on
+        migrations/              five migrations, and one file the CLI skips
+    clean/
   secret-in-bundle/              k10, built
     defects.json                 planted defects and decoys, generated
     vulnerable/
@@ -87,7 +94,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 
 | ID | Check | Rule | Mode | Planted in the vulnerable twin | In the clean twin |
 |---|---|---|---|---|---|
-| k01 | `rls-disabled` | AUZ-05 | S, L | `orders` is created in `public` with no `enable row level security`. | RLS enabled, with owner policies. |
+| k01 | `rls-disabled` | AUZ-05 | S, L | **Built.** Three rows, k01a to k01c, in one Supabase project's migrations, read in the CLI's order: `orders` created in `public` and never enabled; `coupons` enabled, then disabled "to debug" in a later migration; `invoices` created in `private`, moved into `public` and granted to `anon` and `authenticated`. Each is reported at the statement that left it open. See `defects.json`. | One line each: `enable row level security` in place of a comment, or a comment in place of the disable. |
 | k02 | `rls-permissive` | AUZ-06 | S, L | Reads open on per-user tables the brief declares `owner`: k02a `profiles`, select `using (true)` to `authenticated`; k02b `orders`, select `using (auth.uid() is not null)`; k02c a policy reading `user_metadata`. | Each `using` compares the owner column with `(select auth.uid())`. |
 | k03 | `rls-permissive` | AUZ-06 | S, L | Writes not tied to the caller: k03a `order_items` insert `with check (exists (… where o.id = order_id))`, which checks the order exists but not who owns it; k03b `orders` update `with check (true)`, which lets a user hand the row to someone else; k03c `orders` insert `with check (true)`. Re-planned: the first draft's "insert policy with no `with check`" is not open, since Postgres refuses every insert under it [S56]. | Each check compares the owner (for `order_items`, the parent order's owner) with `(select auth.uid())`. |
 | k04 | `firebase-open-rules` | AUZ-07 | C | `firestore.rules` allows read and write to all until a fixed date (the test-mode rule). Its own later batch, after k01–k03 and k05. | Read and write only by the document's owner. |
@@ -142,6 +149,8 @@ Each of these is in both twins. Reporting any of them is a false positive.
 - **A server-side fetch to a fixed URL constant**, with no user input in it.
 - **A `check (quantity > 0)` constraint as the only bound** on one table, which satisfies the bounds check for that column.
 - **A table the brief declares public** (`products`) with `using (true)` for select only.
+
+For k01, 10 decoys are in both twins (`rls-disabled/defects.json`): a table with RLS on and a public read policy, RLS enabled in a later migration than the `create table` (the case a per-file check misreads), no RLS in a schema the API does not expose, no RLS with every API grant revoked, `create table` in a comment, a string and a function body never called, a table dropped later, a quoted mixed-case name, and a table in a file the CLI does not apply (not `<digits>_<name>.sql`).
 
 For k10, 12 decoys are in both twins (`secret-in-bundle/defects.json`, ids x10-01 to x10-12): publishable keys and the `anon` JWT in the bundle and in served HTML, an identifier with `sk_test_` inside it (`risk_test_level`), a secret in server source, the same secrets in each framework's server output (Vite's `dist/server`, `.next/server`, Astro's `dist/server`, SvelteKit's `output/server`), and a `dist/` in a project no framework serves.
 
@@ -198,5 +207,6 @@ A second fixture on the stack agents actually produce: a Next.js-style app with 
 ## Open
 
 - **finding/1.** What KERCKHOFFS needs from the shared format is set out in [../research/finding1-requirements.md](../research/finding1-requirements.md).
+- **Known false negatives of `rls-disabled`.** Supabase's declarative schemas (`supabase/schemas/`) are not read, only the migrations generated from them; migrations outside `supabase/migrations` (Prisma, Drizzle, a plain `migrations/`) are not read; a table opened by a function called during a migration is a gap, not a finding; grants through role membership are not followed; views and functions that read a table past its policies (splinter 0010, 0028) are out of scope.
 - **Known false negatives of `secret-in-bundle`.** A configured output directory (Vite `build.outDir`, Astro `outDir`, Next.js `distDir`, CRA `BUILD_PATH`, SvelteKit's `outDir` or an adapter's `out`): only the defaults are read. Vue CLI and Expo output is not read yet. Index source maps (`sections`) are not read, so a key in a bundle that uses one is reported without its original place. Next.js's `out/` is read but has no fixture row. Only the keys `lib/keys.js` classifies are found; a general secret catalogue is gitleaks' and TruffleHog's job.
 - **Known false negatives of `secret-public-prefix`.** A secret behind a name with only `TOKEN` or `KEY` in it and a value from an issuer it does not classify (left out for precision); env files outside a project's root that Vite's `envDir` points at (a note says when `envDir` is set); a monorepo's root `.env` read by apps below it; SvelteKit's `publicPrefix` when configured (the default `PUBLIC_` is checked); legacy Supabase JWT keys by value (caught by name when the name says `SERVICE_ROLE`).

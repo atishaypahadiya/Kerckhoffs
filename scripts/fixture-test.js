@@ -24,22 +24,19 @@ import { scan } from '../bin/kerckhoffs.js';
 import { write, check } from '../core/report.js';
 import { validate } from '../core/schema.js';
 import { score, format, passed } from '../core/fixture-score.js';
-import { diff, CHECKS, materialize } from '../fixtures/make.js';
+import { diff, CHECKS, materialize, realNames } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'fixtures');
 const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
 const extensionSchema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
 const JWT_SHAPED = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\./;
-const RENAME = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json' };
 
 function copyTwin(name, twin) {
   const to = join(OUT, name, 'work', twin);
   rmSync(to, { recursive: true, force: true });
   cpSync(join(ROOT, 'fixtures', name, twin), to, { recursive: true });
-  for (const e of readdirSync(to, { recursive: true, withFileTypes: true })) {
-    if (e.isFile() && RENAME[e.name]) renameSync(join(e.parentPath, e.name), join(e.parentPath, RENAME[e.name]));
-  }
+  realNames(to);
   materialize(to);
 }
 
