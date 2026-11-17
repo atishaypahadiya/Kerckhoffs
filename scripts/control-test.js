@@ -466,6 +466,48 @@ const P = 'secret-public-prefix';
     r.status === 'partial' && r.reason.startsWith('not everything could be read: throws: stopped') && !r.reason.includes(ROOT) && !r.reason.includes(KEYS_SK) && plantedOf(P).every((fp) => fps(r).includes(fp)), r.reason);
 }
 
+// ---- scope: kerckhoffs.config.json ----
+{
+  const cfg = (d, text) => writeFileSync(join(d, 'kerckhoffs.config.json'), text);
+  let d = copy(P, 'scope-not-json');
+  cfg(d, '{ "exclude": ');
+  let r = scan(d, { only: [P] });
+  ok('scope: a config that is not JSON refuses the scan', r.status === 'refused' && r.findings.length === 0 && r.reason.includes('kerckhoffs.config.json'), r.reason);
+  for (const bad of ['../outside', '/etc', 'a/../b', '*.env', '.']) {
+    d = copy(P, `scope-bad-${bad.replace(/[^a-z]/g, '_')}`);
+    cfg(d, JSON.stringify({ exclude: [bad] }));
+    r = scan(d, { only: [P] });
+    ok(`scope: an exclude entry ${JSON.stringify(bad)} refuses the scan`, r.status === 'refused', r.status);
+  }
+  d = copy(P, 'scope-unknown-key');
+  cfg(d, JSON.stringify({ excludes: ['frameworks/'] }));
+  ok('scope: an unknown key (a misspelt exclude) refuses the scan', scan(d, { only: [P] }).status === 'refused');
+
+  d = copy(P, 'scope-exclude');
+  cfg(d, JSON.stringify({ exclude: ['frameworks/next/', 'no/such/dir'] }));
+  r = scan(d, { only: [P] });
+  const all = fps(report(P, 'vulnerable'));
+  const next = all.filter((fp) => fp.includes('frameworks/next/'));
+  ok('scope: an excluded directory is not read; everything else is', r.status === 'complete' && next.length > 0 && next.every((fp) => !fps(r).includes(fp)) && all.filter((fp) => !next.includes(fp)).every((fp) => fps(r).includes(fp)));
+  ok('scope: the report names the config and each excluded path, and notes an entry that matches nothing',
+    r.kerckhoffs.scope.config === 'kerckhoffs.config.json' && r.kerckhoffs.scope.exclude.join() === 'frameworks/next,no/such/dir' && r.kerckhoffs.scope.notes.some((n) => n.includes('no/such/dir matches nothing')));
+
+  d = copy(P, 'scope-file');
+  cfg(d, JSON.stringify({ exclude: ['.env'] }));
+  r = scan(d, { only: [P] });
+  ok('scope: an excluded file is not read, and its sibling env files are', !fps(r).some((fp) => fp.startsWith(`${P}|.env#`)) && fps(r).some((fp) => fp.includes('frameworks/next/')));
+
+  d = copy(P, 'scope-nested');
+  writeFileSync(join(d, 'frameworks/next/kerckhoffs.config.json'), JSON.stringify({ exclude: ['.env'] }));
+  r = scan(d, { only: [P] });
+  ok('scope: a config below the scan root is not read', r.status === 'complete' && next.every((fp) => fps(r).includes(fp)) && r.kerckhoffs.scope.config === null);
+
+  d = copy(B, 'scope-map');
+  cfg(d, JSON.stringify({ exclude: ['src/'] }));
+  r = scan(d, { only: spec(B).checks });
+  ok('scope: a guided fix lists no location in an excluded path', r.findings.every((f) => !(f.kerckhoffs.fix?.locations ?? []).some((l) => l.file.startsWith('src/'))) && r.findings.some((f) => f.kerckhoffs.fix?.kind === 'guided'));
+}
+
 // ---- scorer ----
 {
   const s = spec(B);

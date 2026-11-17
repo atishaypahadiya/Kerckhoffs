@@ -6,6 +6,13 @@
 //   The report goes to <file>, or dist/reports/<dir name>/report.json. The
 //   flag may come before or after <dir>. Every form is run by
 //   scripts/cli-test.js.
+// Scope: kerckhoffs.config.json at <dir> may exclude paths that are not part
+//   of the app, such as test fixtures and generated output:
+//     { "exclude": ["fixtures/", "dist/"] }
+//   Paths are relative to <dir>; a directory excludes everything under it.
+//   Every report names the config and each excluded path (run.scope); a
+//   config that cannot be read refuses the scan. See lib/scope.js and
+//   schema/config.schema.json.
 // Exit codes: 0 complete with no findings, 1 findings (whether or not the
 // report is also partial), 2 refused, 3 partial with no findings (a file
 // could not be read, so the silence vouches for nothing; the report's reason
@@ -17,6 +24,7 @@ import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:pat
 import { fileURLToPath } from 'node:url';
 import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
+import { readScope, enter, leave } from '../lib/scope.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
 import * as rlsDisabled from '../checks/rls-disabled.js';
@@ -53,9 +61,19 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
   } catch (e) {
     return report({ ...base, status: 'refused', reason: `${subjectOf(given)} cannot be read as a directory (${e.code ?? e.message})` });
   }
+  const scope = readScope(root);
+  if (scope.error) return report({ ...base, status: 'refused', reason: `${scope.error}; what is in scope is unknown, so nothing was scanned` });
   const findings = [];
   const incomplete = [];
-  const run = { checks: {} };
+  const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
+  enter(root, scope.exclude);
+  try { runChecks(root, { only, modules, findings, incomplete, run }); } finally { leave(); }
+  // Checks that share a reader report the same gaps; each is said once.
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
+  return report({ ...base, findings, run });
+}
+
+function runChecks(root, { only, modules, findings, incomplete, run }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
     try { r = c.run(root); } catch (e) {
@@ -66,9 +84,6 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
     run.checks[namesOf(c).join('+')] = r.run;
     incomplete.push(...(r.incomplete ?? []));
   }
-  // Checks that share a reader report the same gaps; each is said once.
-  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
-  return report({ ...base, findings, run });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
