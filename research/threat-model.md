@@ -37,7 +37,7 @@ Local probes are non-destructive by default: they read, and the only writes are 
 |---|---|---|
 | Parse migrations: every `create table` in an exposed schema has a matching `enable row level security`; every per-user table has policies for each command it allows, comparing an owner column with `auth.uid()`, with a write check that scopes the new row to the caller (an `update` or `all` policy's `using` serves as its check when it has none [S55]); no `using (true)` on such tables; no policy reading `user_metadata` | Firebase rules files: no `if true`, no time-boxed test-mode rule | Run Supabase's advisors (splinter) against the local database and translate 0013, 0007, 0008, 0015, 0024; then, with the local publishable key and two test users, read and write each table as the anonymous role and as the other user, and record what succeeds |
 
-**Checks:** `rls-disabled`, `rls-permissive`, `firebase-open-rules`, and the combination `public-key-open-table` (a publishable key in the bundle, and a table that key can read or write without a policy). The combination is reported as one finding, because each half alone is either expected or looks minor.
+**Checks:** `rls-disabled`, `rls-permissive` with `brief-missing`, `firebase-open-rules`, and the combination `public-key-open-table` (a publishable key in the bundle, and a table that key can read or write without a policy). The combination is reported as one finding, because each half alone is either expected or looks minor.
 
 **What only KERCKHOFFS can add.** The advisors check a policy's shape. Whether `orders` should be per-user is a fact about the app. The brief asks the owner once which tables are per-user, per-tenant or public, and the static check compares each policy with that answer.
 

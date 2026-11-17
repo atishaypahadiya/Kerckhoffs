@@ -281,6 +281,38 @@ const PCHECKS = [RP, 'brief-missing'];
   ok('intent: a write to a public-read table is reported', fps(scan(d, { only: PCHECKS })).includes(`${RP}|supabase|public.products|insert`));
 }
 
+// ---- public-key-open-table (k05) ----
+const K5 = 'public-key-open-table';
+{
+  const d = copy(K5, 'no-key');
+  writeFileSync(join(d, 'dist/assets/app-7c1e9a4b.js'), 'export const ready = true;\n');
+  const r = scan(d, { only: [K5] });
+  ok('join: with no key in the shop\'s bundle, its open tables are not this check\'s (only k05c is left)', fps(r).join() === `${K5}|apps/admin/supabase|public.admin_notes`, fps(r).join(', '));
+}
+{
+  const d = copy(K5, 'no-project');
+  rmSync(join(d, 'apps/admin/supabase'), { recursive: true });
+  rmSync(join(d, 'supabase'), { recursive: true });
+  rmSync(join(d, 'apps/worker/supabase'), { recursive: true });
+  const r = scan(d, { only: [K5] });
+  ok('join: a key with no Supabase project to join is a note, not a finding', r.status === 'complete' && r.findings.length === 0 && r.kerckhoffs.checks[K5].notes.length === 2, `${r.findings.length} findings, ${r.kerckhoffs.checks[K5].notes.length} notes`);
+}
+{
+  const d = copy(K5, 'nearest');
+  // The admin app's own project closes admin_notes; the root project's
+  // open orders must not be joined to the admin app's key.
+  writeFileSync(join(d, 'apps/admin/supabase/migrations/20260302000000_rls.sql'), 'alter table public.admin_notes enable row level security;\n');
+  rmSync(join(d, 'dist/assets/app-7c1e9a4b.js'));
+  ok('join: a key is joined to the nearest Supabase project only', scan(d, { only: [K5] }).findings.length === 0);
+}
+for (const signup of [true, false]) {
+  const d = copy(K5, `signup-${signup}`, { tracked: true, twin: 'clean' });
+  writeFileSync(join(d, 'supabase/migrations/20260302000000_members.sql'), 'create policy "profiles: members read" on public.profiles for select to authenticated using (true);\n');
+  if (!signup) { const p = join(d, 'supabase/config.toml'); writeFileSync(p, readFileSync(p, 'utf8').replace('enable_signup = true', 'enable_signup = false')); }
+  const hit = fps(scan(d, { only: [K5] })).includes(`${K5}|supabase|public.profiles`);
+  ok(`roles: a policy open to authenticated only is reached with the key ${signup ? 'when sign-ups are on' : 'not at all when sign-ups are off'}`, hit === signup);
+}
+
 // ---- k11 ----
 const P = 'secret-public-prefix';
 {

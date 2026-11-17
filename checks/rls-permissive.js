@@ -102,44 +102,46 @@ export function run(root) {
       }
       if (!t.rls.on) continue;
       count++;
-      if (entry) {
-        if (entry.access === 'public') continue;
-        for (const cmd of COMMANDS) {
-          const hit = [];
-          for (const role of roles) {
-            if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
-            const r = evaluate(t, entry, role, cmd, ctx);
-            if (r.state === 'unknown') {
-              if (entry.access === 'owner' || entry.access === 'tenant') {
-                gaps.push(`${id}: ${cmd} for ${role} could not be judged against the brief (${entry.access}): policy ${quoteList(r.policies)} at ${r.policies.map((x) => `${x.at.file}:${x.at.line}`).join(', ')}: ${r.why}`);
-                continue;
-              }
-            }
-            if (breaks(entry.access, cmd, r.state)) hit.push({ role, r });
-          }
-          if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief));
+      for (const cmd of COMMANDS) {
+        const hit = [];
+        for (const role of roles) {
+          if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
+          const v = verdict(t, entry, role, cmd, ctx);
+          if (v.gap) gaps.push(v.gap);
+          if (v.hit) hit.push({ role, r: v.hit });
         }
-      } else {
-        // Undeclared: only what is open whatever the intent.
-        for (const cmd of COMMANDS) {
-          const hit = [];
-          for (const role of roles) {
-            if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
-            const applying = [...t.policies.values()].filter((x) => x.permissive && (x.cmd === 'all' || x.cmd === cmd) && (x.roles.includes(role) || x.roles.includes('public')));
-            const meta = applying.filter((x) => [x.using, x.check].some((e) => e && METADATA.test(render(e))));
-            const alwaysTrue = WRITES.includes(cmd) ? applying.filter((x) => { const e = x.check ?? x.using; return e && render(e) === 'true'; }) : [];
-            const restricted = [...t.policies.values()].some((x) => !x.permissive && (x.cmd === 'all' || x.cmd === cmd) && (x.roles.includes(role) || x.roles.includes('public')));
-            if (restricted) continue;
-            if (meta.length) hit.push({ role, r: { state: 'open', why: 'it tests user_metadata, which every user can set for themselves', policies: meta } });
-            else if (alwaysTrue.length) hit.push({ role, r: { state: 'open', why: 'its check is always true', policies: alwaysTrue, gate: 'check' } });
-          }
-          if (hit.length) findings.push(permissive(p, t, null, cmd, hit));
-        }
+        if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief));
       }
     }
     judged.push({ supabase: dir, brief: briefFile, tables: count });
   }
   return { findings, run: { judged, notes }, incomplete: gaps };
+}
+
+// Whether role, doing cmd on a table with row-level security on, gets past
+// what the brief declares for it (entry, or null when it is undeclared):
+// { hit: { state, why, policies, gate? } | null, gap: string | null }.
+// Shared with public-key-open-table, which asks the same of the roles a
+// publishable key gives.
+export function verdict(t, entry, role, cmd, ctx) {
+  const id = qualified(t);
+  if (entry) {
+    if (entry.access === 'public') return { hit: null, gap: null };
+    const r = evaluate(t, entry, role, cmd, ctx);
+    if (r.state === 'unknown' && (entry.access === 'owner' || entry.access === 'tenant')) {
+      return { hit: null, gap: `${id}: ${cmd} for ${role} could not be judged against the brief (${entry.access}): policy ${quoteList(r.policies)} at ${r.policies.map((x) => `${x.at.file}:${x.at.line}`).join(', ')}: ${r.why}` };
+    }
+    return { hit: breaks(entry.access, cmd, r.state) ? r : null, gap: null };
+  }
+  // Undeclared: only what is open whatever the intent.
+  const applies = (x) => (x.cmd === 'all' || x.cmd === cmd) && (x.roles.includes(role) || x.roles.includes('public'));
+  if ([...t.policies.values()].some((x) => !x.permissive && applies(x))) return { hit: null, gap: null };
+  const applying = [...t.policies.values()].filter((x) => x.permissive && applies(x));
+  const meta = applying.filter((x) => [x.using, x.check].some((e) => e && METADATA.test(render(e))));
+  if (meta.length) return { hit: { state: 'open', why: 'it tests user_metadata, which every user can set for themselves', policies: meta }, gap: null };
+  const alwaysTrue = WRITES.includes(cmd) ? applying.filter((x) => { const e = x.check ?? x.using; return e && render(e) === 'true'; }) : [];
+  if (alwaysTrue.length) return { hit: { state: 'open', why: 'its check is always true', policies: alwaysTrue, gate: 'check' }, gap: null };
+  return { hit: null, gap: null };
 }
 
 function permissive(p, t, entry, cmd, hit, brief = null) {

@@ -17,12 +17,13 @@ import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
 import * as rlsDisabled from '../checks/rls-disabled.js';
 import * as rlsPermissive from '../checks/rls-permissive.js';
+import * as publicKeyOpenTable from '../checks/public-key-open-table.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, secretInBundle, secretPublicPrefix];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, secretInBundle, secretPublicPrefix];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
@@ -54,7 +55,8 @@ export function scan(dir, { started = new Date(), only = null } = {}) {
     run.checks[namesOf(c).join('+')] = r.run;
     incomplete.push(...(r.incomplete ?? []));
   }
-  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${incomplete.join('; ')}`, findings, run });
+  // Checks that share a reader report the same gaps; each is said once.
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
   return report({ ...base, findings, run });
 }
 

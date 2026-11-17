@@ -689,11 +689,80 @@ const RLS_PERMISSIVE_APPS = [{
   },
 }];
 
+// public-key-open-table (k05): three apps, each with a Supabase project
+// beside it. The root shop ships a publishable key; the admin app ships the
+// legacy anon JWT; the worker has a key only in server output. A finding
+// needs the key in client output and a table that key opens.
+const SHOP_KEY_FILE = 'dist/assets/app-7c1e9a4b.js';
+const ADMIN_KEY_FILE = 'dist/assets/admin-5d2f8e1c.js';
+const SHOP_KEY = { file: SHOP_KEY_FILE, find: 'sb_publishable_' };
+const PUBLIC_KEY_APPS = [
+  {
+    dir: '', name: 'kerckhoffs-fixture-k05-shop', deps: { vite: '^7.0.0' },
+    files: {
+      'dist/index.html': '<!doctype html>\n<html>\n  <head><script type="module" src="/assets/app-7c1e9a4b.js"></script></head>\n  <body><div id="app"></div></body>\n</html>\n',
+      [SHOP_KEY_FILE]: `const SUPABASE_URL="http://127.0.0.1:54321";const SUPABASE_KEY="${KEY.sbPublishable}";export function client(){return createClient(SUPABASE_URL,SUPABASE_KEY)}\n`,
+      'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k05-shop'),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, tables: {
+        'public.orders': { access: 'owner', owner: 'user_id' },
+        'public.profiles': { access: 'owner', owner: 'id' },
+        'public.products': { access: 'public-read', reason: 'The catalogue is public.' },
+        'public.job_queue': { access: 'server', reason: 'Jobs are queued and run by the server.' },
+      } }, null, 2) + '\n',
+      'supabase/migrations/20260301000000_shop.sql': [
+        SQL_HEADER,
+        { line: 'create table public.orders (id bigint generated always as identity primary key, user_id uuid not null, total_cents integer not null);', planted: 'k05a', with: [SHOP_KEY], title: 'The shop ships its publishable key, and orders has row-level security off' },
+        { v: '-- orders: row-level security to follow', c: 'alter table public.orders enable row level security;', fixes: 'k05a' },
+        'create policy "orders: owner reads" on public.orders for select to authenticated using ((select auth.uid()) = user_id);',
+        '',
+        'create table public.profiles (id uuid primary key, display_name text);',
+        'alter table public.profiles enable row level security;',
+        { v: 'create policy "profiles: read" on public.profiles for select to anon using (true);', c: 'create policy "profiles: read" on public.profiles for select to authenticated using ((select auth.uid()) = id);', planted: 'k05b', with: [SHOP_KEY], title: 'The publishable key reads every profile: select to anon using (true) on a table the brief declares owner' },
+        '',
+        { line: 'create table public.products (id bigint generated always as identity primary key, name text not null);', decoy: 'x05-01', title: 'A public-read table that the key reads, as the brief allows' },
+        'alter table public.products enable row level security;',
+        'create policy "products: anyone reads" on public.products for select to anon, authenticated using (true);',
+        '',
+        { line: 'create table public.job_queue (id bigint generated always as identity primary key, payload jsonb not null);', decoy: 'x05-02', title: 'Row-level security off, but every grant to anon and authenticated revoked' },
+        'revoke all on public.job_queue from anon, authenticated;',
+        '',
+        'create schema private;',
+        { line: 'create table private.audit_log (id bigint generated always as identity primary key, event text not null);', decoy: 'x05-03', title: 'Row-level security off in a schema the Data API does not expose' },
+      ],
+    },
+  },
+  {
+    dir: 'apps/admin', name: 'kerckhoffs-fixture-k05-admin', deps: { vite: '^7.0.0' },
+    files: {
+      [ADMIN_KEY_FILE]: `const SUPABASE_ANON_KEY="${jwtPlaceholder('anon')}";export const key=SUPABASE_ANON_KEY;\n`,
+      'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k05-admin', { signup: false }),
+      'supabase/migrations/20260301000000_admin.sql': [
+        SQL_HEADER,
+        { line: 'create table public.admin_notes (id bigint generated always as identity primary key, body text not null);', planted: 'k05c', with: [{ file: ADMIN_KEY_FILE, find: 'KERCKHOFFS_FIXTURE_JWT_ANON_' }], title: 'The admin app ships the legacy anon JWT, and admin_notes has row-level security off' },
+        { v: '-- admin_notes: row-level security to follow', c: 'alter table public.admin_notes enable row level security;', fixes: 'k05c' },
+      ],
+    },
+  },
+  {
+    dir: 'apps/worker', name: 'kerckhoffs-fixture-k05-worker', deps: { next: '^16.0.0' },
+    files: {
+      '.next/static/chunks/main-9b3d7f2a.js': 'export function main(){return fetch("/api/jobs")}\n',
+      '.next/server/app/page.js': `const SUPABASE_KEY="${KEY.sbPublishable}";export default SUPABASE_KEY;\n`,
+      'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k05-worker'),
+      'supabase/migrations/20260301000000_jobs.sql': [
+        SQL_HEADER,
+        { line: 'create table public.jobs (id bigint generated always as identity primary key, payload jsonb not null);', decoy: 'x05-04', title: 'Row-level security off, but the app has its key only in server output (.next/server), which is not served' },
+      ],
+    },
+  },
+];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
   { check: 'rls-disabled', checks: ['rls-disabled'], plan: 'k01', make: () => buildRowsCheck({ check: 'rls-disabled', apps: RLS_DISABLED_APPS }) },
   { check: 'rls-permissive', checks: ['rls-permissive', 'brief-missing'], plan: 'k02, k03', make: () => buildRowsCheck({ check: 'rls-permissive', apps: RLS_PERMISSIVE_APPS }) },
+  { check: 'public-key-open-table', checks: ['public-key-open-table'], plan: 'k05', make: () => buildRowsCheck({ check: 'public-key-open-table', apps: PUBLIC_KEY_APPS }) },
   { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
 ];

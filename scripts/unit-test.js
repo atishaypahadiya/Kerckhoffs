@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { SourceMap } from 'node:module';
 import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
 import { classify, findKeys } from '../lib/keys.js';
-import { unhashed } from '../checks/secret-in-bundle.js';
+import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');

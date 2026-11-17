@@ -1,0 +1,150 @@
+// public-key-open-table (SEC-03 with AUZ-05 or AUZ-06): a publishable key in
+// client-served output, and a table that key opens.
+//
+// A publishable key in the bundle is expected (SEC-03), and is not reported
+// on its own. A table without row-level security, or with a policy that lets
+// a caller past what the brief declares, is reported by rls-disabled and
+// rls-permissive. Together they are a breach that needs no credentials:
+// anyone who opens the site has the key, and the key reaches the table. This
+// check reports that combination once per table, as its own finding.
+//
+// Keys: Supabase publishable keys (sb_publishable_) and legacy anon JWTs
+// (role anon), found by lib/keys.js in the files lib/bundle.js lists as
+// client-served. Each key is joined to the nearest Supabase project: the
+// one whose directory is beside the key's app, or in the closest directory
+// above it. The roles the key gives: anon, and authenticated when sign-ups
+// are on (anyone with the key can create an account) [S59].
+//
+// A table is open to the key when one of those roles can reach it and:
+//   - row-level security is off (as rls-disabled decides); or
+//   - a command gets past the brief (as rls-permissive decides, with the
+//     same rules for undeclared tables).
+// The first location is the key in the bundle; the next ones say why the
+// table is open. Values are never written.
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { findKeys } from '../lib/keys.js';
+import { served, lineColumn } from '../lib/bundle.js';
+import { projects, nearest } from '../lib/supabase.js';
+import { read, reachable, qualified } from '../lib/migrations.js';
+import { COMMANDS } from '../lib/policy.js';
+import { briefFor } from '../lib/brief.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from './rls-disabled.js';
+import { verdict } from './rls-permissive.js';
+
+export const CHECK = 'public-key-open-table';
+const ACTION = { select: 'read', insert: 'insert', update: 'update', delete: 'delete' };
+
+const isPublishable = (k) => k.issuer === 'supabase' && k.public;
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  const out = served(root);
+  gaps.push(...out.gaps);
+  const list = projects(root);
+
+  // The first publishable key per Supabase project, in path order.
+  const keys = new Map();
+  const forbidden = [];
+  const files = [...new Set(out.files.map((f) => f.file))].sort();
+  for (const file of files) {
+    let text;
+    try { text = readFileSync(join(root, file), 'utf8'); } catch { gaps.push(`${file}: served file could not be read`); continue; }
+    for (const h of findKeys(text)) {
+      if (!isPublishable(h.key)) continue;
+      forbidden.push(h.value);
+      const p = nearest(list, file);
+      if (!p) { notes.push(`${file}: a Supabase ${h.key.kind} with no Supabase project beside its app or above it; nothing to join it to`); continue; }
+      if (!keys.has(p.dir)) keys.set(p.dir, { p, file, ...lineColumn(text, h.index), key: h.key });
+    }
+  }
+
+  const joined = [];
+  for (const { p, file, line, column, key } of keys.values()) {
+    const state = read(root, p);
+    gaps.push(...p.gaps, ...state.gaps);
+    const { brief, gaps: briefGaps } = briefFor(root, p.base);
+    gaps.push(...briefGaps);
+    const dir = p.dir || '.';
+    const roles = ['anon', ...(p.config.signup ? ['authenticated'] : [])];
+    const ctx = { brief };
+    let open = 0;
+    for (const t of state.tables.values()) {
+      const id = qualified(t);
+      const can = roles.filter((r) => reachable(p, state.schemaUsage, t, r));
+      if (!can.length) continue;
+      const entry = brief?.tables?.[id] ?? null;
+      const hits = [];
+      if (!t.rls.on) {
+        if (!t.opened) continue;
+        for (const cmd of COMMANDS) {
+          const by = can.filter((r) => reachable(p, state.schemaUsage, t, r, [cmd]));
+          if (by.length) hits.push({ cmd, roles: by, policies: [] });
+        }
+      } else {
+        for (const cmd of COMMANDS) {
+          const by = [];
+          const policies = [];
+          let why = null;
+          for (const role of can) {
+            if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
+            const v = verdict(t, entry, role, cmd, ctx);
+            if (v.gap) gaps.push(v.gap);
+            if (!v.hit) continue;
+            by.push(role);
+            why ??= v.hit.why;
+            for (const x of v.hit.policies) if (!policies.includes(x)) policies.push(x);
+          }
+          if (by.length) hits.push({ cmd, roles: by, policies, why });
+        }
+      }
+      if (!hits.length) continue;
+      open++;
+      findings.push(combined({ p, dir, t, id, entry, key, place: { file, line, column }, hits }, forbidden));
+    }
+    joined.push({ supabase: dir, key: `${key.issuer} ${key.kind}`, in: file, roles, open });
+  }
+  return { findings, run: { joined, notes }, incomplete: gaps };
+}
+
+function combined({ p, dir, t, id, entry, key, place, hits }, forbidden) {
+  const roles = [...new Set(hits.flatMap((h) => h.roles))];
+  const commands = hits.map((h) => h.cmd);
+  const policies = [...new Set(hits.flatMap((h) => h.policies))];
+  const off = !t.rls.on;
+  const reasons = off ? [{ file: t.opened.file, line: t.opened.line }]
+    : policies.length ? policies.map((x) => ({ file: x.at.file, line: x.at.line })) : [{ file: t.created.file, line: t.created.line }];
+  const anon = roles.includes('anon');
+  const who = anon ? 'Anyone who loads the site' : 'Anyone who loads the site and signs up';
+  const verbs = commands.map((c) => ACTION[c]).join(', ');
+  const why = off ? `row-level security is off (${t.opened.file}:${t.opened.line})`
+    : `${policies.length ? `policy ${policies.map((x) => `"${x.name}"`).join(', ')} lets them past ${entry ? `what the brief declares (${entry.access})` : 'any intent'}: ${hits.find((h) => h.why)?.why}` : 'no policy is needed for it'}`;
+  const fix = off ? 'Enable row-level security on it and add policies' : 'Scope the policy to the caller as the brief declares';
+  return finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: 'error',
+    fingerprint: fingerprint(CHECK, dir, id),
+    message: `${who} can ${verbs} ${id} with no other credential: the ${key.kind === 'anon JWT' ? 'Supabase anon key (a JWT with role anon)' : `Supabase ${key.kind}`} is in client-served ${place.file} at line ${place.line}, column ${place.column}, which is expected, but ${why}. ${fix}; the key can stay public once the table is closed.`,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['SEC-03', off ? 'AUZ-05' : 'AUZ-06'],
+    where: { locations: [place, ...reasons], resources: [{ kind: 'table', name: id }] },
+    extension: checked({
+      strength: 'MUST',
+      cwe: off ? ['CWE-862'] : ['CWE-639', 'CWE-863'],
+      top10: ['A01:2025'],
+      supabase: dir,
+      table: id,
+      access: entry?.access ?? 'undeclared',
+      roles,
+      commands,
+      policies: policies.map((x) => x.name),
+      publicKey: { issuer: key.issuer, kind: key.kind, ...(key.role ? { role: key.role } : {}) },
+    }, id),
+  }, { forbidden });
+}
