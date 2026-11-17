@@ -259,6 +259,13 @@ const PCHECKS = [RP, 'brief-missing'];
   ok('scope: the same expression on an undeclared table is not a gap', r.status === 'complete', `status ${r.status}`);
 }
 {
+  const d = copy(RP, 'tenant-self-compare');
+  writeFileSync(join(d, MIG, '20260204000000_org_notes.sql'), 'drop policy "org_notes: members" on public.org_notes;\ncreate policy "org_notes: members" on public.org_notes for all to authenticated using (exists (select 1 from public.memberships m where m.org_id = org_id and m.user_id = (select auth.uid())));\n');
+  const r = scan(d, { only: PCHECKS });
+  const hit = r.findings.find((f) => f.fingerprint === `${RP}|supabase|public.org_notes|select`);
+  ok('intent: a bare org_id inside the membership subquery compares memberships.org_id with itself, and is reported', r.status === 'complete' && !!hit && /compares a column with itself/.test(hit.message), `status ${r.status}`);
+}
+{
   const d = copy(RP, 'unparseable-policy');
   writeFileSync(join(d, MIG, '20260204000000_bad.sql'), 'create policy "orders: odd" on public.orders for select to authenticated using auth.uid() = user_id;\n');
   const r = scan(d, { only: PCHECKS });

@@ -77,7 +77,7 @@ export function run(root) {
     const { brief, file: briefFile, gaps: briefGaps } = briefFor(root, p.base);
     gaps.push(...briefGaps);
     const dir = p.dir || '.';
-    const ctx = { brief };
+    const ctx = { brief, tables: state.tables };
     if (!brief && !briefGaps.length) notes.push(`${dir}: no ${BRIEF} in ${p.base || 'the subject\'s root'} or above, so every table is undeclared and only shapes that are open whatever the intent are checked (AUZ-10)`);
     for (const name of Object.keys(brief?.tables ?? {})) if (!state.tables.has(name)) notes.push(`${briefFile}: ${name} is not a table the migrations in ${dir} create`);
     let count = 0;

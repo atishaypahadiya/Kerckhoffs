@@ -139,6 +139,9 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   };
   let s2 = two('create schema app; set local search_path to app; create table x (id int);', 'create table y (id int);');
   ok('migrations: set local search_path ends with its file', s2.tables.has('app.x') && s2.tables.has('public.y'));
+  s2 = two('create table c (a int, b int); alter table c drop column a, rename column b to d;', 'create table e (like c); create table f (x int) inherits (c);');
+  ok('migrations: columns follow drop and rename', [...s2.tables.get('public.c').columns].join() === 'd' && s2.tables.get('public.c').columnsKnown);
+  ok('migrations: like and inherits leave a table\'s columns not known', !s2.tables.get('public.e').columnsKnown && !s2.tables.get('public.f').columnsKnown);
   s2 = two('create schema app; set search_path to app;', 'create table y (id int);');
   ok('migrations: a session set search_path carries into later files, with a note', s2.tables.has('app.y') && s2.notes.some((n) => /set by an earlier migration/.test(n)));
   s2 = two('alter default privileges for role other_owner in schema public revoke all on tables from anon, authenticated;', 'create table y (id int);');
@@ -157,7 +160,20 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   const { lex } = await import('../lib/sql.js');
   const brief = { tables: { 'public.orders': { access: 'owner', owner: 'user_id' }, 'public.order_items': { access: 'owner', via: { column: 'order_id', parent: 'public.orders' } } } };
   const items = { schema: 'public', name: 'order_items' };
-  const kind = (sql) => judge(lex(sql), brief.tables['public.order_items'], items, { brief }).kind;
+  const tables = new Map([
+    ['public.orders', { columns: new Set(['id', 'user_id', 'total_cents']), columnsKnown: true }],
+    ['public.memberships', { columns: new Set(['org_id', 'user_id']), columnsKnown: true }],
+    ['public.unknown_cols', { columns: new Set(['id']), columnsKnown: false }],
+  ]);
+  const kind = (sql) => judge(lex(sql), brief.tables['public.order_items'], items, { brief, tables }).kind;
+  const tenantEntry = { access: 'tenant', tenant: 'org_id', members: { table: 'public.memberships', tenant: 'org_id', user: 'user_id' } };
+  const tkind = (sql, tbl = tables) => judge(lex(sql), tenantEntry, { schema: 'public', name: 'org_notes' }, { brief, tables: tbl }).kind;
+  ok('policy: tenant membership with the outer column qualified is ok', tkind('exists (select 1 from public.memberships m where m.org_id = org_notes.org_id and m.user_id = (select auth.uid()))') === 'ok');
+  ok('policy: a bare org_id inside the subquery is the membership table\'s own, so it is open', tkind('exists (select 1 from public.memberships m where m.org_id = org_id and m.user_id = (select auth.uid()))') === 'open');
+  ok('policy: a bare user_id the inner table lacks is the outer row\'s, so it is not membership', tkind('exists (select 1 from public.memberships m where m.org_id = org_notes.org_id and owner_id = (select auth.uid()))') === 'open');
+  ok('policy: bare names with the inner table\'s columns not known are unknown', tkind('exists (select 1 from public.memberships m where m.org_id = org_id and m.user_id = (select auth.uid()))', new Map()) === 'unknown');
+  ok('policy: select 1 union select ... is unknown, not ok', kind('exists (select 1 union select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
+  ok('policy: a quoted name with a dot is not a schema-qualified table', kind('exists (select 1 from "public.orders" o where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
   ok('policy: the via shape with the parent\'s owner is ok', kind('exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()))') === 'ok');
   ok('policy: the via shape without the owner is open', kind('exists (select 1 from public.orders o where o.id = order_id)') === 'open');
   ok('policy: a nested from in the select list is not taken for the outer one', kind('exists (select (select 1 from public.orders o where o.user_id = (select auth.uid())) from public.shares o where o.id = order_id)') === 'unknown');

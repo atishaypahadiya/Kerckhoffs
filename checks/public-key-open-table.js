@@ -71,7 +71,7 @@ export function run(root) {
     gaps.push(...briefGaps);
     const dir = p.dir || '.';
     const roles = ['anon', ...(p.config.signup ? ['authenticated'] : [])];
-    const ctx = { brief };
+    const ctx = { brief, tables: state.tables };
     let open = 0;
     for (const t of state.tables.values()) {
       const id = qualified(t);
