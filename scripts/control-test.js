@@ -321,8 +321,10 @@ for (const signup of [true, false]) {
   ok(`roles: a policy open to authenticated only is reached with the key ${signup ? 'when sign-ups are on' : 'not at all when sign-ups are off'}`, hit === signup);
 }
 
-// ---- firebase-open-rules (k04) ----
+// ---- firebase-open-rules and firebase-rules-permissive (k04) ----
 const FO = 'firebase-open-rules';
+const FP = 'firebase-rules-permissive';
+const FPCHECKS = [FP, 'brief-missing'];
 const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includes(from)) throw new Error(`control: ${from} is not in ${p}`); writeFileSync(p, t.replace(from, to)); };
 {
   const d = copy(FO, 'time');
@@ -393,6 +395,80 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   edit(join(d, 'apps/shop/firestore.rules'), 'allow read, write: if true;', 'allow read, write: if get(/databases/$(database)/documents/flags/open).data.on == true;');
   const r = scan(d, { only: [FO] });
   ok('scope: a rule that reads another document is not open whatever the intent, and is no gap here', r.status === 'complete' && !fps(r).some((x) => x.includes('/orders/')));
+}
+{
+  const d = copy(FP, 'v2');
+  edit(join(d, 'apps/legacy/firestore.rules'), 'service cloud.firestore {', "rules_version = '2';\nservice cloud.firestore {");
+  const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/legacy/firestore.rules|users/{userId}|`));
+  ok('version: under rules_version 2 the recursive wildcard matches zero segments, reaches the user document, and is reported (x04-24 is a decoy only under version 1)', f?.kerckhoffs.methods.join() === 'get,list' && f.kerckhoffs.fix.kind === 'guided', f?.kerckhoffs.methods.join());
+}
+{
+  const d = copy(FP, 'no-brief');
+  rmSync(join(d, 'apps/shop/kerckhoffs.brief.json'));
+  const r = scan(d, { only: FPCHECKS });
+  const warnings = r.findings.filter((f) => f.check === 'brief-missing' && f.where.locations[0].file.startsWith('apps/shop/'));
+  // Seven: products' if true is firebase-open-rules' once nothing declares
+  // it public, and audit grants nothing.
+  ok('no brief: the report stays complete, with a brief-missing warning for each of the shop\'s 7 granting paths, and no judgement', r.status === 'complete' && warnings.length === 7 && !r.findings.some((f) => f.check === FP && f.where.locations[0].file.startsWith('apps/shop/')), `${r.status}, ${warnings.length} warnings`);
+  const drafts = warnings.find((f) => f.kerckhoffs.path === 'drafts/{userId}');
+  ok('no brief: the warning says any signed-in user gets through today, and that anonymous sign-in cannot be judged from the repository', /Any signed-in user can read, list, create, change and delete documents here today/.test(drafts?.message) && /cannot be judged from the repository/.test(drafts?.message));
+}
+{
+  const d = copy(FP, 'unjudgeable');
+  edit(join(d, 'apps/shop/firestore.rules'), 'allow read, write: if isOwner(userId);\n    }\n    match /orders', 'allow read, write: if exists(/databases/$(database)/documents/admins/$(request.auth.uid));\n    }\n    match /orders');
+  const r = scan(d, { only: FPCHECKS });
+  ok('gap: a rule that reads another document, on a briefed path, makes the report partial and names the rule', r.status === 'partial' && /profiles\/\{userId\} \(owner\): get by a signed-in user who is not the owner could not be judged against the brief: `?allow read, write: if exists/.test(r.reason) && /it reads another document \(exists\(\)\)/.test(r.reason), `${r.status}: ${r.reason}`);
+}
+{
+  const d = copy(FP, 'unjudgeable-undeclared');
+  edit(join(d, 'apps/shop/firestore.rules'), 'allow read, write: if isOwner(userId);\n    }\n    match /products', 'allow read, write: if exists(/databases/$(database)/documents/admins/$(request.auth.uid));\n    }\n    match /products');
+  ok('scope: the same rule on an undeclared path is not a gap', scan(d, { only: FPCHECKS }).status === 'complete');
+}
+{
+  const d = copy(FP, 'bad-brief');
+  writeFileSync(join(d, 'apps/shop/kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "audit/{entryId}": { "access": "server" } } }\n');
+  const r = scan(d, { only: FPCHECKS });
+  ok('gap: a brief that does not match its schema (server without a reason) makes the report partial, with no brief-missing noise', r.status === 'partial' && /brief\.schema\.json/.test(r.reason) && !r.findings.some((f) => f.check === 'brief-missing' && f.where.locations[0].file.startsWith('apps/shop/')), `${r.status}`);
+}
+{
+  const d = copy(FP, 'server-scoped');
+  edit(join(d, 'apps/shop/firestore.rules'), 'allow read, write: if false;', 'allow read: if request.auth != null && request.auth.uid == resource.data.owner;');
+  ok('intent: any rule that lets a client into a server path is reported, even a scoped one', fps(scan(d, { only: FPCHECKS })).some((x) => x.startsWith(`${FP}|apps/shop/firestore.rules|audit/{entryId}|`)));
+}
+{
+  const d = copy(FP, 'public-read-write');
+  edit(join(d, 'apps/shop/firestore.rules'), 'allow write: if false;', 'allow write: if request.auth != null;');
+  const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/shop/firestore.rules|products/{productId}|`));
+  ok('intent: a signed-in write to a public-read path is reported, with an auto fix of if false', f?.kerckhoffs.fix.kind === 'auto' && /allow write: if false;/.test(f.kerckhoffs.fix.edits[0].replace));
+}
+{
+  const d = copy(FP, 'hand-over');
+  edit(join(d, 'apps/shop/firestore.rules'), 'allow update: if isSignedIn() && request.resource.data.owner == request.auth.uid;', 'allow update: if isSignedIn() && resource.data.owner == request.auth.uid;');
+  const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint === `${FP}|apps/shop/firestore.rules|orders/{orderId}|update`);
+  ok('intent: an update that checks only the stored owner lets the owner hand the document to someone else, and says so', /the owner can change a document so that it belongs to someone else/.test(f?.message), f?.message);
+}
+{
+  const d = copy(FP, 'wildcard-names');
+  edit(join(d, 'apps/shop/kerckhoffs.brief.json'), '"drafts/{userId}": { "access": "owner", "owner": "{userId}" }', '"drafts/{uid}": { "access": "owner", "owner": "{uid}" }');
+  const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/shop/firestore.rules|drafts/{uid}|`));
+  ok('brief: wildcard names need not match the rules\'; the fix uses the rules\' own name', f?.kerckhoffs.fix.kind === 'auto' && /request\.auth\.uid == userId;/.test(f.kerckhoffs.fix.edits[0].replace), f?.kerckhoffs.fix.edits?.[0].replace);
+}
+{
+  const d = copy(FP, 'recursive-culprit');
+  edit(join(d, 'apps/shop/firestore.rules'), '    match /drafts/{userId} {\n      allow read, write: if isSignedIn();', '    match /drafts/{userId} {\n      allow read, write: if isOwner(userId);\n    }\n    match /drafts/{path=**} {\n      allow read: if isSignedIn();');
+  const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/shop/firestore.rules|drafts/{userId}|`));
+  ok('fix: a rule that also covers other paths (a recursive wildcard) gets a guided fix, not a rewrite', f?.kerckhoffs.fix.kind === 'guided', f?.kerckhoffs.fix.kind);
+}
+{
+  const { apply } = await import('../lib/fix.js');
+  const { autoProblems } = await import('./fix-test.js');
+  const d = copy(FP, 'bad-fix');
+  const before = scan(d, { only: FPCHECKS });
+  const f = before.findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/shop/firestore.rules|drafts/{userId}|`));
+  // The fix as an agent might write it: the helper inlined, nothing scoped.
+  const bad = JSON.parse(JSON.stringify(f.kerckhoffs.fix).replace(' && request.auth.uid == userId', ''));
+  apply(d, [bad]);
+  ok('fix test: a rewrite that inlines isSignedIn() without scoping it leaves k04k reported, so the fix test would fail it', autoProblems(d, f, before, FPCHECKS).includes('still reported'));
 }
 {
   const { guidedProblems } = await import('./fix-test.js');

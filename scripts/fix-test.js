@@ -33,7 +33,7 @@ const OUT = join(ROOT, 'dist', 'fix');
 
 // Checks whose findings name no fix, and why.
 export const EXEMPT = {
-  'brief-missing': 'which access a table has is the owner\'s to declare; the check cannot choose it',
+  'brief-missing': 'which access a table or path has is the owner\'s to declare; the check cannot choose it',
 };
 
 // ---- This file's own view of a project, independent of lib/refs.js ----

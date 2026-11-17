@@ -31,12 +31,13 @@ import * as rlsDisabled from '../checks/rls-disabled.js';
 import * as rlsPermissive from '../checks/rls-permissive.js';
 import * as publicKeyOpenTable from '../checks/public-key-open-table.js';
 import * as firebaseOpenRules from '../checks/firebase-open-rules.js';
+import * as firebaseRulesPermissive from '../checks/firebase-rules-permissive.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, secretInBundle, secretPublicPrefix];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

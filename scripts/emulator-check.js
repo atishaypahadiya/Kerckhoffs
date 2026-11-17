@@ -1,7 +1,7 @@
 // The k04 fixtures against Firebase's own rules engines: the Cloud Firestore,
 // Realtime Database and Cloud Storage emulators (fixtures/PLAN.md, k04).
-// Every planted row and decoy of firebase-open-rules carries a probe, one
-// request
+// Every planted row and decoy of firebase-open-rules and
+// firebase-rules-permissive carries a probe, one request
 // ({ service, path, method, as, seed?, data?, expect? } in defects.json).
 // For each twin, the rules its project deploys (the file firebase.json
 // names, or the conventional name when there is none) are loaded into the
@@ -36,7 +36,7 @@ const OUT = join(ROOT, 'dist', 'emulator', 'work');
 const PROJECT = 'demo-kerckhoffs';
 const NS = `${PROJECT}-default-rtdb`;
 const BUCKET = `${PROJECT}.appspot.com`;
-const CHECKS = ['firebase-open-rules'];
+const CHECKS = ['firebase-open-rules', 'firebase-rules-permissive'];
 const CONVENTIONAL = { firestore: 'firestore.rules', database: 'database.rules.json', storage: 'storage.rules' };
 
 const host = { firestore: process.env.FIRESTORE_EMULATOR_HOST, database: process.env.FIREBASE_DATABASE_EMULATOR_HOST, storage: process.env.FIREBASE_STORAGE_EMULATOR_HOST };
