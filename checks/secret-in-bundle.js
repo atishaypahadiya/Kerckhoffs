@@ -17,9 +17,9 @@
 // role, and length, and core/finding.js refuses a finding that contains any
 // value read from the file.
 
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, posix } from 'node:path';
-import { walk } from '../lib/env.js';
+import { walk, within } from '../lib/env.js';
 import { findKeys } from '../lib/keys.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
 import * as sourcemap from '../lib/sourcemap.js';
@@ -81,7 +81,9 @@ function lineColumn(text, index) {
 
 // The source map a built file names (sourceMappingURL, a relative path or a
 // base64 data URL), or the sibling <file>.map. Returns { map, mapFile } or
-// null; never throws on a bad map.
+// null; never throws on a bad map. The file chooses the path, so it is read
+// only when it is a regular file inside the scan root with no symlink on the
+// way.
 function mapFor(root, file, text) {
   const m = text.match(/[#@] sourceMappingURL=([^\s*'"]+)\s*(?:\*\/)?\s*$/);
   const url = m?.[1];
@@ -91,7 +93,7 @@ function mapFor(root, file, text) {
       return b64 ? { map: sourcemap.parse(Buffer.from(b64[1], 'base64').toString('utf8')), mapFile: file } : null;
     }
     const rel = url && !/^[a-z]+:/i.test(url) ? posix.join(posix.dirname(file), decodeURIComponent(url)) : `${file}.map`;
-    if (rel.startsWith('..') || !existsSync(join(root, rel))) return null;
+    if (rel.startsWith('..') || !within(root, join(root, rel))) return null;
     return { map: sourcemap.parse(readFileSync(join(root, rel), 'utf8')), mapFile: rel };
   } catch {
     return null;
@@ -124,6 +126,9 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const scanned = [];
+  // What could not be read. Any entry makes the report partial: a skipped
+  // output folder or file may hold exactly what this check looks for.
+  const gaps = [];
   const projects = walk(root, (name) => name === 'package.json').map((f) => posix.dirname(f));
   for (const proj of projects) {
     const dir = join(root, proj);
@@ -135,16 +140,22 @@ export function run(root) {
       if (!out) continue;
       for (const r of out.roots) {
         const base = join(dir, r);
-        if (!existsSync(base) || !statSync(base).isDirectory()) continue;
+        // A client root reached through a symlink below the scan root is not
+        // read (it could lead outside the tree being checked), and the report
+        // says it is partial.
+        if (!within(root, base, 'dir')) {
+          if (existsSync(base)) gaps.push(`${posix.join(proj === '.' ? '' : proj, r)}: client output not read: a symlink on the way, or not a folder`);
+          continue;
+        }
         const at = (f) => posix.join(proj === '.' ? '' : proj, r, f);
         const files = walk(base, (name) => SERVED.test(name)).map(at)
           .filter((f) => !(out.skip ?? []).some((s) => f.startsWith(posix.join(proj === '.' ? '' : proj, s) + '/')));
         scanned.push({ project: proj, framework: fw.id, root: posix.join(proj === '.' ? '' : proj, r), files: files.length });
-        for (const file of files) findings.push(...scanFile(root, file, fw.id, notes));
+        for (const file of files) findings.push(...scanFile(root, file, fw.id, notes, gaps));
       }
     }
   }
-  return { findings: dedupe(findings), run: { scanned, notes } };
+  return { findings: dedupe(findings), run: { scanned, notes, gaps }, incomplete: [...new Set(gaps)] };
 }
 
 // The same file can sit under two frameworks' roots (a SvelteKit project also
@@ -159,10 +170,10 @@ function dedupe(findings) {
   return [...by.values()];
 }
 
-function scanFile(root, file, framework, notes) {
+function scanFile(root, file, framework, notes, gaps) {
   const out = [];
   let text;
-  try { text = readFileSync(join(root, file), 'utf8'); } catch { notes.push(`${file}: could not be read`); return out; }
+  try { text = readFileSync(join(root, file), 'utf8'); } catch { gaps.push(`${file}: served file could not be read`); return out; }
   const hits = findKeys(text);
   const forbidden = hits.map((h) => h.value);
   const isMap = file.endsWith('.map');

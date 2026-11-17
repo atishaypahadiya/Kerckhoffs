@@ -6,7 +6,7 @@
 // Usage: node scripts/control-test.js      exit 0 only when every control
 //        behaves as expected (runs scripts/fixture-test.js first)
 
-import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync, symlinkSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as fixtureTest } from './fixture-test.js';
@@ -84,6 +84,74 @@ const BUNDLE = 'dist/assets/app-3f9a1c2e.js';
   writeFileSync(p, readFileSync(p, 'utf8').replace(/sourceMappingURL=\S+/, `sourceMappingURL=data:application/json;charset=utf-8;base64,${map.toString('base64')}`));
   const r = scored(B, d);
   ok('map: an inline data-URL map still leads back to the source', r.missed.join() === 'k10d', `missed ${r.missed}`);
+}
+
+// ---- secret-in-bundle: no read outside the tree ----
+// A map outside the scanned tree whose source name would show up in a
+// report if it were ever read.
+function outsideMap() {
+  const dir = join(OUT, B, 'outside');
+  mkdirSync(dir, { recursive: true });
+  const m = JSON.parse(readFileSync(join(ROOT, 'dist', 'fixtures', B, 'work', 'vulnerable', MAP), 'utf8'));
+  m.sources = m.sources.map(() => 'OUTSIDE_THE_TREE.js');
+  writeFileSync(join(dir, 'app.js.map'), JSON.stringify(m));
+  return dir;
+}
+{
+  const out = outsideMap();
+  const d = copy(B, 'map-symlinked-out');
+  unlinkSync(join(d, MAP));
+  symlinkSync(join(out, 'app.js.map'), join(d, MAP));
+  const r = scan(d, { only: spec(B).checks });
+  ok('escape: a symlinked map pointing outside the tree is not read', !JSON.stringify(r).includes('OUTSIDE_THE_TREE') && fps(r).some((x) => x.includes('dist/assets/app-*.js|#')));
+}
+{
+  const out = outsideMap();
+  const d = copy(B, 'map-url-out');
+  const p = join(d, BUNDLE);
+  const up = '../'.repeat(BUNDLE.split('/').length + 1);
+  writeFileSync(p, readFileSync(p, 'utf8').replace(/sourceMappingURL=\S+/, `sourceMappingURL=${up}outside/app.js.map`));
+  const r = scan(d, { only: spec(B).checks });
+  ok('escape: a sourceMappingURL climbing out of the tree is not followed', !JSON.stringify(r).includes('OUTSIDE_THE_TREE'));
+}
+{
+  const d = copy(B, 'root-symlinked-out');
+  const app = join(d, 'frameworks/sveltekit');
+  const away = join(OUT, B, 'outside-svelte-kit');
+  rmSync(away, { recursive: true, force: true });
+  renameSync(join(app, '.svelte-kit'), away);
+  symlinkSync(away, join(app, '.svelte-kit'));
+  const r = scan(d, { only: spec(B).checks });
+  ok('escape: a client root behind a symlinked folder is not read', !fps(r).some((x) => x.includes('frameworks/sveltekit/')));
+  ok('escape: a skipped client root makes the report partial, never complete', r.status === 'partial' && /symlink/.test(r.reason ?? ''), `status ${r.status}`);
+  let threw = false;
+  try { score(spec(B), { planted: report(B, 'vulnerable'), clean: r }); } catch { threw = true; }
+  ok('escape: a partial report cannot be scored as clean', threw);
+}
+{
+  const d = copy(B, 'unreadable-bundle');
+  const p = join(d, 'frameworks/next/.next/static/chunks/app/page-5e6f7a8b.js');
+  chmodSync(p, 0o000);
+  const r = scan(d, { only: spec(B).checks });
+  chmodSync(p, 0o644);
+  ok('gap: a served file that cannot be read makes the report partial', r.status === 'partial' && /could not be read/.test(r.reason ?? ''), `status ${r.status}`);
+}
+
+// ---- secret-in-bundle: symlinks above the scan root are fine ----
+{
+  const link = join(OUT, B, 'linked-parent');
+  mkdirSync(dirname(link), { recursive: true });
+  rmSync(link, { force: true });
+  symlinkSync(join(ROOT, 'dist', 'fixtures', B, 'work'), link);
+  const r = scored(B, join(link, 'vulnerable'));
+  ok('root: the fixture under a symlinked parent folder still scores 9/9', passed(r) && r.caught === 9, `caught ${r.caught}/${r.defects}, precision ${r.precision.toFixed(2)}`);
+}
+{
+  const link = join(OUT, B, 'linked-root');
+  rmSync(link, { force: true });
+  symlinkSync(join(ROOT, 'dist', 'fixtures', B, 'work', 'vulnerable'), link);
+  const r = scored(B, link);
+  ok('root: a scan root that is itself a symlink still scores 9/9', passed(r) && r.caught === 9, `caught ${r.caught}/${r.defects}, precision ${r.precision.toFixed(2)}`);
 }
 
 // ---- secret-in-bundle: what is served ----

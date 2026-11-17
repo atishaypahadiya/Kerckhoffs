@@ -4,9 +4,11 @@
 //
 // Usage: node bin/kerckhoffs.js <dir> [--out <file>]
 //   The report goes to <file>, or dist/reports/<dir name>/report.json.
-// Exit codes: 0 no findings, 1 findings, 2 refused or bad usage.
+// Exit codes: 0 complete with no findings, 1 findings, 2 refused or bad
+// usage, 3 partial with no findings (something could not be read, so the
+// silence vouches for nothing).
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, realpathSync } from 'node:fs';
 import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { report, write } from '../core/report.js';
@@ -26,21 +28,30 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 
 // `only` limits the run to the named checks (the fixture test scans each
 // check's pair with that check alone); by default every check runs.
+// The root is resolved with realpath once, so a symlink at or above it is
+// followed; checks then refuse symlinks only below it.
+// A check returns { findings, run, incomplete? }: any incomplete entry makes
+// the report partial, with the entries as its reason.
 export function scan(dir, { started = new Date(), only = null } = {}) {
-  const root = resolve(dir);
-  const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(root), started };
+  const given = resolve(dir);
+  const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
+  let root;
   try {
+    root = realpathSync(given);
     if (!statSync(root).isDirectory()) throw new Error('not a directory');
   } catch (e) {
-    return report({ ...base, status: 'refused', reason: `${subjectOf(root)} cannot be read as a directory (${e.code ?? e.message})` });
+    return report({ ...base, status: 'refused', reason: `${subjectOf(given)} cannot be read as a directory (${e.code ?? e.message})` });
   }
   const findings = [];
+  const incomplete = [];
   const run = { checks: {} };
   for (const c of only ? CHECKS.filter((x) => namesOf(x).some((n) => only.includes(n))) : CHECKS) {
     const r = c.run(root);
     findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
     run.checks[namesOf(c).join('+')] = r.run;
+    incomplete.push(...(r.incomplete ?? []));
   }
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${incomplete.join('; ')}`, findings, run });
   return report({ ...base, findings, run });
 }
 
@@ -61,5 +72,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
   }
   console.log(`${r.status}: ${r.findings.length} finding(s)${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
-  process.exit(r.status === 'refused' ? 2 : r.findings.length ? 1 : 0);
+  process.exit(r.status === 'refused' ? 2 : r.findings.length ? 1 : r.status === 'partial' ? 3 : 0);
 }
