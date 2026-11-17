@@ -83,7 +83,7 @@ One sentence in the core's description: *no field of a finding, its fingerprint 
 
 The draft says security floors come first in a conflict. It does not say whether a security-floor finding can be overridden, and by what. Proposed: never by a design override; only by a security waiver that names the rule, gives the reason, and has an expiry date. This is behaviour of the gate, noted here so it is not lost.
 
-### Proposed for ITTEN 0.4: shared exit codes
+### Proposed for ITTEN 0.5: shared exit codes
 
 Every specialist's command line should end with the same exit code for the same report/1, so a gate or a CI job can read any of them alike. `fail-on` is the lowest severity that fails the run.
 
