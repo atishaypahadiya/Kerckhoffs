@@ -100,6 +100,8 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('config.toml: an escaped quote does not close a multi-line string', cfg('[api]\nnote = """a \\""" b\n[db]\n"""\nschemas = ["u"]') === '{"schemas":["u"],"signup":true}');
   ok('config.toml: an inline table that sets the key is read', cfg('api = { schemas = ["z"] }') === '{"schemas":["z"],"signup":true}');
   ok('config.toml: a value never closed throws', cfg('[api]\nnote = """\nschemas = ["v"]') === 'throws');
+  ok('config.toml: # after a line-ending backslash in a multi-line string is text, not a comment', cfg('[api]\nnote = """\\\n#"""\nschemas = ["w"]') === '{"schemas":["w"],"signup":true}');
+  ok('config.toml: a key of ours defined twice throws', cfg('[api]\nschemas = ["a"]\nschemas = ["b"]') === 'throws');
   ok('config.toml: defaults when the keys are absent', JSON.stringify(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
 }
 {
