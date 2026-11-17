@@ -83,6 +83,19 @@ One sentence in the core's description: *no field of a finding, its fingerprint 
 
 The draft says security floors come first in a conflict. It does not say whether a security-floor finding can be overridden, and by what. Proposed: never by a design override; only by a security waiver that names the rule, gives the reason, and has an expiry date. This is behaviour of the gate, noted here so it is not lost.
 
+### Proposed for ITTEN 0.4: shared exit codes
+
+Every specialist's command line should end with the same exit code for the same report/1, so a gate or a CI job can read any of them alike. `fail-on` is the lowest severity that fails the run.
+
+| Code | Meaning |
+|---|---|
+| 0 | `complete`, with no findings at or above `fail-on`. |
+| 1 | Findings at or above `fail-on`, whether the status is `complete` or `partial`. |
+| 2 | `refused`. |
+| 3 | `partial`, with no findings at or above `fail-on`. |
+
+A partial run that already has a failing finding exits 1, because the run has already failed and the gaps change nothing. A partial run without one exits 3, never 0: it found nothing only in what it read, so it cannot be taken as clean. KERCKHOFFS uses these codes already. It has no `fail-on` option yet, so any finding counts, and it also exits 2 for bad usage.
+
 ## KERCKHOFFS's extension: `kerckhoffs`
 
 Its own schema, `schema/finding-kerckhoffs.schema.json`, written when the first check is. Planned fields:
