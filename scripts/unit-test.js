@@ -151,6 +151,21 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   rmSync(dir, { recursive: true, force: true });
 }
 
+// Policy shapes: the via and tenant subqueries are read at depth 0.
+{
+  const { judge } = await import('../lib/policy.js');
+  const { lex } = await import('../lib/sql.js');
+  const brief = { tables: { 'public.orders': { access: 'owner', owner: 'user_id' }, 'public.order_items': { access: 'owner', via: { column: 'order_id', parent: 'public.orders' } } } };
+  const items = { schema: 'public', name: 'order_items' };
+  const kind = (sql) => judge(lex(sql), brief.tables['public.order_items'], items, { brief }).kind;
+  ok('policy: the via shape with the parent\'s owner is ok', kind('exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()))') === 'ok');
+  ok('policy: the via shape without the owner is open', kind('exists (select 1 from public.orders o where o.id = order_id)') === 'open');
+  ok('policy: a nested from in the select list is not taken for the outer one', kind('exists (select (select 1 from public.orders o where o.user_id = (select auth.uid())) from public.shares o where o.id = order_id)') === 'unknown');
+  ok('policy: a where inside a nested group is not taken for the outer one', kind('exists (select 1 from (select * from public.orders where true) o where o.id = order_id)') === 'unknown');
+  ok('policy: a top-level or in the subquery\'s where is unknown', kind('exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid()) or true)') === 'unknown');
+  ok('policy: a join is unknown', kind('exists (select 1 from public.orders o join public.shares s on s.id = o.id where o.id = order_id and o.user_id = (select auth.uid()))') === 'unknown');
+}
+
 // The command line's exit codes (research/finding1-requirements.md).
 const UNIT = join(ROOT, 'dist', 'unit');
 rmSync(UNIT, { recursive: true, force: true });
