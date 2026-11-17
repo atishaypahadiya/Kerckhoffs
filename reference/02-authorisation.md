@@ -71,6 +71,14 @@ Server code that acts on behalf of a signed-in user queries as that user, so row
 
 *Why:* a `service_role` key "bypasses RLS" [S32]. Swapping it in to clear a "permission denied" error turns every authorisation decision over to code that usually does not make one.
 
+### AUZ-10 · Declare who may reach each table the client can reach
+Strength: MUST · Evidence: standard · Applies to: Supabase and any Postgres exposed through a data API
+Maps to: A06:2025 · ASVS 8.1.1 (L1)
+
+For every table an API role can reach, write down who may read and write its rows: only the row's owner, the members of its tenant, anyone for reading only, anyone, or no client at all. KERCKHOFFS reads the declaration from `kerckhoffs.brief.json` (`schema/brief.schema.json`) and judges the table's policies against it (AUZ-06). `public` and `server` need a reason, because each is easy to choose by mistake.
+
+*Why:* ASVS 8.1.1 asks that "authorization documentation defines rules for restricting function-level and data-specific access based on consumer permissions and resource attributes" [S2]. Without that, a policy of `using (true)` cannot be told from intended public data; Supabase's own advisor skips such `select` policies because they are "often intentional" (splinter, lint 0024; see [../research/prior-art.md](../research/prior-art.md)). A table missing from the declaration is reported as a warning, not an error: it may be fine, but nothing says so, and its policies can then be checked only for shapes that are open whatever the intent. No CWE covers missing authorisation documentation, so the rule maps to ASVS and to insecure design (A06:2025), whose prevention starts from written access requirements.
+
 ## Tokens
 
 ### AUZ-09 · Verify a token before trusting its claims

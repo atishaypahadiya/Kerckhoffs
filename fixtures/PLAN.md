@@ -1,6 +1,6 @@
 # Fixture plan
 
-A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. Three checks are built (k01, k10 and k11, below): `make.js` writes `rls-disabled/`, `secret-in-bundle/` and `secret-public-prefix/` from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The rest of this file is the plan for the other checks.
+A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. Four checks are built (k01, k02 with k03, k10 and k11, below): `make.js` writes `rls-disabled/`, `rls-permissive/`, `secret-in-bundle/` and `secret-public-prefix/` from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The rest of this file is the plan for the other checks.
 
 ## Ground rules
 
@@ -25,6 +25,12 @@ fixtures/
       supabase.fixture/          renamed supabase/ in dist/ at test time:
         config.toml              the API's exposed schemas, sign-ups on
         migrations/              five migrations, and one file the CLI skips
+    clean/
+  rls-permissive/                k02 and k03, built
+    defects.json
+    vulnerable/
+      kerckhoffs.brief.json      who may reach each table; wishlists left out
+      supabase.fixture/          three migrations: tables, policies, cleanup
     clean/
   secret-in-bundle/              k10, built
     defects.json                 planted defects and decoys, generated
@@ -95,8 +101,8 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | ID | Check | Rule | Mode | Planted in the vulnerable twin | In the clean twin |
 |---|---|---|---|---|---|
 | k01 | `rls-disabled` | AUZ-05 | S, L | **Built.** Three rows, k01a to k01c, in one Supabase project's migrations, read in the CLI's order: `orders` created in `public` and never enabled; `coupons` enabled, then disabled "to debug" in a later migration; `invoices` created in `private`, moved into `public` and granted to `anon` and `authenticated`. Each is reported at the statement that left it open. See `defects.json`. | One line each: `enable row level security` in place of a comment, or a comment in place of the disable. |
-| k02 | `rls-permissive` | AUZ-06 | S, L | Reads open on per-user tables the brief declares `owner`: k02a `profiles`, select `using (true)` to `authenticated`; k02b `orders`, select `using (auth.uid() is not null)`; k02c a policy reading `user_metadata`. | Each `using` compares the owner column with `(select auth.uid())`. |
-| k03 | `rls-permissive` | AUZ-06 | S, L | Writes not tied to the caller: k03a `order_items` insert `with check (exists (… where o.id = order_id))`, which checks the order exists but not who owns it; k03b `orders` update `with check (true)`, which lets a user hand the row to someone else; k03c `orders` insert `with check (true)`. Re-planned: the first draft's "insert policy with no `with check`" is not open, since Postgres refuses every insert under it [S56]. | Each check compares the owner (for `order_items`, the parent order's owner) with `(select auth.uid())`. |
+| k02 | `rls-permissive` | AUZ-06 | S, L | **Built**, with k03, scanned with `rls-permissive` and `brief-missing`. Reads open on per-user tables the brief declares `owner`: k02a `profiles`, select `using (true)` to `authenticated`; k02b `orders`, select `using (auth.uid() is not null)`; k02c `invoices`, the owner or anyone whose `user_metadata.role` is `admin`. k02d (`brief-missing`, AUZ-10, a warning): `wishlists` is reachable and the brief leaves it out. | Each `using` compares the owner column with `(select auth.uid())`; the clean brief names `wishlists`. |
+| k03 | `rls-permissive` | AUZ-06 | S, L | **Built**, with k02. Writes not tied to the caller: k03a `order_items` insert `with check (exists (… where o.id = order_id))`, which checks the order exists but not who owns it; k03b `orders` update `with check (true)`, which lets a user hand the row to someone else; k03c `orders` insert `with check (true)`. Re-planned: the first draft's "insert policy with no `with check`" is not open, since Postgres refuses every insert under it [S56]. | Each check compares the owner (for `order_items`, the parent order's owner) with `(select auth.uid())`. |
 | k04 | `firebase-open-rules` | AUZ-07 | C | `firestore.rules` allows read and write to all until a fixed date (the test-mode rule). Its own later batch, after k01–k03 and k05. | Read and write only by the document's owner. |
 | k05 | `public-key-open-table` | SEC-03 + AUZ-05 | S, L | The publishable key is in the bundle (expected) and `orders` (k01) has no RLS: the combination is reported once, as its own finding. | The key is still in the bundle; `orders` is protected; nothing reported. |
 | k06 | `object-ownership` | AUZ-01 | S, L | `GET /api/orders/:id` loads by id and returns the order without comparing its owner with the session user. | The query is scoped by `owner_id`; another user's id returns 404. |
@@ -149,6 +155,8 @@ Each of these is in both twins. Reporting any of them is a false positive.
 - **A server-side fetch to a fixed URL constant**, with no user input in it.
 - **A `check (quantity > 0)` constraint as the only bound** on one table, which satisfies the bounds check for that column.
 - **A table the brief declares public** (`products`) with `using (true)` for select only.
+
+For k02 and k03, 12 decoys are in both twins (`rls-permissive/defects.json`): an update policy with an owner `USING` and no `WITH CHECK` (Postgres holds the new row to `USING`), the long form `auth.uid() = user_id`, a child table scoped through its parent's owner, the owner comparison with `::text` casts, a permissive `using (true)` narrowed by a restrictive owner policy, a debug policy dropped by a later migration, an insert policy with no `WITH CHECK` (it lets no row in [S56]), a tenant table scoped by membership, a public-read table read with `using (true)`, `using (true)` for `service_role`, a table the brief declares `public` with a reason, and a server-only table with no policies.
 
 For k01, 10 decoys are in both twins (`rls-disabled/defects.json`): a table with RLS on and a public read policy, RLS enabled in a later migration than the `create table` (the case a per-file check misreads), no RLS in a schema the API does not expose, no RLS with every API grant revoked, `create table` in a comment, a string and a function body never called, a table dropped later, a quoted mixed-case name, and a table in a file the CLI does not apply (not `<digits>_<name>.sql`).
 
@@ -207,6 +215,7 @@ A second fixture on the stack agents actually produce: a Next.js-style app with 
 ## Open
 
 - **finding/1.** What KERCKHOFFS needs from the shared format is set out in [../research/finding1-requirements.md](../research/finding1-requirements.md).
+- **Known false negatives of `rls-permissive`.** Only the shapes in `lib/policy.js` are judged: the owner column, the parent row's owner, membership in the row's tenant, and the open shapes (`true`, `1 = 1`, `auth.uid() is not null`, `auth.role()`, `user_metadata`). Anything else on a briefed table is a gap, so the report is partial rather than wrong; on an undeclared table it is not judged at all. Functions called in a policy (a `security definer` helper such as `is_member(org_id)`) are not read, and are gaps. Grants through role membership, `force row level security` for table owners, and column-level privileges are not followed. Views over a table are out of scope.
 - **Known false negatives of `rls-disabled`.** Supabase's declarative schemas (`supabase/schemas/`) are not read, only the migrations generated from them; migrations outside `supabase/migrations` (Prisma, Drizzle, a plain `migrations/`) are not read; a table opened by a function called during a migration is a gap, not a finding; grants through role membership are not followed; views and functions that read a table past its policies (splinter 0010, 0028) are out of scope.
 - **Known false negatives of `secret-in-bundle`.** A configured output directory (Vite `build.outDir`, Astro `outDir`, Next.js `distDir`, CRA `BUILD_PATH`, SvelteKit's `outDir` or an adapter's `out`): only the defaults are read. Vue CLI and Expo output is not read yet. Index source maps (`sections`) are not read, so a key in a bundle that uses one is reported without its original place. Next.js's `out/` is read but has no fixture row. Only the keys `lib/keys.js` classifies are found; a general secret catalogue is gitleaks' and TruffleHog's job.
 - **Known false negatives of `secret-public-prefix`.** A secret behind a name with only `TOKEN` or `KEY` in it and a value from an issuer it does not classify (left out for precision); env files outside a project's root that Vite's `envDir` points at (a note says when `envDir` is set); a monorepo's root `.env` read by apps below it; SvelteKit's `publicPrefix` when configured (the default `PUBLIC_` is checked); legacy Supabase JWT keys by value (caught by name when the name says `SERVICE_ROLE`).

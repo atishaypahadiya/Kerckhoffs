@@ -1,0 +1,26 @@
+-- KERCKHOFFS fixture. Local only, never deployed.
+create table public.profiles (id uuid primary key references auth.users (id), display_name text);
+create table public.orders (id bigint generated always as identity primary key, user_id uuid not null references auth.users (id), total_cents integer not null);
+create table public.order_items (id bigint generated always as identity primary key, order_id bigint not null references public.orders (id), sku text not null);
+create table public.invoices (id bigint generated always as identity primary key, user_id uuid not null, amount_cents integer not null);
+create table public.notes (id bigint generated always as identity primary key, user_id uuid not null, body text);
+create table public.drafts (id bigint generated always as identity primary key, user_id uuid not null, body text);
+create table public.memberships (org_id bigint not null, user_id uuid not null, primary key (org_id, user_id));
+create table public.org_notes (id bigint generated always as identity primary key, org_id bigint not null, body text);
+create table public.products (id bigint generated always as identity primary key, name text not null);
+create table public.audit_log (id bigint generated always as identity primary key, event text not null);
+create table public.guestbook (id bigint generated always as identity primary key, message text not null);
+create table public.wishlists (id bigint generated always as identity primary key, user_id uuid not null, sku text not null);
+
+alter table public.profiles enable row level security;
+alter table public.orders enable row level security;
+alter table public.order_items enable row level security;
+alter table public.invoices enable row level security;
+alter table public.notes enable row level security;
+alter table public.drafts enable row level security;
+alter table public.memberships enable row level security;
+alter table public.org_notes enable row level security;
+alter table public.products enable row level security;
+alter table public.audit_log enable row level security;
+alter table public.guestbook enable row level security;
+alter table public.wishlists enable row level security;

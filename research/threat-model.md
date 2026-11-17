@@ -31,7 +31,7 @@ Local probes are non-destructive by default: they read, and the only writes are 
 
 **Evidence: strong.** 170 of 1,645 apps on one app-building platform had inadequate row-level security, across 303 endpoints; the researchers could insert a record that marked an order paid [E8][E9]. A later breach exposed 1.5 million API tokens and tens of thousands of email addresses through a publishable key and a database without row-level security, with write access as well as read [E12]. Scans of thousands of deployed apps report missing or permissive row-level security as a recurring critical finding [E10][E11]. Supabase's own documentation says new tables in `public` start with every privilege granted [S32]. An unsecured Firebase storage bucket leaked about 72,000 images in 2025; that app predates agent-written code and is cited only for the Firebase class [E15].
 
-**Rules.** AUZ-05, AUZ-06, AUZ-07, AUZ-08. **CWE-862, CWE-639.**
+**Rules.** AUZ-05, AUZ-06, AUZ-07, AUZ-08, AUZ-10. **CWE-862, CWE-639.**
 
 | Static | Config | Local |
 |---|---|---|

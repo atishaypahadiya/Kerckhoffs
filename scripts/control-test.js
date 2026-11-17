@@ -233,6 +233,54 @@ const MIG = 'supabase/migrations';
   ok('exposure: an exposed schema with usage and a grant makes private.audit_log reachable', fps(scan(d, { only: [R] })).includes(`${R}|supabase|private.audit_log`));
 }
 
+// ---- rls-permissive and brief-missing (k02, k03) ----
+const RP = 'rls-permissive';
+const PCHECKS = [RP, 'brief-missing'];
+{
+  const d = copy(RP, 'no-brief');
+  unlinkSync(join(d, 'kerckhoffs.brief.json'));
+  const r = scan(d, { only: PCHECKS });
+  const missing = r.findings.filter((f) => f.check === 'brief-missing').length;
+  const open = fps(r).filter((f) => f.startsWith(`${RP}|`)).sort();
+  ok('no brief: the report stays complete, with a brief-missing warning for each of the 12 reachable tables', r.status === 'complete' && missing === 12, `status ${r.status}, ${missing} warnings`);
+  ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, and the guestbook nothing now declares public), and only those',
+    open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`].join(), open.join(', '));
+}
+{
+  const d = copy(RP, 'unjudgeable');
+  writeFileSync(join(d, MIG, '20260204000000_shares.sql'), 'create policy "memberships: shared" on public.memberships for select to authenticated using (user_id in (select owner_id from public.shares));\n');
+  const r = scan(d, { only: PCHECKS });
+  ok('gap: an expression that cannot be judged on a briefed table makes the report partial', r.status === 'partial' && /could not be judged/.test(r.reason ?? ''), `status ${r.status}`);
+}
+{
+  const d = copy(RP, 'unjudgeable-undeclared');
+  writeFileSync(join(d, MIG, '20260204000000_shares.sql'), 'create policy "wishlists: shared" on public.wishlists for select to authenticated using (user_id in (select owner_id from public.shares));\n');
+  const r = scan(d, { only: PCHECKS });
+  ok('scope: the same expression on an undeclared table is not a gap', r.status === 'complete', `status ${r.status}`);
+}
+{
+  const d = copy(RP, 'unparseable-policy');
+  writeFileSync(join(d, MIG, '20260204000000_bad.sql'), 'create policy "orders: odd" on public.orders for select to authenticated using auth.uid() = user_id;\n');
+  const r = scan(d, { only: PCHECKS });
+  ok('gap: a create policy that cannot be read makes the report partial', r.status === 'partial' && /create policy/.test(r.reason ?? ''), `status ${r.status}`);
+}
+{
+  const d = copy(RP, 'bad-brief');
+  writeFileSync(join(d, 'kerckhoffs.brief.json'), '{ "brief": 1, "tables": { "public.orders": { "access": "public" } } }\n');
+  const r = scan(d, { only: PCHECKS });
+  ok('gap: a brief that does not match its schema (public without a reason) makes the report partial, with no brief-missing noise', r.status === 'partial' && /brief\.schema\.json/.test(r.reason ?? '') && !r.findings.some((f) => f.check === 'brief-missing'), `status ${r.status}`);
+}
+{
+  const d = copy(RP, 'server-read');
+  writeFileSync(join(d, MIG, '20260204000000_audit.sql'), 'create policy "audit_log: owner reads" on public.audit_log for select to authenticated using ((select auth.uid()) = id);\n');
+  ok('intent: any policy that lets a client into a server table is reported, even a scoped one', fps(scan(d, { only: PCHECKS })).includes(`${RP}|supabase|public.audit_log|select`));
+}
+{
+  const d = copy(RP, 'public-read-write');
+  writeFileSync(join(d, MIG, '20260204000000_products.sql'), 'create policy "products: anyone adds" on public.products for insert to anon with check (true);\n');
+  ok('intent: a write to a public-read table is reported', fps(scan(d, { only: PCHECKS })).includes(`${RP}|supabase|public.products|insert`));
+}
+
 // ---- k11 ----
 const P = 'secret-public-prefix';
 {

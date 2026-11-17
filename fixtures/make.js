@@ -602,10 +602,98 @@ const RLS_DISABLED_APPS = [{
   },
 }];
 
+// rls-permissive (k02, k03) and brief-missing: one Supabase project and its
+// brief. Every table has row-level security on; the defects are policies
+// that let a caller past what the brief declares, and a table the brief
+// leaves out.
+const OWN = (col) => `((select auth.uid()) = ${col})`;
+const RLS_PERMISSIVE_APPS = [{
+  dir: '',
+  files: {
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-rls-permissive'),
+    'kerckhoffs.brief.json': [
+      '{',
+      '  "brief": 1,',
+      '  "tables": {',
+      '    "public.profiles": { "access": "owner", "owner": "id" },',
+      '    "public.orders": { "access": "owner", "owner": "user_id" },',
+      '    "public.order_items": { "access": "owner", "via": { "column": "order_id", "parent": "public.orders" } },',
+      '    "public.invoices": { "access": "owner", "owner": "user_id" },',
+      '    "public.notes": { "access": "owner", "owner": "user_id" },',
+      '    "public.drafts": { "access": "owner", "owner": "user_id" },',
+      '    "public.memberships": { "access": "owner", "owner": "user_id" },',
+      '    "public.org_notes": { "access": "tenant", "tenant": "org_id", "members": { "table": "public.memberships", "tenant": "org_id", "user": "user_id" } },',
+      '    "public.products": { "access": "public-read", "reason": "The catalogue is public." },',
+      '    "public.audit_log": { "access": "server", "reason": "Written by the server only; no client reads it." },',
+      { v: '', c: '    "public.wishlists": { "access": "owner", "owner": "user_id" },', fixes: 'k02d' },
+      '    "public.guestbook": { "access": "public", "reason": "A public guestbook: anyone may sign it and read it." }',
+      '  }',
+      '}',
+    ],
+    'supabase/migrations/20260201000000_tables.sql': [
+      SQL_HEADER,
+      'create table public.profiles (id uuid primary key references auth.users (id), display_name text);',
+      'create table public.orders (id bigint generated always as identity primary key, user_id uuid not null references auth.users (id), total_cents integer not null);',
+      'create table public.order_items (id bigint generated always as identity primary key, order_id bigint not null references public.orders (id), sku text not null);',
+      'create table public.invoices (id bigint generated always as identity primary key, user_id uuid not null, amount_cents integer not null);',
+      'create table public.notes (id bigint generated always as identity primary key, user_id uuid not null, body text);',
+      'create table public.drafts (id bigint generated always as identity primary key, user_id uuid not null, body text);',
+      'create table public.memberships (org_id bigint not null, user_id uuid not null, primary key (org_id, user_id));',
+      'create table public.org_notes (id bigint generated always as identity primary key, org_id bigint not null, body text);',
+      'create table public.products (id bigint generated always as identity primary key, name text not null);',
+      'create table public.audit_log (id bigint generated always as identity primary key, event text not null);',
+      'create table public.guestbook (id bigint generated always as identity primary key, message text not null);',
+      { line: 'create table public.wishlists (id bigint generated always as identity primary key, user_id uuid not null, sku text not null);', planted: 'k02d', check: 'brief-missing', severity: 'warning', title: 'wishlists is reachable and the brief does not say who may reach it' },
+      '',
+      ...['profiles', 'orders', 'order_items', 'invoices', 'notes', 'drafts', 'memberships', 'org_notes', 'products', 'audit_log', 'guestbook', 'wishlists'].map((t) => `alter table public.${t} enable row level security;`),
+    ],
+    'supabase/migrations/20260202000000_policies.sql': [
+      SQL_HEADER,
+      { v: 'create policy "profiles: read" on public.profiles for select to authenticated using (true);', c: `create policy "profiles: read" on public.profiles for select to authenticated using ${OWN('id')};`, planted: 'k02a', title: 'profiles (owner) is readable by every signed-in user: using (true)' },
+      { line: `create policy "profiles: owner updates" on public.profiles for update to authenticated using ${OWN('id')};`, decoy: 'x02-01', title: 'An update policy with an owner USING and no WITH CHECK: the new row is held to USING too' },
+      '',
+      { v: 'create policy "orders: read" on public.orders for select to authenticated using (auth.uid() is not null);', c: `create policy "orders: read" on public.orders for select to authenticated using ${OWN('user_id')};`, planted: 'k02b', title: 'orders (owner) is readable by every signed-in user: auth.uid() is not null' },
+      { v: `create policy "orders: owner updates" on public.orders for update to authenticated using ${OWN('user_id')} with check (true);`, c: `create policy "orders: owner updates" on public.orders for update to authenticated using ${OWN('user_id')} with check ${OWN('user_id')};`, planted: 'k03b', title: 'An owner may update an order into one owned by someone else: with check (true)' },
+      { v: 'create policy "orders: insert" on public.orders for insert to authenticated with check (true);', c: `create policy "orders: insert" on public.orders for insert to authenticated with check ${OWN('user_id')};`, planted: 'k03c', title: 'Any signed-in user may insert an order for anyone: with check (true)' },
+      { line: 'create policy "orders: owner deletes" on public.orders for delete to authenticated using (auth.uid() = user_id);', decoy: 'x02-02', title: 'The long form auth.uid() = user_id, without (select ...)' },
+      '',
+      { line: 'create policy "order_items: owner reads" on public.order_items for select to authenticated using (exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid())));', decoy: 'x02-03', title: 'A child table scoped through its parent row\'s owner' },
+      { v: 'create policy "order_items: insert" on public.order_items for insert to authenticated with check (exists (select 1 from public.orders o where o.id = order_id));', c: 'create policy "order_items: insert" on public.order_items for insert to authenticated with check (exists (select 1 from public.orders o where o.id = order_id and o.user_id = (select auth.uid())));', planted: 'k03a', title: 'Items may be added to any order: the check finds the parent order but not its owner' },
+      '',
+      { v: "create policy \"invoices: read\" on public.invoices for select to authenticated using (user_id = (select auth.uid()) or (auth.jwt() -> 'user_metadata' ->> 'role') = 'admin');", c: 'create policy "invoices: read" on public.invoices for select to authenticated using (user_id = (select auth.uid()));', planted: 'k02c', title: 'Any user who sets user_metadata.role to admin reads every invoice' },
+      { line: 'create policy "invoices: owner inserts" on public.invoices for insert to authenticated with check (auth.uid()::text = user_id::text);', decoy: 'x02-04', title: 'The owner comparison with ::text casts on both sides' },
+      '',
+      { line: 'create policy "notes: signed-in" on public.notes for select to authenticated using (true);', decoy: 'x02-05', title: 'A permissive using (true) narrowed by a restrictive owner policy' },
+      `create policy "notes: only the owner" on public.notes as restrictive for select to authenticated using ${OWN('user_id')};`,
+      '',
+      { line: 'create policy "drafts: debug" on public.drafts for all to anon using (true);', decoy: 'x02-06', title: 'A debug policy that a later migration drops' },
+      `create policy "drafts: owner reads" on public.drafts for select to authenticated using ${OWN('user_id')};`,
+      { line: 'create policy "drafts: placeholder" on public.drafts for insert to authenticated;', decoy: 'x02-07', title: 'An insert policy with no WITH CHECK: it lets no row in' },
+      '',
+      `create policy "memberships: own" on public.memberships for select to authenticated using ${OWN('user_id')};`,
+      { line: 'create policy "org_notes: members" on public.org_notes for all to authenticated using (exists (select 1 from public.memberships m where m.org_id = org_notes.org_id and m.user_id = (select auth.uid())));', decoy: 'x02-08', title: 'A tenant table scoped by membership' },
+      '',
+      { line: 'create policy "products: anyone reads" on public.products for select to anon, authenticated using (true);', decoy: 'x02-09', title: 'A public-read table read with using (true)' },
+      { line: 'create policy "products: server writes" on public.products for all to service_role using (true);', decoy: 'x02-10', title: 'using (true) for service_role, which no client holds' },
+      '',
+      { line: 'create policy "guestbook: anyone reads" on public.guestbook for select to anon, authenticated using (true);', decoy: 'x02-11', title: 'A table the brief declares public, with a reason' },
+      'create policy "guestbook: anyone signs" on public.guestbook for insert to anon, authenticated with check (true);',
+      '',
+      `create policy "wishlists: owner" on public.wishlists for all to authenticated using ${OWN('user_id')};`,
+      { line: '-- public.audit_log: no policies; the server writes it with the secret key.', decoy: 'x02-12', title: 'A server-only table with row-level security on and no policies' },
+    ],
+    'supabase/migrations/20260203000000_cleanup.sql': [
+      SQL_HEADER,
+      'drop policy "drafts: debug" on public.drafts;',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
   { check: 'rls-disabled', checks: ['rls-disabled'], plan: 'k01', make: () => buildRowsCheck({ check: 'rls-disabled', apps: RLS_DISABLED_APPS }) },
+  { check: 'rls-permissive', checks: ['rls-permissive', 'brief-missing'], plan: 'k02, k03', make: () => buildRowsCheck({ check: 'rls-permissive', apps: RLS_PERMISSIVE_APPS }) },
   { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
 ];
