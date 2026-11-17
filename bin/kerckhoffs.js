@@ -21,7 +21,9 @@ export const CHECKS = [secretPublicPrefix];
 // directory, so a report never carries the owner's home directory.
 const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
 
-export function scan(dir, { started = new Date() } = {}) {
+// `only` limits the run to the named checks (the fixture test scans each
+// check's pair with that check alone); by default every check runs.
+export function scan(dir, { started = new Date(), only = null } = {}) {
   const root = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(root), started };
   try {
@@ -31,7 +33,7 @@ export function scan(dir, { started = new Date() } = {}) {
   }
   const findings = [];
   const run = { checks: {} };
-  for (const c of CHECKS) {
+  for (const c of only ? CHECKS.filter((x) => only.includes(x.CHECK)) : CHECKS) {
     const r = c.run(root);
     findings.push(...r.findings);
     run.checks[c.CHECK] = r.run;

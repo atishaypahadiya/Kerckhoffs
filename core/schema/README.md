@@ -2,7 +2,7 @@
 
 `finding.schema.json` and `report.schema.json` are copies of ITTEN's `schema/finding.schema.json` and `schema/report.schema.json` on branch `release/0.3.5` at commit `0b8837b` ("finding/1 and report/1, the formats the set of specialists shares"). That branch is not merged, so these track the **unmerged** contract. `../schema.js` is ITTEN's validator from the same commit (`scripts/lib/schema.js`), with only its header comment changed.
 
-They were read with `git show 0b8837b:<path>` and nothing in ITTEN was written. To update after the contract changes, copy the files from the new commit the same way, record it here, and run `node scripts/fixture-test.js`.
+They were read with `git show 0b8837b:<path>` and nothing in ITTEN was written. The copy stays pinned at `0b8837b` until release 0.3.5 merges (ITTEN will widen `location.symbol`'s description to cover a variable's name, which KERCKHOFFS already puts there). To update after the contract changes, copy the files from the new commit the same way, record it here, and run `node scripts/fixture-test.js`.
 
 | File | SHA-256 at 0b8837b |
 |---|---|

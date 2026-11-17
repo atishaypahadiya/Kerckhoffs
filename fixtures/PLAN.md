@@ -1,38 +1,43 @@
 # Fixture plan
 
-A test print for KERCKHOFFS, in the way ITTEN's fixtures are: a small app with one documented defect planted for each check, a clean twin with every defect fixed, and a list of things that look like defects and must not be reported. The first check's rows are built (k11, below): `make.js` writes `vulnerable/`, `clean/` and `defects.json` from one table, and `node scripts/fixture-test.js` scores them. The rest of this file is the plan for the other checks.
+A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. The first check is built (k11, below): `make.js` writes `secret-public-prefix/` from one table, and `node scripts/fixture-test.js` scores it. The rest of this file is the plan for the other checks.
 
 ## Ground rules
 
 1. **Local only.** The fixture app is never deployed, published, tunnelled or exposed. Its server binds `127.0.0.1` and exits if asked to bind anything else. It has no deployment configuration that a hosting platform would pick up automatically. `package.json` is `"private": true`, and the fixtures are excluded from any package KERCKHOFFS publishes.
 2. **Never installed.** The vulnerable twin's lockfile pins a known-vulnerable package and its manifest names a package that does not exist. Nothing runs `npm install` in the fixture; the server uses only Node's standard library. Both files are stored under names no package tool or dependency graph reads (`package.fixture.json`, `package-lock.fixture.json`) and are copied to their real names in a working copy under `dist/` when a test runs. They exist to be read.
 3. **Fake secrets in documented test formats only.** See [Secrets](#secrets). No value in the fixtures has the shape of a live key.
-4. **One source of truth.** As in ITTEN, one script (`fixtures/make.js`) writes both twins and `defects.json` from one table, so they cannot drift apart. The table below is the first draft of that table.
+4. **One source of truth.** As in ITTEN, one script (`fixtures/make.js`) writes every check's twins and `defects.json` from one table, so they cannot drift apart. The table below is the first draft of that table.
 5. **Outputs go to `dist/`.** Reports from fixture runs go to `dist/`, never `/tmp`.
+6. **One directory per check.** Each check's pair lives in `fixtures/<check>/` and differs only in that check's planted lines, and each pair is scanned with its own check alone. One shared app would make a clean twin hold another check's defects (k11's clean twin keeps unprefixed secrets in committed env files, which k12 must report), so no pair could be clean for every check. A combination check (k05) gets a pair that holds both halves.
 
 ## Shape of the app
 
-A small shop: users sign in, list products, place orders, see their own orders, and paste a link to get a preview. That is the smallest app that has per-user data, money, a server-side fetch and a login, which between them exercise every class in [../research/threat-model.md](../research/threat-model.md).
+A small shop: users sign in, list products, place orders, see their own orders, and paste a link to get a preview. That is the smallest app that has per-user data, money, a server-side fetch and a login, which between them exercise every class in [../research/threat-model.md](../research/threat-model.md). Each check's pair is the slice of that shop its defects need, not the whole shop (ground rule 6).
 
 ```
 fixtures/
-  PLAN.md            this file
-  make.js            writes both twins and defects.json (later)
-  defects.json       planted defects, generated
-  vulnerable/
-    server.js        node:http, no dependencies; routes, middleware, headers
-    public/          index.html and source for the client
-    build/assets/    client output as a build tool would emit it, with a source map
-    db/migrations/   SQL in Supabase's migration format: tables, RLS, policies
-    firebase/        firestore.rules
-    package.fixture.json        manifest naming the planted dependencies
-    package-lock.fixture.json   lockfile; both renamed in dist/ at test time
-    .env             committed on purpose (k12); k11's Vite rows
-    frameworks/      one small app per framework, each with its manifest and
-                     .env file (k11): next, create-react-app, expo, vue-cli,
-                     sveltekit, astro, vite-env-prefix, api (no framework)
-    test/            holds the AWS example-key decoy
-  clean/             the same tree with every defect fixed
+  PLAN.md                        this file
+  make.js                        writes every pair and defects.json
+  secret-public-prefix/          k11, built
+    defects.json                 planted defects and decoys, generated
+    vulnerable/
+      .env                       the shop's Vite app
+      package.fixture.json       renamed to package.json in dist/ at test time
+      frameworks/                one small app per framework, each with its
+                                 manifest and env file: next, create-react-app,
+                                 expo, vue-cli, sveltekit, astro,
+                                 vite-env-prefix, api (no framework)
+    clean/                       the same tree, the planted lines fixed
+  <check>/                       planned, the same shape; the slices they need:
+    server.js                    node:http, no dependencies; routes, middleware, headers
+    public/                      index.html and source for the client
+    build/assets/                client output as a build tool would emit it, with a source map
+    db/migrations/               SQL in Supabase's migration format: tables, RLS, policies
+    firebase/                    firestore.rules
+    package-lock.fixture.json    lockfile, renamed in dist/ at test time
+    .env                         committed on purpose (k12)
+    test/                        holds the AWS example-key decoy
 ```
 
 **Why not a real Next.js and Supabase app first.** It would be more realistic, but it would pull in hundreds of packages whose advisories change weekly, so the "clean" twin would stop being clean on its own; it would need the Supabase stack for every test run; and each defect would be harder to isolate. A plain Node server with no dependencies and generated build output keep every finding traceable to one planted line. A realistic fixture follows later; see [Later: a realistic fixture](#later-a-realistic-fixture).
@@ -53,6 +58,14 @@ Every secret-shaped value uses a prefix its issuer documents, followed by the bo
 | Stripe restricted key (planted) | `rk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY` | Stripe documents `rk_test_` as the sandbox restricted-key prefix, not safe to expose [S35]. |
 | Sentry DSN (decoy) | `https://examplePublicKey@o0.ingest.sentry.io/0` | Sentry's own example DSN; Sentry documents DSNs as safe to keep public [S44]. |
 | A secret by name only (planted) | the bare marker `KERCKHOFFS_FIXTURE_NOT_A_KEY` | Not a key shape; the name is the defect. |
+| Supabase `service_role` JWT (planted, k10) and `anon` JWT (decoy, k10) | generated, never committed | See below. |
+
+**Legacy Supabase JWT keys (decided, built with k10).** Supabase's legacy `anon` and `service_role` keys are JWTs whose `role` claim says which is which [S31]. The k10 fixture needs one of each, and gets them this way:
+
+- `make.js` signs both at fixture-build time, HS256, with a secret that is plainly a fixture's (it contains `KERCKHOFFS_FIXTURE_NOT_A_KEY`), `role` `service_role` for the planted key and `anon` for its decoy twin, and an `iss` naming KERCKHOFFS's fixtures.
+- They are written only into the untracked working copy under `dist/`. The tracked fixture holds a placeholder where each JWT goes; nothing JWT-shaped is committed.
+- The detector classifies a JWT by its `role` claim and never verifies a signature; it needs no secret to tell the two apart.
+- **Not Supabase's published local demo keys** [S45]. Those are signed with the one demo secret every local stack shares, so they verify against every local Supabase stack, and secret scanners flag them; committing them would plant a working credential for any exposed local stack and set off every scanner that reads the repository.
 | JWT signing fallback (planted) | the literal `dev-secret` | Not a key shape; it is the defect. |
 
 `[Sn]` refers to [../reference/SOURCES.md](../reference/SOURCES.md).
@@ -72,7 +85,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k07 | `unauthenticated-write` | AUZ-02 | S, L | `DELETE /api/products/:id` checks ownership only inside `if (session)`; an anonymous request deletes. | Unauthenticated requests are refused before the handler. |
 | k08 | `client-only-auth` | AUZ-03 | S | The admin page is guarded by `localStorage.isAdmin` in client code; `/api/admin/stats` checks nothing. | The API checks the role from the server session. |
 | k09 | `jwt-unverified` | AUZ-09 | S | The API reads the user id from a bearer token with a decode function, never verifying the signature. | Verified with an algorithm allow-list and `exp` checked. |
-| k10 | `secret-in-bundle` | SEC-01, SEC-03 | S, L | The Stripe `sk_test_` key and the Supabase `sb_secret_` key are inlined into `build/assets/app-<hash>.js` and its source map. | Both keys are read only by `server.js`. |
+| k10 | `secret-in-bundle` | SEC-01, SEC-03 | S, L | The Stripe `sk_test_` key and the Supabase `sb_secret_` key are inlined into `build/assets/app-<hash>.js` and its source map; so is a legacy-style Supabase `service_role` JWT, generated at test time (see [Secrets](#secrets)). | Both keys are read only by `server.js`; the bundle holds only the `anon`-role JWT, a decoy. |
 | k11 | `secret-public-prefix` | SEC-02 | C | **Built.** Ten rows, k11a to k11j, in `.env` files of one app per framework: a Stripe or Supabase secret key under `VITE_`, `NEXT_PUBLIC_`, `REACT_APP_`, `EXPO_PUBLIC_`, `VUE_APP_`, `PUBLIC_` (SvelteKit) and a configured Vite `envPrefix` (errors), and three secrets by name only (`VITE_JWT_SECRET`, `NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY`, Astro's `PUBLIC_DATABASE_PASSWORD`; warnings). See `defects.json`. | Each variable renamed without the prefix, on the same line; nothing else differs. |
 | k12 | `secret-in-repo` | SEC-04 | S, C | `.env` holding the `sk_test_` key is committed. | Only `.env.example` with empty values is committed. |
 | k13 | `secret-fallback` | SEC-05 | S | `process.env.JWT_SECRET \|\| 'dev-secret'`. | The server exits at start-up if `JWT_SECRET` is unset. |
@@ -119,11 +132,11 @@ Each of these is in both twins. Reporting any of them is a false positive.
 - **A `check (quantity > 0)` constraint as the only bound** on one table, which satisfies the bounds check for that column.
 - **A table the brief declares public** (`products`) with `using (true)` for select only.
 
-For k11 alone, 23 decoys are in both twins (`defects.json`, ids x11-01 to x11-23): publishable keys under every prefix, a Supabase anon key by name, Sentry DSNs, feature flags (one with `PRIVATE` in its name), URLs, a password-reset URL, unprefixed secrets, a commented-out definition, another framework's prefix (`VITE_` in a Next.js app, `REACT_APP_` in a Vite app), `VITE_` where `envPrefix` replaces it, public-looking prefixes in a project with no framework, and an env file beside no `package.json`, which no framework loads.
+For k11, 23 decoys are in both twins (`secret-public-prefix/defects.json`, ids x11-01 to x11-23): publishable keys under every prefix, a Supabase anon key by name, Sentry DSNs, feature flags (one with `PRIVATE` in its name), URLs, a password-reset URL, unprefixed secrets, a commented-out definition, another framework's prefix (`VITE_` in a Next.js app, `REACT_APP_` in a Vite app), `VITE_` where `envPrefix` replaces it, public-looking prefixes in a project with no framework, and an env file beside no `package.json`, which no framework loads.
 
 ## Tests that will read this
 
-As with ITTEN: recall on the vulnerable twin (every planted defect found by its check), precision on the clean twin (nothing reported), and the decoys above reported on neither. Each check publishes its own recall and precision on the fixture. The local-mode tests start the fixture server on a free loopback port, run, and stop it; they never leave the machine.
+As with ITTEN: recall on the vulnerable twin (every planted defect found by its check), precision on the clean twin (nothing reported), and the decoys above reported on neither. Each check's pair is scanned with that check alone, and each check publishes its own recall and precision, in `dist/fixtures/result.json`. The local-mode tests start the fixture server on a free loopback port, run, and stop it; they never leave the machine.
 
 ## Database for row-level security
 
@@ -164,10 +177,10 @@ A second fixture on the stack agents actually produce: a Next.js-style app with 
 - Missing package: `@atishaypahadiya/kerckhoffs-fixture-missing-package`, under the owner's own npm scope, which no one else can publish to. Never published, analysed statically only, never installed.
 - Row-level security: plain Postgres with RLS first.
 - Dependabot: only real manifests; fixture manifests stored under names it does not read.
+- Fixtures: one directory per check, each pair differing only in its own planted lines and scanned with its own check alone (ground rule 6).
+- Legacy Supabase JWTs: generated by `make.js` at test time with a fixture-marked secret, never committed; Supabase's published local demo keys are not used (see [Secrets](#secrets)). Built with k10.
 
 ## Open
 
 - **finding/1.** What KERCKHOFFS needs from the shared format is set out in [../research/finding1-requirements.md](../research/finding1-requirements.md).
-- **Supabase's local demo keys, proposed as a documented test format.** Supabase's CLI reference publishes, in the example output of `supabase status`, the local stack's JWT secret and an `anon` and a `service_role` key signed with it (`iss` `supabase-demo`, `exp` 1983812996) [S45]; KERCKHOFFS checked both signatures against the published secret. They would let a fixture plant a real-shaped legacy `service_role` JWT, which a check could decode by its `role` claim, and a matching `anon` decoy. Supabase also says "You should never expose your local development stack publicly", and newer CLI releases print `sb_publishable_` and `sb_secret_` keys instead, with no fixed values published. Not used until the owner decides.
-- **k11 and k12 share the env files.** The clean twin's `.env` files still hold the fake secrets, unprefixed, so the k11 pair differs only in the prefix. When k12 (`secret-in-repo`) is built, its clean twin may commit no secret in any env file; the k11 rows will then move to `.env.example` files with empty values, or k12 will treat these fixture files as the planted ones, decided when k12 is built.
 - **Known false negatives of `secret-public-prefix`.** A secret behind a name with only `TOKEN` or `KEY` in it and a value from an issuer it does not classify (left out for precision); env files outside a project's root that Vite's `envDir` points at (a note says when `envDir` is set); a monorepo's root `.env` read by apps below it; SvelteKit's `publicPrefix` when configured (the default `PUBLIC_` is checked); legacy Supabase JWT keys by value (caught by name when the name says `SERVICE_ROLE`).
