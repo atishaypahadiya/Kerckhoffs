@@ -9,7 +9,10 @@
 # repository, so the public script does not carry the words it looks for. One
 # extended regular expression per line, matched without case; blank lines and
 # lines starting with # are skipped; "private <path>" names a path that must
-# never be committed. Without the file the check is skipped with a notice.
+# never be committed. A pattern may start with "subject ": a term banned even
+# as subject matter, which other repositories may allowlist. This repository
+# has no allowlist, so the prefix is stripped and the pattern is enforced like
+# any other. Without the file the check is skipped with a notice.
 # scripts/setup.sh links the file to ~/.config/specialists/private-terms, shared
 # by every specialist on the machine. The link itself is never committed,
 # whatever the patterns say.
@@ -37,7 +40,8 @@ fi
 
 patterns="$(mktemp)"
 trap 'rm -f "$patterns"' EXIT
-grep -vE '^[[:space:]]*(#|$)' "$terms_file" | grep -v '^private ' > "$patterns" || true
+grep -vE '^[[:space:]]*(#|$)' "$terms_file" | grep -v '^private ' \
+  | sed -E 's/^[[:space:]]*subject[[:space:]]+//' > "$patterns" || true
 if [[ ! -s "$patterns" ]]; then
   echo "hygiene: .kerckhoffs-private-terms has no patterns; nothing is checked" >&2
 fi
