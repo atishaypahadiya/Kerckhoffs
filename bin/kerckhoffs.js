@@ -64,7 +64,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const args = process.argv.slice(2);
   const outAt = args.indexOf('--out');
   const out = outAt >= 0 ? args[outAt + 1] : null;
-  const dir = args.find((a, i) => !a.startsWith('--') && i !== outAt + 1);
+  const dir = args.find((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1));
   if (!dir || (outAt >= 0 && !out)) {
     console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>]');
     process.exit(64);
