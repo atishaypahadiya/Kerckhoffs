@@ -70,7 +70,7 @@ export function run(root) {
     const dir = dirname(join(root, file));
     if (!isProject(dir)) { notes.push(`${file}: no package.json beside it, so no framework loads it; not checked`); continue; }
     if (!projects.has(dir)) {
-      const p = frameworksOf(dir);
+      const p = frameworksOf(dir, rel(root, dir));
       notes.push(...p.notes);
       projects.set(dir, p);
     }
