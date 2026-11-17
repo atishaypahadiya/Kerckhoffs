@@ -50,7 +50,7 @@ Spiders a running site for one minute by default, waits for passive scanning, an
 
 ### Supabase database advisors (splinter)
 
-SQL lints run against the live Postgres. PostgreSQL licence [P26]. The ones relevant here [P27][P28]: 0013 `rls_disabled_in_public` (ERROR), 0007 `policy_exists_rls_disabled`, 0008 `rls_enabled_no_policy`, 0024 `permissive_rls_policy` (a policy of `USING (true)`, WARN), 0015 `rls_references_user_metadata`, 0002 `auth_users_exposed`, 0010 `security_definer_view`, and 0023 `sensitive_columns_exposed`. The documentation says findings "may be intentional"; the lints check the structure of policies, not whether a policy matches who should see what [P27].
+SQL lints run against the live Postgres. PostgreSQL licence [P26]. The ones relevant here [P27][P28]: 0013 `rls_disabled_in_public` (ERROR), 0007 `policy_exists_rls_disabled`, 0008 `rls_enabled_no_policy`, 0024 `permissive_rls_policy` (a policy of `USING (true)`, WARN), 0015 `rls_references_user_metadata`, 0002 `auth_users_exposed`, 0010 `security_definer_view`, and 0023 `sensitive_columns_exposed`. The documentation says findings "may be intentional"; the lints check the structure of policies, not whether a policy matches who should see what [P27]. Two details from the lint source [P26]: 0024 (file `0024_rls_policy_always_true.sql`) deliberately skips `select` policies of `using (true)` ("often intentional"), and it counts an `insert` policy with no `with check` as allowing every row, which Postgres's own source contradicts: such a policy contributes no check, and with none from any permissive policy Postgres refuses every new row [../reference/SOURCES.md S56].
 
 ### Mozilla HTTP Observatory
 

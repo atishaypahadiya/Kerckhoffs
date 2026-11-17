@@ -50,7 +50,9 @@ Every table in an exposed schema (by default `public`) has row-level security en
 Strength: MUST · Evidence: platform · Applies to: row-level security policies on per-user or per-tenant tables
 Maps to: CWE-639, CWE-863 · A01:2025 · ASVS 8.2.2 (L1), 8.4.1 (L2)
 
-A policy on per-user data compares the row's owner with the caller, as in `using ((select auth.uid()) = user_id)`, and names the role it applies to. `using (true)` on such a table, a policy for `insert` or `update` without a matching `with check`, or a policy that trusts a claim the user can edit (`user_metadata`) defeats the rule.
+A policy on per-user data compares the row's owner with the caller, as in `using ((select auth.uid()) = user_id)`, and names the role it applies to. Writes are scoped the same way: the row being written must belong to the caller. `using (true)` on such a table, a write check that is `true` or does not tie the new row to the caller (`with check (auth.uid() is not null)`, or a check that a parent row exists without checking who owns it), or a policy that trusts a claim the user can edit (`user_metadata`) defeats the rule.
+
+How Postgres applies the check matters. For an `update` or `all` policy with no `with check`, the `using` expression is the check as well, so an owner-scoped `using` alone already scopes writes [S55]. An `insert` policy has no `using`; with no `with check` either, it contributes no check, and when no permissive policy contributes one, Postgres adds a check of `false` that refuses every new row [S56]. Such a policy is dead rather than open: inserts fail, and the usual reaction, a `with check (true)` to make the error go away, is the defect.
 
 *Why:* this is Supabase's documented owner pattern [S32]. Its advisor flags `using (true)` (lint 0024) and policies that reference user metadata (lint 0015) [S33]. A policy that exists is not a policy that is right: the scanner involved in [E8] checked only that some policy existed.
 
