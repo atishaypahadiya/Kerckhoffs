@@ -264,9 +264,20 @@ const PCHECKS = [RP, 'brief-missing'];
   const r = scan(d, { only: PCHECKS });
   const missing = r.findings.filter((f) => f.check === 'brief-missing').length;
   const open = fps(r).filter((f) => f.startsWith(`${RP}|`)).sort();
-  ok('no brief: the report stays complete, with a brief-missing warning for each of the 13 reachable tables', r.status === 'complete' && missing === 13, `status ${r.status}, ${missing} warnings`);
+  ok('no brief: the report stays complete, with a brief-missing warning for each of the 14 reachable tables', r.status === 'complete' && missing === 14, `status ${r.status}, ${missing} warnings`);
   ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, and the guestbook nothing now declares public), and only those',
     open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`].join(), open.join(', '));
+}
+{
+  // x02-14: a policy reading auth.users fails closed, a note; granting the
+  // role auth.users makes it a policy like any other, and open.
+  const notesOf = (r) => Object.values(r.kerckhoffs?.checks ?? {}).flatMap((c) => c.notes ?? []);
+  const r = scan(copy(RP, 'auth-users'), { only: PCHECKS });
+  ok('auth.users: a policy reading it is a note that it fails closed, not a finding', !fps(r).some((f) => f.includes('support_tickets')) && notesOf(r).some((n) => /^public\.support_tickets, select \(as authenticated\): policy "support_tickets: enterprise plan reads all" at .* reads auth\.users and fails closed: no client role can read auth\.users, so every request this policy guards errors$/.test(n)), notesOf(r).filter((n) => n.includes('auth.users')).join(' | '));
+  const g = copy(RP, 'auth-users-granted');
+  writeFileSync(join(g, MIG, '20260204000000_grant_auth_users.sql'), 'grant select on auth.users to authenticated;\n');
+  const rg = scan(g, { only: PCHECKS });
+  ok('auth.users: once the migrations grant the role select on it, the policy is judged, and user_metadata is open', fps(rg).includes(`${RP}|supabase|public.support_tickets|select`) && !notesOf(rg).some((n) => n.includes('fails closed')), fps(rg).filter((f) => f.includes('support')).join());
 }
 {
   const d = copy(RP, 'unjudgeable');

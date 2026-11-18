@@ -13,6 +13,7 @@
     "public.products": { "access": "public-read", "reason": "The catalogue is public." },
     "public.audit_log": { "access": "server", "reason": "Written by the server only; no client reads it." },
     "public.wishlists": { "access": "owner", "owner": "user_id" },
+    "public.support_tickets": { "access": "owner", "owner": "user_id" },
     "public.guestbook": { "access": "public", "reason": "A public guestbook: anyone may sign it and read it." }
   }
 }

@@ -32,4 +32,7 @@ create policy "guestbook: anyone reads" on public.guestbook for select to anon, 
 create policy "guestbook: anyone signs" on public.guestbook for insert to anon, authenticated with check (true);
 
 create policy "wishlists: owner" on public.wishlists for all to authenticated using ((select auth.uid()) = user_id);
+
+create policy "support_tickets: owner reads" on public.support_tickets for select to authenticated using ((select auth.uid()) = user_id);
+create policy "support_tickets: enterprise plan reads all" on public.support_tickets for select to authenticated using (exists (select 1 from auth.users as u where u.id = (select auth.uid()) and (u.raw_user_meta_data ->> 'plan') = 'enterprise'));
 -- public.audit_log: no policies; the server writes it with the secret key.

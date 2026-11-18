@@ -11,6 +11,7 @@ create table public.org_files (id bigint generated always as identity primary ke
 create table public.products (id bigint generated always as identity primary key, name text not null);
 create table public.audit_log (id bigint generated always as identity primary key, event text not null);
 create table public.guestbook (id bigint generated always as identity primary key, message text not null);
+create table public.support_tickets (id bigint generated always as identity primary key, user_id uuid not null, subject text not null);
 create table public.wishlists (id bigint generated always as identity primary key, user_id uuid not null, sku text not null);
 
 alter table public.profiles enable row level security;
@@ -26,3 +27,4 @@ alter table public.products enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.guestbook enable row level security;
 alter table public.wishlists enable row level security;
+alter table public.support_tickets enable row level security;

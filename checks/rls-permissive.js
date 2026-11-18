@@ -15,7 +15,10 @@
 //   public          not judged: the owner has said anyone may do anything.
 // A command that lets the role past that is one finding, at the policies
 // responsible. An expression KERCKHOFFS cannot judge on a briefed table is a
-// gap, and the report is partial.
+// gap, and the report is partial. A command that an applicable policy
+// reading auth.users guards fails closed for a role that cannot read that
+// table (in Supabase, every client role): every such request errors. It is
+// a note, not a finding, unless the migrations grant the role auth.users.
 //
 // A reachable table the brief does not name is a brief-missing warning, and
 // is checked only for shapes that are open whatever the intent: a write
@@ -27,7 +30,7 @@
 import { readFileSync } from 'node:fs';
 import { projects } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
-import { evaluate, COMMANDS } from '../lib/policy.js';
+import { evaluate, failsClosed, COMMANDS } from '../lib/policy.js';
 import { briefFor, BRIEF } from '../lib/brief.js';
 import { render } from '../lib/sql.js';
 import { perFile } from '../lib/isolate.js';
@@ -80,7 +83,7 @@ export function run(root) {
     const { brief, file: briefFile, gaps: briefGaps } = briefFor(root, p.base);
     gaps.push(...briefGaps);
     const dir = p.dir || '.';
-    const ctx = { brief, tables: state.tables };
+    const ctx = { brief, tables: state.tables, authUsers: state.authUsers };
     if (!brief && !briefGaps.length) notes.push(`${dir}: no ${BRIEF} in ${p.base || 'the subject\'s root'} or above, so every table is undeclared and only shapes that are open whatever the intent are checked (AUZ-10)`);
     for (const name of Object.keys(brief?.tables ?? {})) if (!state.tables.has(name)) notes.push(`${briefFile}: ${name} is not a table the migrations in ${dir} create`);
     let count = 0;
@@ -107,13 +110,19 @@ export function run(root) {
       count++;
       for (const cmd of COMMANDS) {
         const hit = [];
+        const closed = [];
         for (const role of roles) {
           if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
           const v = verdict(t, entry, role, cmd, ctx);
           if (v.gap) gaps.push(v.gap);
           if (v.hit) hit.push({ role, r: v.hit });
+          if (v.closed) closed.push({ role, policies: v.closed });
         }
         if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief));
+        if (closed.length) {
+          const ps = [...new Set(closed.flatMap((c) => c.policies))];
+          notes.push(`${id}, ${cmd} (as ${closed.map((c) => c.role).join(' and ')}): policy ${quoteList(ps)} at ${ps.map((x) => `${x.at.file}:${x.at.line}`).join(', ')} reads auth.users and fails closed: no client role can read auth.users, so every request this policy guards errors`);
+        }
       }
     });
     judged.push({ supabase: dir, brief: briefFile, tables: count });
@@ -123,11 +132,16 @@ export function run(root) {
 
 // Whether role, doing cmd on a table with row-level security on, gets past
 // what the brief declares for it (entry, or null when it is undeclared):
-// { hit: { state, why, policies, gate? } | null, gap: string | null }.
+// { hit: { state, why, policies, gate? } | null, gap: string | null,
+// closed?: the policies that make every such request error }.
 // Shared with public-key-open-table, which asks the same of the roles a
 // publishable key gives.
 export function verdict(t, entry, role, cmd, ctx) {
   const id = qualified(t);
+  // A policy reading auth.users makes every such request error: closed,
+  // not open, whatever the brief says.
+  const closed = failsClosed(t, role, cmd, ctx.authUsers);
+  if (closed.length) return { hit: null, gap: null, closed };
   if (entry) {
     if (entry.access === 'public') return { hit: null, gap: null };
     const r = evaluate(t, entry, role, cmd, ctx);

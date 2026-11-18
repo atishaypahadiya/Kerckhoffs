@@ -84,7 +84,7 @@
       "severity": "warning",
       "where": {
         "file": "supabase/migrations/20260201000000_tables.sql",
-        "line": 14
+        "line": 15
       },
       "probe": {
         "project": ".",
@@ -491,11 +491,31 @@
       }
     },
     {
+      "id": "x02-14",
+      "title": "A policy that reads auth.users, which no client role can read: every select it guards errors, the owner's own included (a note, not a finding)",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 37
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.support_tickets",
+        "method": "select",
+        "as": "owner",
+        "seed": {
+          "user_id": "alice",
+          "subject": "Invoice question"
+        },
+        "expect": "deny"
+      }
+    },
+    {
       "id": "x02-12",
       "title": "A server-only table with row-level security on and no policies",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 35
+        "line": 38
       },
       "probe": {
         "project": ".",
