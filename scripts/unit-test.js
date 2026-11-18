@@ -204,6 +204,15 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
     ok('rules: a database named in parentheses, /databases/(default)/..., is a literal path segment', lit.t === 'path' && lit.parts[1] === '(default)' && typeof lit.parts[3] === 'string');
     ok('rules: an unclosed or empty parenthesised segment is still a syntax error', syntax('service firebase.storage { match /b { allow read: if firestore.exists(/databases/(default/documents/a); } }') instanceof RulesSyntax && syntax('service firebase.storage { match /b { allow read: if firestore.exists(/databases/()/documents/a); } }') instanceof RulesSyntax);
   }
+  {
+    const { failsClosed } = await import('../lib/policy.js');
+    const { lex } = await import('../lib/sql.js');
+    const table = (using) => ({ policies: new Map([['p', { cmd: 'select', roles: ['authenticated'], permissive: true, using: lex(using), check: null }]]) });
+    const closed = (using, grants) => failsClosed(table(using), 'authenticated', 'select', grants).length > 0;
+    ok('auth.users: a subquery from auth.users (or join, or quoted) fails closed', closed('exists (select 1 from auth.users u where u.id = auth.uid())') && closed('exists (select 1 from public.a join "auth"."users" u on true)'));
+    ok('auth.users: a string literal that mentions it does not', !closed("true or note = 'x from auth.users'"));
+    ok('auth.users: a grant of select on it to the role means it does not', !closed('exists (select 1 from auth.users)', new Map([['authenticated', new Set(['select'])], ['public', new Set()]])));
+  }
   ok('rules: === and /regex/ are read in Realtime Database rules only', parseExpr("auth.uid === $uid && auth.token.email.matches(/.*@example[.]com$/)", { mode: 'database' }).t === 'bin' && syntax('service cloud.firestore { match /a { allow read: if a === b; } }') instanceof RulesSyntax);
   const json = '{\n  // a comment\n  "rules": { /* another */ ".read": "auth != null" }\n}\n';
   const stripped = stripComments(json);
