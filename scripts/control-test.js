@@ -451,6 +451,17 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   ok('version: under rules_version 2 the recursive wildcard matches zero segments, reaches the user document, and is reported (x04-24 is a decoy only under version 1)', f?.kerckhoffs.methods.join() === 'get,list' && f.kerckhoffs.fix.kind === 'guided', f?.kerckhoffs.methods.join());
 }
 {
+  // A role check beside one any signed-in user passes is no restriction:
+  // the catch-all is open (an error) with no brief, and a warning when the
+  // brief declares it signed-in; never the role-restricted info.
+  const d = copy(FO, 'catch-all-role-or-signed-in');
+  edit(join(d, 'apps/backoffice/firestore.rules'), 'match /{document=**} {\n      allow read, write: if request.auth.token.admin == true;', 'match /{document=**} {\n      allow read, write: if request.auth.token.admin == true || request.auth != null;');
+  const at = () => scan(d, { only: [FO] }).findings.filter((x) => x.fingerprint.startsWith(`${FO}|apps/backoffice/`)).map((x) => x.severity).sort().join();
+  ok('catch-all: a role check or-ed with request.auth != null admits any signed-in user: open, an error', at() === 'error', at());
+  writeFileSync(join(d, 'apps/backoffice/kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "{document=**}": { "access": "signed-in", "reason": "Every member of staff works every record." } } }\n');
+  ok('catch-all: the same, declared signed-in, is a warning (it certainly admits any signed-in user)', at() === 'warning', at());
+}
+{
   // An explained grant (info in open-rules) does not excuse the same rule
   // on a narrower path it reaches: .read: true on a public-read parent still
   // breaks the owner-only entries below it.

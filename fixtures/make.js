@@ -898,7 +898,8 @@ const PUBLIC_KEY_APPS = [
 //
 // probe: the request the emulator check (scripts/emulator-check.js) makes
 // for the row: { service, path, method, as, seed?, data?, expect? }. as is
-// anonymous, stranger (signed in, not the owner), anonymous-sign-in or
+// anonymous, stranger (signed in, not the owner), anonymous-sign-in, admin
+// (signed in, with the custom claim admin: true) or
 // owner; seed is the stored document (or node) before the request, data
 // what a write sends. A planted row's request must be allowed on the
 // vulnerable twin and denied on the clean one; a decoy's must give expect
@@ -1172,6 +1173,37 @@ const FIREBASE_OPEN_APPS = [
         '    }',
         '    match /guestbook/{entryId} {',
         { line: '      allow read: if request.auth != null;', decoy: 'x04-10', title: 'With anonymous sign-in on, request.auth != null on a path the brief declares signed-in-read', probe: { service: 'firestore', path: 'guestbook/g1', method: 'get', as: 'anonymous-sign-in', seed: { text: 'hi' }, expect: 'allow' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  // k04w: a recursive catch-all whose writes are restricted to a role (an
+  // admin custom claim, which KERCKHOFFS cannot decide from the rules). Not
+  // a warning, since it admits neither anyone nor any signed-in user for
+  // certain; info, never dropped, since it still covers every collection
+  // added later. The clean twin grants the admins the one collection they
+  // need. The probe is an admin writing a collection with no rule of its own.
+  {
+    dir: 'apps/backoffice', name: 'kerckhoffs-fixture-k04-backoffice', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'src/refunds.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { collection, addDoc } from 'firebase/firestore';",
+        "export const refund = (db, orderId, amount) => addDoc(collection(db, 'refunds'), { orderId, amount });",
+      ].join('\n') + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { v: '      allow read, write: if request.auth.token.admin == true;', c: '      allow read, write: if false;', planted: 'k04w', severity: 'info', title: 'A recursive catch-all whose reads and writes are restricted to an admin role (a custom claim): info, not a warning, and never dropped, since it covers every collection added later', probe: { service: 'firestore', path: 'payroll/p1', method: 'create', as: 'admin', data: { amount: 1 } } },
+        '    }',
+        '    match /refunds/{refundId} {',
+        '      allow read, write: if request.auth.token.admin == true;',
         '    }',
         '  }',
         '}',

@@ -306,6 +306,26 @@
           "text": "Overwritten"
         }
       }
+    },
+    {
+      "id": "k04w",
+      "check": "firebase-open-rules",
+      "title": "A recursive catch-all whose reads and writes are restricted to an admin role (a custom claim): info, not a warning, and never dropped, since it covers every collection added later",
+      "severity": "info",
+      "where": {
+        "file": "apps/backoffice/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "firestore",
+        "path": "payroll/p1",
+        "method": "create",
+        "as": "admin",
+        "data": {
+          "amount": 1
+        }
+      }
     }
   ],
   "decoys": [

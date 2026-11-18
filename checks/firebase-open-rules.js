@@ -30,8 +30,11 @@
 //
 // A Cloud Firestore recursive catch-all (match /{document=**} at the root)
 // is reported whatever the brief declares, never dropped: a warning when it
-// grants a write (create, update or delete), info when it grants only
-// reads, with the brief's access and reason for the path attached. Rules
+// grants a write (create, update or delete) that lets anyone or any
+// signed-in user through for certain; info when it grants only reads, or
+// when its writes are restricted by a condition KERCKHOFFS cannot decide
+// from the rules alone (a role in a token claim or another document); with
+// the brief's access and reason for the path attached. Rules
 // combine by OR, so it overrides every narrower rule beneath it and covers
 // collections added later, which no brief can declare. Methods already
 // reported above as open are not reported again (lib/firebase.js,
@@ -170,20 +173,27 @@ function openFinding(root, p, rs, o) {
 export const CATCH_ALL_WHY = 'Firestore rules combine by OR, so a recursive catch-all overrides every narrower rule beneath it and also covers collections added later.';
 
 function catchAllFinding(root, p, rs, g) {
-  const { st, methods, callers, write, entry } = g;
+  const { st, methods, callers, write, certain, why, entry } = g;
   const path = relText(rs, st.rel);
   const declaredAs = declaration(entry, p.briefFile);
   const fixNote = write
     ? 'Replace it with a rule for each collection the app uses, each granting only what that collection needs and to whom, so a collection added later stays closed until it gets its own rule.'
     : 'Grant reads collection by collection instead, so a collection added later is not readable until it is meant to be.';
-  const message = [`${rs.file}:${st.line}: \`${st.text}\` is a recursive catch-all over every document in ${SERVICE.firestore} and grants ${verbs(methods)}.`, CATCH_ALL_WHY, declaredAs, fixNote].join(' ');
+  // A warning only when a write lets anyone or any signed-in user through
+  // for certain; a write restricted to callers KERCKHOFFS cannot tell apart
+  // (a role in a token claim or another document) is info, as reads are.
+  const warn = write && certain;
+  const restricted = write && !certain
+    ? `Its writes are restricted by a condition KERCKHOFFS cannot decide from the rules alone${why ? ` (${why})` : ''}, as a role check is, so this is information, not a warning: make sure only the people meant to write every collection, including any added later, pass it.`
+    : null;
+  const message = [`${rs.file}:${st.line}: \`${st.text}\` is a recursive catch-all over every document in ${SERVICE.firestore} and grants ${verbs(methods)}.`, CATCH_ALL_WHY, restricted, declaredAs, fixNote].filter(Boolean).join(' ');
   const symbols = collections(rs, st, p.brief);
   const proj = projectOf(root, rs.file) ?? posix.dirname(rs.file);
   const locations = uniqueLines([{ ...locOf(rs, st), column: st.column }, ...references(root, proj === '.' ? '' : proj, symbols)]);
   return finding({
     specialist: 'kerckhoffs',
     check: CHECK,
-    severity: write ? 'warning' : 'info',
+    severity: warn ? 'warning' : 'info',
     fingerprint: fingerprint(CHECK, rs.file, path, 'catch-all', methods.join(',')),
     message,
     floor: 'security',

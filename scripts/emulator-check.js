@@ -53,13 +53,13 @@ const ST = `http://${host.storage}`;
 
 // ---- Callers ----
 
-const USERS = { stranger: ['mallory', 'password'], owner: ['alice', 'password'], 'anonymous-sign-in': ['guest', 'anonymous'] };
+const USERS = { stranger: ['mallory', 'password'], owner: ['alice', 'password'], 'anonymous-sign-in': ['guest', 'anonymous'], admin: ['root', 'password', { admin: true }] };
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function token(as) {
   if (as === 'anonymous') return null;
   if (!USERS[as]) throw new Error(`unknown caller ${as}`);
-  const [uid, provider] = USERS[as];
-  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, iat: 1, exp: 4102444800, auth_time: 1, sub: uid, user_id: uid, firebase: { sign_in_provider: provider, identities: {} } })}.`;
+  const [uid, provider, claims = {}] = USERS[as];
+  return `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, iat: 1, exp: 4102444800, auth_time: 1, sub: uid, user_id: uid, ...claims, firebase: { sign_in_provider: provider, identities: {} } })}.`;
 }
 
 // ---- The three emulators ----
