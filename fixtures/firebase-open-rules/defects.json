@@ -326,6 +326,41 @@
           "amount": 1
         }
       }
+    },
+    {
+      "id": "k04x",
+      "check": "firebase-open-rules",
+      "title": "A Storage recursive catch-all granting reads and writes to any signed-in user, which the brief declares signed-in on purpose: it still overrides every narrower rule and opens every folder added later",
+      "severity": "warning",
+      "where": {
+        "file": "apps/team-drive/storage.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/team-drive",
+        "service": "storage",
+        "path": "payroll/march.pdf",
+        "method": "create",
+        "as": "stranger"
+      }
+    },
+    {
+      "id": "k04y",
+      "check": "firebase-open-rules",
+      "title": "A Storage recursive catch-all granting reads only, which the brief declares public-read on purpose: every folder added later is readable by anyone too",
+      "severity": "info",
+      "where": {
+        "file": "apps/press-kit/storage.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/press-kit",
+        "service": "storage",
+        "path": "embargoed/launch.pdf",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {}
+      }
     }
   ],
   "decoys": [

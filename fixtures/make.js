@@ -1210,6 +1210,70 @@ const FIREBASE_OPEN_APPS = [
       ],
     },
   },
+  // k04x and k04y: Cloud Storage recursive catch-alls (match /{allPaths=**}
+  // at the bucket root), reported as k04n and k04o are: Storage combines
+  // rules by OR too, so the catch-all overrides every narrower rule and
+  // covers every folder added later. Each probe reaches a folder with no
+  // rule of its own.
+  {
+    dir: 'apps/team-drive', name: 'kerckhoffs-fixture-k04-team-drive', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['storage']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, storage: {
+        '{allPaths=**}': { access: 'signed-in', reason: 'Every member of the team works on every shared file.' },
+        'shared/{fileName}': { access: 'signed-in', reason: 'The team\'s shared folder.' },
+      } }, null, 2) + '\n',
+      'src/files.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { ref, uploadBytes } from 'firebase/storage';",
+        "export const share = (storage, name, bytes) => uploadBytes(ref(storage, `shared/${name}`), bytes);",
+      ].join('\n') + '\n',
+      'storage.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service firebase.storage {',
+        '  match /b/{bucket}/o {',
+        '    match /{allPaths=**} {',
+        { v: '      allow read, write: if request.auth != null;', c: '      allow read, write: if false;', planted: 'k04x', severity: 'warning', title: 'A Storage recursive catch-all granting reads and writes to any signed-in user, which the brief declares signed-in on purpose: it still overrides every narrower rule and opens every folder added later', probe: { service: 'storage', path: 'payroll/march.pdf', method: 'create', as: 'stranger' } },
+        '    }',
+        '    match /shared/{fileName} {',
+        '      allow read, write: if request.auth != null;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/press-kit', name: 'kerckhoffs-fixture-k04-press-kit', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['storage']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, storage: {
+        '{allPaths=**}': { access: 'public-read', reason: 'Logos and photos for the press.' },
+        'logos/{fileName}': { access: 'public-read', reason: 'Logos for the press.' },
+      } }, null, 2) + '\n',
+      'src/kit.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { ref, getDownloadURL } from 'firebase/storage';",
+        "export const logo = (storage, name) => getDownloadURL(ref(storage, `logos/${name}`));",
+      ].join('\n') + '\n',
+      'storage.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service firebase.storage {',
+        '  match /b/{bucket}/o {',
+        '    match /{allPaths=**} {',
+        { v: '      allow read: if true;', c: '      allow read: if false;', planted: 'k04y', severity: 'info', title: 'A Storage recursive catch-all granting reads only, which the brief declares public-read on purpose: every folder added later is readable by anyone too', probe: { service: 'storage', path: 'embargoed/launch.pdf', method: 'get', as: 'anonymous', seed: {} } },
+        '    }',
+        '    match /logos/{fileName} {',
+        "      allow read: if resource.metadata.visibility == 'public';",
+        '      allow write: if false;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
   // k04t to k04v: a brief explains a grant and never erases it (AUZ-07).
   // The brief declares posts and the lobby chat public, with a reason. A
   // read with no condition there is info, with the reason; a write with no
