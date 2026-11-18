@@ -1306,7 +1306,19 @@ function buildCheck(c) {
   return { files, spec };
 }
 
-export const build = () => CHECKS.map((c) => ({ check: c.check, ...buildCheck(c) }));
+// Every planted row and decoy id is used once across all checks: the plan,
+// the reports and the test notes name rows by id alone.
+export const build = () => {
+  const built = CHECKS.map((c) => ({ check: c.check, ...buildCheck(c) }));
+  const seen = new Map();
+  for (const { check, spec } of built) {
+    for (const { id } of [...spec.defects, ...spec.decoys]) {
+      if (seen.has(id)) throw new Error(`make.js: ${id} is used by both ${seen.get(id)} and ${check}`);
+      seen.set(id, check);
+    }
+  }
+  return built;
+};
 
 function listFiles(dir) {
   if (!existsSync(dir)) return [];
