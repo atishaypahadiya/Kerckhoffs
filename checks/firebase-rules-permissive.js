@@ -81,7 +81,9 @@ function invalid(rs, key, segs, entry) {
 // [{ caller, existing, fixed, hand? }].
 function scenarios(rs, entry, method) {
   const { field } = ownerOf(entry);
-  const callers = ['signed-in', 'anonymous'];
+  // Anyone first: a rule that lets in a caller with no sign-in is reported
+  // as open to anyone, not only to signed-in users.
+  const callers = ['anonymous', 'signed-in'];
   const fresh = method === 'create';
   const stored = (known) => (fresh ? null : new Map(known));
   if (entry.access === 'owner' && field) {
@@ -131,6 +133,11 @@ function judge(p, rs, key, segs, entry, isOpen, now, gaps) {
   const path = concrete(rs, segs, new Map(variable ? [[variable, OWNER]] : []));
   const hits = [];
   for (const method of METHODS[rs.service]) {
+    // The first scenario that gets through is the finding; one that cannot
+    // be decided is a gap only when no other scenario gets through, and the
+    // gap names a signed-in caller's scenario when one of those is undecided.
+    let undecided = null;
+    let hit = false;
     for (const sc of scenarios(rs, entry, method)) {
       const results = applicable(rs, path, method).map(({ st, vars }) => ({
         st,
@@ -139,14 +146,15 @@ function judge(p, rs, key, segs, entry, isOpen, now, gaps) {
       const through = results.filter((x) => x.r.verdict === 'allow').map((x) => x.st);
       if (through.length) {
         const culprits = through.filter((st) => !isOpen(st, method));
-        if (culprits.length) { hits.push({ method, sc, culprits }); break; }
+        if (culprits.length) { hits.push({ method, sc, culprits }); hit = true; break; }
         continue;
       }
       const unknown = results.find((x) => x.r.verdict === 'unknown');
-      if (unknown) {
-        gaps.push(`${rs.file}: ${key} (${entry.access}): ${method} by ${sc.caller === 'anonymous' ? 'a caller with no sign-in' : 'a signed-in user who is not the owner'} could not be judged against the brief: ${unknown.st.text} at line ${unknown.st.line}: ${unknown.r.why}`);
-        break;
-      }
+      if (unknown && (!undecided || sc.caller !== 'anonymous')) undecided = { sc, unknown };
+    }
+    if (!hit && undecided) {
+      const { sc, unknown } = undecided;
+      gaps.push(`${rs.file}: ${key} (${entry.access}): ${method} by ${sc.caller === 'anonymous' ? 'a caller with no sign-in' : 'a signed-in user who is not the owner'} could not be judged against the brief: ${unknown.st.text} at line ${unknown.st.line}: ${unknown.r.why}`);
     }
   }
   // One finding per set of rules responsible.

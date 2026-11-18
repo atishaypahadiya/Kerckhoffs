@@ -470,6 +470,7 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   edit(join(d, 'apps/journal/database.rules.json'), '".write": "auth != null",', '".read": true,');
   const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/journal/database.rules.json|journals/$uid/entries/$entryId|`));
   ok('brief: a read the brief explains on a parent is still an error on the owner-only path below it', f?.severity === 'error' && f.kerckhoffs.methods.join() === 'read', f?.message);
+  ok('brief: .read: true lets anyone in, and the message says so, not only signed-in users', f?.message.includes('anyone, with no sign-in, can read other users\' data') && !f.message.includes('any signed-in user') && f.kerckhoffs.callers.join() === 'anyone', f?.message);
 }
 {
   const d = copy(FP, 'no-brief');
