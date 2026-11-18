@@ -12,6 +12,8 @@
 //   owner               signed in as alice, who owns what the seeds own
 //   anonymous-sign-in   signed in anonymously, as guest
 //   admin               signed in as root, with the custom claim admin: true
+//   unverified-email    signed in as mallory, with the email address
+//                       mallory@example.com, not verified
 // A planted row's request must be allowed on the vulnerable twin and denied
 // on the clean one (unless the row says otherwise); a decoy's or an
 // expected row's must give its expect on both. So the semantics KERCKHOFFS assumes (OR across matches,
@@ -54,7 +56,7 @@ const ST = `http://${host.storage}`;
 
 // ---- Callers ----
 
-const USERS = { stranger: ['mallory', 'password'], owner: ['alice', 'password'], 'anonymous-sign-in': ['guest', 'anonymous'], admin: ['root', 'password', { admin: true }] };
+const USERS = { stranger: ['mallory', 'password'], owner: ['alice', 'password'], 'anonymous-sign-in': ['guest', 'anonymous'], admin: ['root', 'password', { admin: true }], 'unverified-email': ['mallory', 'password', { email: 'mallory@example.com', email_verified: false }] };
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function token(as) {
   if (as === 'anonymous') return null;

@@ -29,6 +29,26 @@
       }
     },
     {
+      "id": "k04aa",
+      "check": "firebase-open-rules",
+      "title": "A recursive catch-all behind an email-domain match on the sign-in token: undecidable and no role check, since anyone can sign up with an unverified address at the domain, so a warning that fails the run",
+      "severity": "warning",
+      "where": {
+        "file": "apps/intranet/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/intranet",
+        "service": "firestore",
+        "path": "payroll/p1",
+        "method": "create",
+        "as": "unverified-email",
+        "data": {
+          "amount": 1
+        }
+      }
+    },
+    {
       "id": "k04b",
       "check": "firebase-open-rules",
       "title": "orders (owner) is open to anyone: allow read, write: if true",

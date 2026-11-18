@@ -74,6 +74,28 @@ for (const [d, extra] of [[infoOnly, ''], [infoPartial, ''], [infoAndError, '   
   writeFileSync(join(d, 'firestore.rules'), `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /products/{productId} {\n      allow read: if true;\n    }\n${extra}  }\n}\n`);
 }
 writeFileSync(join(infoPartial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+// A catch-all write behind a condition KERCKHOFFS cannot decide: a role
+// check is info and passes; an email-domain match is no role check and
+// fails the run.
+const catchAll = (name, cond) => {
+  const d = join(OUT, name);
+  rmSync(d, { recursive: true, force: true });
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'firebase.json'), '{ "firestore": { "rules": "firestore.rules" } }\n');
+  writeFileSync(join(d, 'kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "{document=**}": { "access": "signed-in", "reason": "Staff tools." } } }\n');
+  writeFileSync(join(d, 'firestore.rules'), `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if ${cond};\n    }\n  }\n}\n`);
+  return d;
+};
+const roleCatchAll = catchAll('cli-catch-all-role', 'request.auth.token.admin == true');
+const emailCatchAll = catchAll('cli-catch-all-email', "request.auth.token.email.matches('.*@example[.]com$')");
+{
+  const r = cli(roleCatchAll, '--out', join(OUT, 'catch-all-role.json'));
+  ok('<dir>: a catch-all write restricted to a role is info and exits 0', r.status === 0 && json(join(OUT, 'catch-all-role.json'))?.findings.every((f) => f.severity === 'info'), `exit ${r.status}`);
+}
+{
+  const r = cli(emailCatchAll, '--out', join(OUT, 'catch-all-email.json'));
+  ok('<dir>: a catch-all write behind an undecidable condition that is no role check (an email domain) is a warning and exits 1', r.status === 1 && json(join(OUT, 'catch-all-email.json'))?.findings.some((f) => f.severity === 'warning'), `exit ${r.status}`);
+}
 {
   const at = join(OUT, 'info.json');
   const r = cli(infoOnly, '--out', at);

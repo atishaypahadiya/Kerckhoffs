@@ -912,7 +912,8 @@ const PUBLIC_KEY_APPS = [
 // probe: the request the emulator check (scripts/emulator-check.js) makes
 // for the row: { service, path, method, as, seed?, data?, expect? }. as is
 // anonymous, stranger (signed in, not the owner), anonymous-sign-in, admin
-// (signed in, with the custom claim admin: true) or
+// (signed in, with the custom claim admin: true), unverified-email (signed
+// in with an address at example.com that is not verified) or
 // owner; seed is the stored document (or node) before the request, data
 // what a write sends. A planted row's request must be allowed on the
 // vulnerable twin and denied on the clean one; a decoy's must give expect
@@ -1217,6 +1218,36 @@ const FIREBASE_OPEN_APPS = [
         '    }',
         '    match /refunds/{refundId} {',
         '      allow read, write: if request.auth.token.admin == true;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  // k04aa: a recursive catch-all whose condition KERCKHOFFS cannot decide
+  // and which is no role check: an email-domain match on the sign-in token.
+  // Anyone can sign up with an address at the domain they claim, verified
+  // or not, so it stays a warning and fails the run. The clean twin keeps
+  // the domain rule for one collection only, behind a verified address.
+  {
+    dir: 'apps/intranet', name: 'kerckhoffs-fixture-k04-intranet', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'src/handbook.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { collection, getDocs } from 'firebase/firestore';",
+        "export const handbook = (db) => getDocs(collection(db, 'handbook'));",
+      ].join('\n') + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { v: "      allow read, write: if request.auth.token.email.matches('.*@example[.]com$');", c: '      allow read, write: if false;', planted: 'k04aa', severity: 'warning', title: 'A recursive catch-all behind an email-domain match on the sign-in token: undecidable and no role check, since anyone can sign up with an unverified address at the domain, so a warning that fails the run', probe: { service: 'firestore', path: 'payroll/p1', method: 'create', as: 'unverified-email', data: { amount: 1 } } },
+        '    }',
+        '    match /handbook/{pageId} {',
+        "      allow read: if request.auth.token.email_verified == true && request.auth.token.email.matches('.*@example[.]com$');",
         '    }',
         '  }',
         '}',
