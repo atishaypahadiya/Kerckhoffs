@@ -66,7 +66,13 @@ writeFileSync(join(partial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 
   const rep = json(at);
   ok('<dir> that does not exist: refused, exit 2, and the refusal is written', r.status === 2 && rep?.status === 'refused' && rep.findings.length === 0 && !rep.reason.includes(ROOT), `exit ${r.status}`);
 }
-for (const [label, args] of [['no arguments', []], ['--out with no file', [clean, '--out']], ['--out alone', ['--out', join(OUT, 'x.json')]]]) {
+{
+  const r = cli('--version');
+  const sha = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+  ok('--version: the version and this checkout\'s commit, exit 0', r.status === 0 && r.stdout.startsWith(`kerckhoffs ${version} ${sha}`) && /^kerckhoffs \S+ [0-9a-f]{40}( \(uncommitted changes\))?\n$/.test(r.stdout), r.stdout.trim());
+}
+for (const [label, args] of [['no arguments', []], ['--out with no file', [clean, '--out']], ['--out alone', ['--out', join(OUT, 'x.json')]], ['--version with a directory', ['--version', clean, '--out', join(OUT, 'x.json')]]]) {
   const r = cli(...args);
   ok(`bad usage (${label}): exit 64 and the usage line, nothing written`, r.status === 64 && /^usage: /.test(r.stderr) && !existsSync(join(OUT, 'x.json')), `exit ${r.status}`);
 }

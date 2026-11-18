@@ -3,9 +3,11 @@
 // one report/1.
 //
 // Usage: node bin/kerckhoffs.js <dir> [--out <file>]
+//        node bin/kerckhoffs.js --version
 //   The report goes to <file>, or dist/reports/<dir name>/report.json. The
-//   flag may come before or after <dir>. Every form is run by
-//   scripts/cli-test.js.
+//   flag may come before or after <dir>. --version prints the version and
+//   the commit of this checkout. Every form is run by scripts/cli-test.js;
+//   the whole contract is docs/CONTRACT.md.
 // Scope: kerckhoffs.config.json at <dir> may exclude paths that are not part
 //   of the app, such as test fixtures and generated output:
 //     { "exclude": ["fixtures/", "dist/"] }
@@ -22,6 +24,7 @@
 import { readFileSync, statSync, realpathSync } from 'node:fs';
 import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
@@ -90,13 +93,31 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
   }
 }
 
+// The commit of this checkout, from git, and whether tracked files differ
+// from it: 'kerckhoffs 0.0.1 <sha>', with ' (uncommitted changes)' after it
+// when they do, or 'commit unknown' outside a git checkout. Only --version
+// runs git; a scan never starts a process.
+export function versionLine() {
+  const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  let commit = 'commit unknown';
+  try {
+    const sha = git('rev-parse', '--verify', 'HEAD');
+    commit = git('status', '--porcelain', '--untracked-files=no') ? `${sha} (uncommitted changes)` : sha;
+  } catch { /* not a git checkout, or no git */ }
+  return `${SPECIALIST} ${VERSION} ${commit}`;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === '--version') {
+    console.log(versionLine());
+    process.exit(0);
+  }
   const outAt = args.indexOf('--out');
   const out = outAt >= 0 ? args[outAt + 1] : null;
   const dir = args.find((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1));
-  if (!dir || (outAt >= 0 && !out)) {
-    console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>]');
+  if (!dir || (outAt >= 0 && !out) || args.includes('--version')) {
+    console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] | --version');
     process.exit(64);
   }
   const r = scan(dir);
