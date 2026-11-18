@@ -1288,6 +1288,37 @@ const FIREBASE_PERMISSIVE_APPS = [
       ],
     },
   },
+  // k04p: a brief path nested below the owner wildcard, and a grant on a
+  // parent node above that wildcard. In the Realtime Database a grant
+  // reaches everything below it, so the owner-only entries are writable by
+  // any signed-in user; the rule at fault does not name the owner at all.
+  {
+    dir: 'apps/journal', name: 'kerckhoffs-fixture-k04-journal', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['database']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, database: {
+        journals: { access: 'signed-in', reason: 'Any signed-in user may see which journals exist.' },
+        'journals/$uid/entries/$entryId': { access: 'owner', owner: '$uid' },
+      } }, null, 2) + '\n',
+      'database.rules.json': [
+        '{',
+        '  "rules": {',
+        '    "journals": {',
+        { v: '      ".write": "auth != null",', c: '      ".write": false,', planted: 'k04p', title: 'A write grant on journals, above the owner wildcard of the nested path journals/$uid/entries/$entryId, reaches every entry: any signed-in user writes another user\'s journal', probe: { service: 'database', path: 'journals/alice/entries/e1', method: 'write', as: 'stranger', seed: { text: 'Dear diary' }, data: { text: 'Overwritten' } } },
+        '      "$uid": {',
+        '        "entries": {',
+        '          "$entryId": {',
+        '            ".read": "auth != null && auth.uid === $uid",',
+        '            ".write": "auth != null && auth.uid === $uid"',
+        '          }',
+        '        }',
+        '      }',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
 ];
 
 // The checks with fixtures, in PLAN.md order. Each names the table that

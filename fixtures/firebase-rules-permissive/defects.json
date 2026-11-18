@@ -139,6 +139,29 @@
           "clean": "allow"
         }
       }
+    },
+    {
+      "id": "k04p",
+      "check": "firebase-rules-permissive",
+      "title": "A write grant on journals, above the owner wildcard of the nested path journals/$uid/entries/$entryId, reaches every entry: any signed-in user writes another user's journal",
+      "severity": "error",
+      "where": {
+        "file": "apps/journal/database.rules.json",
+        "line": 4
+      },
+      "probe": {
+        "project": "apps/journal",
+        "service": "database",
+        "path": "journals/alice/entries/e1",
+        "method": "write",
+        "as": "stranger",
+        "seed": {
+          "text": "Dear diary"
+        },
+        "data": {
+          "text": "Overwritten"
+        }
+      }
     }
   ],
   "decoys": [

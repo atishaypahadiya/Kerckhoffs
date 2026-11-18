@@ -207,12 +207,19 @@ function permissive(p, rs, key, segs, entry, group, breaches) {
 // ---- Fixes ----
 
 // The rules' own name for the brief's owner wildcard (wildcard names may
-// differ between the two).
-function ruleVariable(st, segs, entry) {
+// differ between the two), and whether st's own path binds it. A rule
+// higher up than the wildcard (a Realtime Database grant on a parent node,
+// or a recursive wildcard that swallows the segment) does not: the name is
+// then taken from a rule that does, else the brief's.
+function ownerBinding(rs, st, segs, entry) {
   const { variable } = ownerOf(entry);
   const i = segs.findIndex((s) => s.kind === 'var' && s.name === variable);
-  return i >= 0 ? st.rel[i].name : variable;
+  if (i < 0) return { name: variable, here: true };
+  const binds = (rel) => rel?.length > i && rel[i].kind === 'var' && samePattern(rel.slice(0, i + 1), segs.slice(0, i + 1));
+  if (binds(st.rel)) return { name: st.rel[i].name, here: true };
+  return { name: rs.statements.find((x) => binds(x.rel))?.rel[i].name ?? variable, here: false };
 }
+const ruleVariable = (rs, st, segs, entry) => ownerBinding(rs, st, segs, entry).name;
 
 // The condition the brief asks for, for one method, or null when it asks
 // for nothing (the method is not judged).
@@ -233,7 +240,13 @@ function fixSentence(rs, entry, culprits, segs) {
   if (field) return rs.service === 'database'
     ? `compare data.child('${field}').val() and newData.child('${field}').val() with auth.uid`
     : `compare resource.data.${field} with request.auth.uid, and for create and update request.resource.data.${field} too`;
-  return `scope it to the owner: ${scopedCond(rs, entry, 'get', ruleVariable(culprits[0], segs, entry))}`;
+  const { name, here } = ownerBinding(rs, culprits[0], segs, entry);
+  const cond = scopedCond(rs, entry, 'get', name);
+  if (here) return `scope it to the owner: ${cond}`;
+  const at = relText(rs, segs.slice(0, segs.findIndex((s) => s.kind === 'var' && s.name === ownerOf(entry).variable) + 1)).replace(/^\//, '');
+  return rs.service === 'database'
+    ? `move it down to ${at}, where the owner's id is in the path, as ${JSON.stringify(cond)}, and set it to false where it is`
+    : `write a rule for ${at} scoped to the owner, ${cond}, and narrow or remove this one`;
 }
 
 // Methods in the order the rules list them, shortened to read and write
@@ -249,7 +262,7 @@ function methodNames(methods) {
 // One rule rewritten: each method it gets wrong takes the brief's condition,
 // the others keep theirs.
 function rewrite(rs, st, entry, segs, wrong) {
-  const name = ruleVariable(st, segs, entry);
+  const name = ruleVariable(rs, st, segs, entry);
   if (rs.service === 'database') {
     const cond = scopedCond(rs, entry, st.methods[0], name);
     return { file: rs.file, line: st.valueLine, column: st.valueColumn, length: st.end - st.start, replace: cond === 'false' ? 'false' : JSON.stringify(cond) };
