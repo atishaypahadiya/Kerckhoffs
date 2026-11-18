@@ -199,6 +199,11 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('rules: a syntax error names the line and column and quotes nothing', e instanceof RulesSyntax && /^line 1, column [0-9]+: expected an expression$/.test(e.message) && !e.message.includes('sk_test_'), e?.message);
   ok('rules: an unknown method is an error', syntax('service cloud.firestore { match /a { allow peek: if true; } }') instanceof RulesSyntax);
   ok('rules: a path literal with $(...) parts is read', parseExpr('get(/databases/$(database)/documents/users/$(request.auth.uid)).data.admin == true').t === 'bin');
+  {
+    const lit = parseExpr('firestore.exists(/databases/(default)/documents/teams/$(teamId))').args[0];
+    ok('rules: a database named in parentheses, /databases/(default)/..., is a literal path segment', lit.t === 'path' && lit.parts[1] === '(default)' && typeof lit.parts[3] === 'string');
+    ok('rules: an unclosed or empty parenthesised segment is still a syntax error', syntax('service firebase.storage { match /b { allow read: if firestore.exists(/databases/(default/documents/a); } }') instanceof RulesSyntax && syntax('service firebase.storage { match /b { allow read: if firestore.exists(/databases/()/documents/a); } }') instanceof RulesSyntax);
+  }
   ok('rules: === and /regex/ are read in Realtime Database rules only', parseExpr("auth.uid === $uid && auth.token.email.matches(/.*@example[.]com$/)", { mode: 'database' }).t === 'bin' && syntax('service cloud.firestore { match /a { allow read: if a === b; } }') instanceof RulesSyntax);
   const json = '{\n  // a comment\n  "rules": { /* another */ ".read": "auth != null" }\n}\n';
   const stripped = stripComments(json);
@@ -222,6 +227,7 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('eval: a fixed field of the new data is not', v('request.resource.data.owner == request.auth.uid', { method: 'create', existing: null, fixed: new Map([['owner', OWNER]]) }) === 'deny');
   ok('eval: two tests of one written field must agree', v("request.resource.data.owner == request.auth.uid && request.resource.data.owner == 'someone else'", { method: 'update' }) === 'deny');
   ok('eval: another document is unknown, and says why', decide(cond('get(/databases/$(database)/documents/a/b).data.x == 1'), probe()).why === 'it reads another document (get())');
+  ok('eval: Storage reading Firestore is another document, and says why', decide(cond('firestore.exists(/databases/(default)/documents/teams/$(id))'), probe()).why === 'it reads a Firestore document (firestore.exists())');
   ok('eval: the stored document\'s other fields are unknown', v('resource.data.visibility == "public"') === 'unknown');
   ok('eval: ANY stored document: some document lets its owner through', v('request.auth.uid == resource.data.owner', { existing: ANY }) === 'allow');
   ok('eval: test mode is open before its date and closed after', v('request.time < timestamp.date(2099, 1, 1)', { caller: 'anonymous' }) === 'allow' && v('request.time < timestamp.date(2020, 1, 1)', { caller: 'anonymous' }) === 'deny');

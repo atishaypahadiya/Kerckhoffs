@@ -281,11 +281,28 @@
       }
     },
     {
+      "id": "x04-11",
+      "title": "Storage rules that read a Firestore document through the (default) database path: the file is read, and team membership is not open",
+      "where": {
+        "file": "apps/shop/storage.rules",
+        "line": 9
+      },
+      "probe": {
+        "project": "apps/shop",
+        "service": "storage",
+        "path": "teams/t1/plan.pdf",
+        "method": "get",
+        "as": "stranger",
+        "seed": {},
+        "expect": "deny"
+      }
+    },
+    {
       "id": "x04-09",
       "title": "Storage read by anyone under a path the brief declares public-read",
       "where": {
         "file": "apps/shop/storage.rules",
-        "line": 9
+        "line": 12
       },
       "probe": {
         "project": "apps/shop",
