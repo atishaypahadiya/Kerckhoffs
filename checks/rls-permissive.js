@@ -35,7 +35,8 @@ import { briefFor, BRIEF } from '../lib/brief.js';
 import { render } from '../lib/sql.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { checked, who } from './rls-disabled.js';
+import { who } from './rls-disabled.js';
+import { checked } from '../lib/extension.js';
 import { scoped, policyFix } from '../lib/fix.js';
 
 export const CHECK = 'rls-permissive';

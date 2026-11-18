@@ -43,7 +43,7 @@ import { decide, OWNER, CALLER, ANY } from '../lib/firebase-eval.js';
 import { briefFor, BRIEF } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { checked } from './rls-disabled.js';
+import { checked } from '../lib/extension.js';
 import { NOUN, verbs, and, locOf } from './firebase-open-rules.js';
 
 export const CHECK = 'firebase-rules-permissive';

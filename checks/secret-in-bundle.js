@@ -25,23 +25,16 @@ import { within, isEnvFile, read as readEnv } from '../lib/env.js';
 import { projectFiles, references, occurrences, envReads, uniqueLines } from '../lib/refs.js';
 import { perFile, unread } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { validate } from '../core/schema.js';
+import { checked } from '../lib/extension.js';
 
 export const CHECK = 'secret-in-bundle';
 export const SOURCES_CHECK = 'source-map-sources';
 export const CHECKS = [CHECK, SOURCES_CHECK];
-const extensionSchema = JSON.parse(readFileSync(new URL('../schema/finding-kerckhoffs.schema.json', import.meta.url), 'utf8'));
 
 const describe = (k) => `${k.issuer === 'stripe' ? 'Stripe' : k.issuer === 'supabase' ? 'Supabase' : k.issuer} ${k.kind} (${k.role ? 'by its role claim' : `${k.prefix}…`}, ${k.length} characters)`;
 
 const SECRET_BASE = { strength: 'MUST', cwe: ['CWE-798', 'CWE-540'], top10: ['A07:2025', 'A01:2025'], asvs: ['v5.0.0-13.3.1'] };
 const SOURCES_BASE = { strength: 'SHOULD', cwe: ['CWE-489'], top10: ['A02:2025'], asvs: ['v5.0.0-13.4.2'] };
-
-function checked(extension, what) {
-  const errors = validate(extensionSchema, extension);
-  if (errors.length) throw new Error(`kerckhoffs extension for ${what}: ${errors.join('; ')}`);
-  return extension;
-}
 
 export function run(root) {
   const findings = [];

@@ -32,7 +32,7 @@ import { COMMANDS } from '../lib/policy.js';
 import { briefFor } from '../lib/brief.js';
 import { perFile, unread } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { checked } from './rls-disabled.js';
+import { checked } from '../lib/extension.js';
 import { verdict } from './rls-permissive.js';
 import { enableFix, policyFix } from '../lib/fix.js';
 

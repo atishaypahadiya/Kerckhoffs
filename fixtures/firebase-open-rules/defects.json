@@ -391,6 +391,42 @@
         },
         "expect": "allow"
       }
+    },
+    {
+      "id": "x04-12",
+      "title": "An allow directly in match /databases/{database}/documents: the root is not a document, so it grants nothing",
+      "where": {
+        "file": "apps/field notes/security rules/firestore.rules",
+        "line": 5
+      },
+      "probe": {
+        "project": "apps/field notes",
+        "service": "firestore",
+        "path": "notes/alice",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "text": "field note"
+        },
+        "expect": "deny"
+      }
+    },
+    {
+      "id": "x04-13",
+      "title": "An allow directly in match /b/{bucket}/o: the bucket root is not a file, so it grants nothing",
+      "where": {
+        "file": "apps/field notes/security rules/storage.rules",
+        "line": 5
+      },
+      "probe": {
+        "project": "apps/field notes",
+        "service": "storage",
+        "path": "sketches/alice/map.png",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {},
+        "expect": "deny"
+      }
     }
   ]
 }

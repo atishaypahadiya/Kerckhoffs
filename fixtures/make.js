@@ -1178,6 +1178,46 @@ const FIREBASE_OPEN_APPS = [
       ],
     },
   },
+  // x04-12 and x04-13: an allow written directly in the documents root and
+  // the bucket root. No request names either path (every document and file
+  // sits below it), so neither grants anything. The project's directory and
+  // its rules folder have spaces in their names, and it has a brief.
+  {
+    dir: 'apps/field notes', name: 'kerckhoffs-fixture-k04-field-notes', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': JSON.stringify({ firestore: { rules: 'security rules/firestore.rules' }, storage: { rules: 'security rules/storage.rules' } }, null, 2) + '\n',
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        'notes/{userId}': { access: 'owner', owner: '{userId}' },
+      }, storage: {
+        'sketches/{userId}/{fileName}': { access: 'owner', owner: '{userId}' },
+      } }, null, 2) + '\n',
+      'src/notes.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const note = (db, uid) => getDoc(doc(db, 'notes', uid));\n",
+      'security rules/firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        { line: '    allow read, write: if true;', decoy: 'x04-12', title: 'An allow directly in match /databases/{database}/documents: the root is not a document, so it grants nothing', probe: { service: 'firestore', path: 'notes/alice', method: 'get', as: 'anonymous', seed: { text: 'field note' }, expect: 'deny' } },
+        '    match /notes/{userId} {',
+        '      allow read, write: if request.auth != null && request.auth.uid == userId;',
+        '    }',
+        '  }',
+        '}',
+      ],
+      'security rules/storage.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service firebase.storage {',
+        '  match /b/{bucket}/o {',
+        { line: '    allow read, write: if true;', decoy: 'x04-13', title: 'An allow directly in match /b/{bucket}/o: the bucket root is not a file, so it grants nothing', probe: { service: 'storage', path: 'sketches/alice/map.png', method: 'get', as: 'anonymous', seed: {}, expect: 'deny' } },
+        '    match /sketches/{userId}/{fileName} {',
+        '      allow read, write: if request.auth != null && request.auth.uid == userId;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
 ];
 
 const FIREBASE_PERMISSIVE_APPS = [

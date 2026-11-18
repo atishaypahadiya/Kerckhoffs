@@ -15,23 +15,15 @@
 // Static reading has the limits of lib/migrations.js; what it cannot follow
 // is a gap, and the report is then partial.
 
-import { readFileSync } from 'node:fs';
 import { projects } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { validate } from '../core/schema.js';
+import { checked } from '../lib/extension.js';
 import { enableFix } from '../lib/fix.js';
 
 export const CHECK = 'rls-disabled';
-const extensionSchema = JSON.parse(readFileSync(new URL('../schema/finding-kerckhoffs.schema.json', import.meta.url), 'utf8'));
 const ROLES = ['anon', 'authenticated'];
-
-export function checked(extension, what) {
-  const errors = validate(extensionSchema, extension);
-  if (errors.length) throw new Error(`kerckhoffs extension for ${what}: ${errors.join('; ')}`);
-  return extension;
-}
 
 const endpoint = (t) => (t.schema === 'public' ? `/rest/v1/${t.name}` : `/rest/v1/${t.name} (with the Accept-Profile: ${t.schema} header)`);
 

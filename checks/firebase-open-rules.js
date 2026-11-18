@@ -19,7 +19,9 @@
 // (reads), or signed-in or signed-in-read (for the last two kinds).
 // A Realtime Database grant also overrides every narrower rule below it,
 // and the finding names them. A test-mode rule whose date has passed denies
-// every client: it is a note, not a finding.
+// every client: it is a note, not a finding. So is an allow written directly
+// in match /databases/{database}/documents or /b/{bucket}/o: no request names
+// the root itself, so it grants nothing.
 //
 // A Cloud Firestore recursive catch-all (match /{document=**} at the root)
 // is reported whatever the brief declares, never dropped: a warning when it
@@ -42,7 +44,7 @@ import { briefFor } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { references, projectOf, uniqueLines } from '../lib/refs.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { checked } from './rls-disabled.js';
+import { checked } from '../lib/extension.js';
 
 export const CHECK = 'firebase-open-rules';
 
