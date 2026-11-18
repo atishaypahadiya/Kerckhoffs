@@ -1054,6 +1054,71 @@ const FIREBASE_OPEN_APPS = [
       ],
     },
   },
+  // k04n and k04o: Cloud Firestore recursive catch-alls the brief declares
+  // open on purpose. Reported whatever the brief says, never dropped:
+  // Firestore combines rules by OR, so the catch-all overrides the narrower
+  // rules beneath it and covers collections added later. Each probe is a
+  // request to a collection with no rule of its own.
+  {
+    dir: 'apps/helpdesk', name: 'kerckhoffs-fixture-k04-helpdesk', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        '{document=**}': { access: 'signed-in', reason: 'Only support staff have accounts, and every agent works every ticket.' },
+        'tickets/{ticketId}': { access: 'signed-in', reason: 'Every agent works every ticket.' },
+      } }, null, 2) + '\n',
+      'src/tickets.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { collection, addDoc, getDocs } from 'firebase/firestore';",
+        "export const openTickets = (db) => getDocs(collection(db, 'tickets'));",
+        "export const fileTicket = (db, subject) => addDoc(collection(db, 'tickets'), { subject, state: 'open' });",
+      ].join('\n') + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { v: '      allow read, write: if request.auth != null;', c: '      allow read, write: if false;', planted: 'k04n', severity: 'warning', title: 'A recursive catch-all granting reads and writes to any signed-in user, which the brief declares signed-in on purpose: it still overrides every narrower rule and opens every collection added later', probe: { service: 'firestore', path: 'payroll/p1', method: 'create', as: 'stranger', data: { amount: 1 } } },
+        '    }',
+        '    match /tickets/{ticketId} {',
+        '      allow read, write: if request.auth != null;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  {
+    dir: 'apps/open-data', name: 'kerckhoffs-fixture-k04-open-data', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        '{document=**}': { access: 'public-read', reason: 'The datasets are published under an open licence.' },
+        'datasets/{datasetId}': { access: 'public-read', reason: 'Published under an open licence.' },
+      } }, null, 2) + '\n',
+      'src/catalogue.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { collection, getDocs } from 'firebase/firestore';",
+        "export const datasets = (db) => getDocs(collection(db, 'datasets'));",
+      ].join('\n') + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /{document=**} {',
+        { v: '      allow read: if true;', c: '      allow read: if false;', planted: 'k04o', severity: 'info', title: 'A recursive catch-all granting reads only, which the brief declares public-read on purpose: every collection added later is readable by anyone too', probe: { service: 'firestore', path: 'embargoed/e1', method: 'get', as: 'anonymous', seed: { figure: 42 } } },
+        '    }',
+        '    match /datasets/{datasetId} {',
+        '      allow read: if true;',
+        '      allow write: if false;',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
   {
     dir: 'apps/expired', name: 'kerckhoffs-fixture-k04-expired', deps: FIREBASE_DEPS,
     files: {

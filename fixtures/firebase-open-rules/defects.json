@@ -144,6 +144,46 @@
           "items": "mug"
         }
       }
+    },
+    {
+      "id": "k04n",
+      "check": "firebase-open-rules",
+      "title": "A recursive catch-all granting reads and writes to any signed-in user, which the brief declares signed-in on purpose: it still overrides every narrower rule and opens every collection added later",
+      "severity": "warning",
+      "where": {
+        "file": "apps/helpdesk/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/helpdesk",
+        "service": "firestore",
+        "path": "payroll/p1",
+        "method": "create",
+        "as": "stranger",
+        "data": {
+          "amount": 1
+        }
+      }
+    },
+    {
+      "id": "k04o",
+      "check": "firebase-open-rules",
+      "title": "A recursive catch-all granting reads only, which the brief declares public-read on purpose: every collection added later is readable by anyone too",
+      "severity": "info",
+      "where": {
+        "file": "apps/open-data/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/open-data",
+        "service": "firestore",
+        "path": "embargoed/e1",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "figure": 42
+        }
+      }
     }
   ],
   "decoys": [

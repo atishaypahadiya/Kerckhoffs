@@ -21,6 +21,15 @@
 // and the finding names them. A test-mode rule whose date has passed denies
 // every client: it is a note, not a finding.
 //
+// A Cloud Firestore recursive catch-all (match /{document=**} at the root)
+// is reported whatever the brief declares, never dropped: a warning when it
+// grants a write (create, update or delete), info when it grants only
+// reads, with the brief's access and reason for the path attached. Rules
+// combine by OR, so it overrides every narrower rule beneath it and covers
+// collections added later, which no brief can declare. Methods already
+// reported above as open are not reported again (lib/firebase.js,
+// catchAllGrants).
+//
 // The fix is guided: rules take judgement about what each caller needs,
 // and a rule that denies everything breaks the app. It lists the grant, the
 // narrower rules it overrides, and every place in the project that names
@@ -28,7 +37,7 @@
 // the app reads and writes.
 
 import { posix } from 'node:path';
-import { readProjects, openGrants, relText, anonymousSentence, anonymousState, declared, keySegments } from '../lib/firebase.js';
+import { readProjects, openGrants, catchAllGrants, relText, anonymousSentence, anonymousState, declared, keySegments } from '../lib/firebase.js';
 import { briefFor } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { references, projectOf, uniqueLines } from '../lib/refs.js';
@@ -67,6 +76,7 @@ export function run(root, { started = new Date() } = {}) {
       const { open, notes: expired } = openGrants(rs, p.brief, now);
       notes.push(...expired);
       for (const o of open) findings.push(openFinding(root, p, rs, o));
+      for (const g of catchAllGrants(rs, p.brief, now, open)) findings.push(catchAllFinding(root, p, rs, g));
     });
   }
   const read = projects.map((p) => ({ firebase: p.dir, config: p.config, brief: p.briefFile, rules: p.rulesets.map((rs) => ({ service: rs.service, file: rs.file, statements: rs.statements.length })) }));
@@ -125,6 +135,57 @@ function openFinding(root, p, rs, o) {
         locations,
         ...(symbols.length ? { symbols } : {}),
         note: `${fixNote} The locations are the grant${overrides.length ? ', the rules it overrides' : ''} and every place in the project that names ${symbols.length ? and(symbols) : 'what it covers'}, so the new rules can be written against what the app reads and writes.`,
+      },
+    }, `${rs.file}:${st.line}`),
+  });
+}
+
+export const CATCH_ALL_WHY = 'Firestore rules combine by OR, so a recursive catch-all overrides every narrower rule beneath it and also covers collections added later.';
+
+function catchAllFinding(root, p, rs, g) {
+  const { st, methods, callers, write, entry } = g;
+  const path = relText(rs, st.rel);
+  // The brief's word for the path, its reason quoted; no second full stop
+  // after a reason that ends in one.
+  const said = entry ? `${entry.reason ? `: "${entry.reason}"` : ''}${entry.note ? ` (${entry.note})` : ''}` : '';
+  const declaredAs = entry
+    ? `The brief declares it ${entry.access}${said}${!entry.note && /[.!?]$/.test(entry.reason ?? '') ? '' : '.'}`
+    : `The brief${p.briefFile ? '' : ', which this project does not have,'} does not declare it.`;
+  const fixNote = write
+    ? 'Replace it with a rule for each collection the app uses, each granting only what that collection needs and to whom, so a collection added later stays closed until it gets its own rule.'
+    : 'Grant reads collection by collection instead, so a collection added later is not readable until it is meant to be.';
+  const message = [`${rs.file}:${st.line}: \`${st.text}\` is a recursive catch-all over every document in ${SERVICE.firestore} and grants ${verbs(methods)}.`, CATCH_ALL_WHY, declaredAs, fixNote].join(' ');
+  const symbols = collections(rs, st, p.brief);
+  const proj = projectOf(root, rs.file) ?? posix.dirname(rs.file);
+  const locations = uniqueLines([{ ...locOf(rs, st), column: st.column }, ...references(root, proj === '.' ? '' : proj, symbols)]);
+  return finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: write ? 'warning' : 'info',
+    fingerprint: fingerprint(CHECK, rs.file, path, 'catch-all', methods.join(',')),
+    message,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['AUZ-07'],
+    where: { locations: [locOf(rs, st)], resources: [{ kind: 'firebase-rules', name: `${rs.service}:${path}` }] },
+    extension: checked({
+      strength: 'MUST',
+      cwe: ['CWE-862'],
+      top10: ['A01:2025'],
+      asvs: ['v5.0.0-8.2.2'],
+      firebase: p.dir,
+      service: rs.service,
+      rulesFile: rs.file,
+      path,
+      access: entry?.access ?? 'undeclared',
+      methods,
+      callers,
+      anonymousAuth: anonymousState(p.brief),
+      fix: {
+        kind: 'guided',
+        locations,
+        ...(symbols.length ? { symbols } : {}),
+        note: `${fixNote} The locations are the catch-all and every place in the project that names ${symbols.length ? and(symbols) : 'what it covers'}, so the new rules can be written against what the app reads and writes.`,
       },
     }, `${rs.file}:${st.line}`),
   });

@@ -420,7 +420,16 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
 {
   const d = copy(FO, 'catch-all-declared');
   writeFileSync(join(d, 'apps/internal/kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "{document=**}": { "access": "signed-in", "reason": "An internal tool: every signed-in employee reads and writes everything." } } }\n');
-  ok('brief: a catch-all for any signed-in user, declared signed-in, is not reported', !fps(scan(d, { only: [FO] })).some((x) => x.startsWith(`${FO}|apps/internal/`)));
+  const fs = scan(d, { only: [FO] }).findings.filter((x) => x.fingerprint.startsWith(`${FO}|apps/internal/`));
+  ok('brief: a catch-all for any signed-in user, declared signed-in, is not an error', !fs.some((x) => x.severity === 'error'), fs.map((x) => x.severity).join());
+  const w = fs.find((x) => x.fingerprint.includes('|catch-all|'));
+  ok('brief: the same catch-all is still a warning (it grants writes), with the brief\'s reason', fs.length === 1 && w?.severity === 'warning' && w.message.includes('every signed-in employee reads and writes everything') && w.message.includes('overrides every narrower rule beneath it') && w.kerckhoffs.access === 'signed-in', w?.message);
+  edit(join(d, 'apps/internal/firestore.rules'), 'allow read, write: if request.auth != null;', 'allow read: if true;');
+  writeFileSync(join(d, 'apps/internal/kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "{document=**}": { "access": "public-read", "reason": "Everything here is published." } } }\n');
+  const rs = scan(d, { only: [FO] }).findings.filter((x) => x.fingerprint.startsWith(`${FO}|apps/internal/`));
+  ok('brief: a read-only catch-all declared public-read is info, with the brief\'s reason, never dropped', rs.length === 1 && rs[0].severity === 'info' && rs[0].message.includes('Everything here is published.') && rs[0].kerckhoffs.methods.join() === 'get,list', rs.map((x) => `${x.severity} ${x.kerckhoffs.methods}`).join('; '));
+  edit(join(d, 'apps/internal/firestore.rules'), 'allow read: if true;', 'allow read, write: if false;');
+  ok('brief: a catch-all that grants nothing (if false) is not reported', !fps(scan(d, { only: [FO] })).some((x) => x.startsWith(`${FO}|apps/internal/`)));
 }
 {
   const d = copy(FO, 'unknown-not-open');
