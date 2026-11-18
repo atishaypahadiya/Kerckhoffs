@@ -9,6 +9,18 @@
   "properties": {
     "$schema": { "type": "string" },
     "brief": { "enum": [1], "description": "The format's version." },
+    "supabase": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Supabase: where the project's migrations are, when they are not in supabase/migrations.",
+      "properties": {
+        "migrations": {
+          "type": "string",
+          "pattern": "^(?!\\.\\.?(?:/|$))[A-Za-z0-9_.-]+(?:/(?!\\.\\.?(?:/|$))[A-Za-z0-9_.-]+)*$",
+          "description": "A directory, relative to this brief, holding the SQL migrations a tool other than the Supabase CLI applies to the Supabase database (as migrations/ or db/migrations). Every .sql file directly in it is read, in byte order of names; the Supabase defaults are assumed for exposed schemas and sign-ups. No . or .. segments: the directory is at or below the brief."
+        }
+      }
+    },
     "tables": {
       "type": "object",
       "description": "Keyed by schema-qualified table name, as public.orders.",

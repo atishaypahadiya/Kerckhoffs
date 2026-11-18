@@ -689,6 +689,39 @@ const RLS_DISABLED_APPS = [{
       { line: 'create table public.scratch (id int);', decoy: 'x01-10', title: 'A table in a file the Supabase CLI does not apply', probe: { service: 'postgrest', path: 'public.scratch', method: 'select', as: 'anonymous', expect: 'deny' } },
     ],
   },
+}, {
+  // A service whose migrations another tool applies, from db/migrations/;
+  // its brief says where they are (supabase.migrations).
+  dir: 'services/billing',
+  files: {
+    'kerckhoffs.brief.json': [
+      '{',
+      '  "brief": 1,',
+      '  "supabase": { "migrations": "db/migrations" }',
+      '}',
+    ],
+    'db/migrations/001_payouts.sql': [
+      SQL_HEADER,
+      { line: 'create table public.payouts (', planted: 'k01d', title: 'payouts has row-level security off, in a migrations directory the brief names (supabase.migrations)', probe: { service: 'postgrest', path: 'public.payouts', method: 'select', as: 'anonymous', migrations: 'db/migrations', seed: { user_id: 'alice', amount_cents: 2500 } } },
+      '  id bigint generated always as identity primary key,',
+      '  user_id uuid not null references auth.users (id),',
+      '  amount_cents integer not null',
+      ');',
+      { v: '-- payouts: row-level security comes with the admin screen', c: 'alter table public.payouts enable row level security;', fixes: 'k01d' },
+    ],
+    'db/migrations/002_ledger.sql': [
+      SQL_HEADER,
+      { line: 'create table public.ledger_entries (', decoy: 'x01-11', title: 'A table with row-level security on, in a migrations directory the brief names', probe: { service: 'postgrest', path: 'public.ledger_entries', method: 'select', as: 'anonymous', migrations: 'db/migrations', seed: { memo: 'opening balance' }, expect: 'deny' } },
+      '  id bigint generated always as identity primary key,',
+      '  memo text not null',
+      ');',
+      'alter table public.ledger_entries enable row level security;',
+    ],
+    'db/seeds/dev.sql': [
+      '-- Development seed, run by hand; not in the migrations directory.',
+      { line: 'create table public.dev_scratch (id int);', decoy: 'x01-12', title: 'A table in a SQL file beside, not in, the migrations directory the brief names', probe: { service: 'postgrest', path: 'public.dev_scratch', method: 'select', as: 'anonymous', migrations: 'db/migrations', expect: 'deny' } },
+    ],
+  },
 }];
 
 // rls-permissive (k02, k03) and brief-missing: one Supabase project and its

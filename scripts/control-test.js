@@ -217,14 +217,35 @@ const MIG = 'supabase/migrations';
 {
   const d = copy(R, 'enable-after');
   writeFileSync(join(d, MIG, '20260106000000_fix.sql'), 'alter table public.orders enable row level security;\nalter table public.coupons enable row level security;\nalter table public.invoices enable row level security;\n');
+  // The billing service's migrations, in the directory its brief names.
+  writeFileSync(join(d, 'services/billing/db/migrations/003_fix.sql'), 'alter table public.payouts enable row level security;\n');
   const r = scan(d, { only: [R] });
   ok('state: enabling every table in a later migration leaves nothing to report', r.status === 'complete' && r.findings.length === 0, `${r.findings.length} findings`);
+}
+{
+  // supabase.migrations in a brief: outside the brief's directory, or a
+  // directory that is not there, is a gap; naming the CLI's own directory
+  // reads it once.
+  const brief = (d, path) => writeFileSync(join(d, 'services/billing/kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { migrations: path } }));
+  const up = copy(R, 'migrations-path-up');
+  brief(up, '../../supabase/migrations');
+  const ru = scan(up, { only: [R] });
+  ok('migrations path: a .. path is not followed and makes the report partial', ru.status === 'partial' && /supabase\.migrations is not a directory at or below the brief/.test(ru.reason ?? ''), `status ${ru.status}`);
+  const gone = copy(R, 'migrations-path-missing');
+  brief(gone, 'db/migrate');
+  const rg = scan(gone, { only: [R] });
+  ok('migrations path: a directory that is not there makes the report partial', rg.status === 'partial' && /names services\/billing\/db\/migrate, which is not a directory/.test(rg.reason ?? ''), `status ${rg.status}`);
+  const same = copy(R, 'migrations-path-standard');
+  writeFileSync(join(same, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { migrations: 'supabase/migrations' } }));
+  const base = scan(copy(R, 'migrations-path-none'), { only: [R] }).findings.length;
+  ok('migrations path: naming supabase/migrations reads it once', scan(same, { only: [R] }).findings.length === base, `${base} without the setting`);
 }
 {
   const d = copy(R, 'schemas-without-public');
   const p = join(d, 'supabase/config.toml');
   writeFileSync(p, readFileSync(p, 'utf8').replace('schemas = ["public", "graphql_public"]', 'schemas = ["graphql_public"]'));
-  ok('exposure: public is exposed even when api.schemas leaves it out', scan(d, { only: [R] }).findings.length === 3);
+  // The root project's findings; the billing service has no config.toml.
+  ok('exposure: public is exposed even when api.schemas leaves it out', scan(d, { only: [R] }).findings.filter((f) => f.where.locations[0].file.startsWith('supabase/')).length === 3);
 }
 {
   const d = copy(R, 'private-exposed');

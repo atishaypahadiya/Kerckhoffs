@@ -15,7 +15,9 @@
 //   - extensions in an extensions schema; a storage schema with buckets,
 //     objects and storage.foldername();
 //   - migrations applied as Supabase's CLI applies them: the files in
-//     supabase/migrations named <digits>_<name>.sql, in byte order.
+//     supabase/migrations named <digits>_<name>.sql, in byte order; or, when
+//     the probe names a directory (migrations), every .sql file in it, in
+//     byte order, as another tool would apply them.
 // A request runs as anon (no sign-in) or authenticated (signed in as alice,
 // the owner, or mallory, a stranger) in a transaction that is rolled back.
 // select: allowed when it sees the matching row; insert: when the row goes
@@ -25,7 +27,8 @@
 // probe: { service: 'postgrest', project, path: 'public.orders', method:
 //   select | insert | update | delete, as: anonymous | stranger | owner,
 //   seed?: row for path, or [{ table, row }], match?: { column: value },
-//   data?: { column: value }, claims?: extra JWT claims, expect? }
+//   data?: { column: value }, claims?: extra JWT claims, migrations?: a
+//   directory relative to project, expect? }
 // Values 'alice' and 'mallory' stand for those users' ids.
 
 import { spawnSync } from 'node:child_process';
@@ -87,10 +90,11 @@ insert into auth.users (id, email) values ('${USERS.alice}', 'alice@example.com'
 `;
 
 // The migrations the Supabase CLI applies, in its order.
-export function migrations(projectDir) {
-  const dir = join(projectDir, 'supabase', 'migrations');
+export function migrations(projectDir, custom = null) {
+  const dir = custom ? join(projectDir, custom) : join(projectDir, 'supabase', 'migrations');
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((f) => /^[0-9]+_.*\.sql$/.test(f)).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((f) => join(dir, f));
+  const name = custom ? /\.sql$/ : /^[0-9]+_.*\.sql$/;
+  return readdirSync(dir).filter((f) => name.test(f)).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((f) => join(dir, f));
 }
 
 function psql(container, db, sql) {
@@ -118,7 +122,7 @@ const where = (m) => (Object.keys(m).length ? Object.entries(m).map(([k, v]) => 
 const templates = new Map();
 let made = 0;
 let roles = false;
-function build(container, projectDir) {
+function build(container, projectDir, custom) {
   const name = `t${++made}`;
   let r;
   if (!roles) {
@@ -130,7 +134,7 @@ function build(container, projectDir) {
   if (r.status !== 0) throw new Error(`create database: ${r.err.trim()}`);
   r = psql(container, name, STUB);
   if (r.status !== 0) throw new Error(`auth stub: ${r.err.trim()}`);
-  for (const f of migrations(projectDir)) {
+  for (const f of migrations(projectDir, custom)) {
     r = psql(container, name, readFileSync(f, 'utf8'));
     if (r.status !== 0) throw new Error(`${f.slice(projectDir.length + 1)} did not apply: ${r.err.trim().split('\n')[0]}`);
   }
@@ -138,11 +142,12 @@ function build(container, projectDir) {
   if (r.status !== 0) throw new Error(`template: ${r.err.trim()}`);
   return name;
 }
-export function template(container, projectDir) {
-  if (!templates.has(projectDir)) {
-    try { templates.set(projectDir, { name: build(container, projectDir) }); } catch (e) { templates.set(projectDir, { error: e }); }
+export function template(container, projectDir, custom = null) {
+  const key = `${projectDir}\0${custom ?? ''}`;
+  if (!templates.has(key)) {
+    try { templates.set(key, { name: build(container, projectDir, custom) }); } catch (e) { templates.set(key, { error: e }); }
   }
-  const t = templates.get(projectDir);
+  const t = templates.get(key);
   if (t.error) throw t.error;
   return t.name;
 }
@@ -154,7 +159,7 @@ export function runProbe(container, projectDir, p) {
   const caller = CALLERS[p.as];
   if (!caller) throw new Error(`pg-probe: unknown caller ${p.as}`);
   const db = `p${++probes}`;
-  const tpl = template(container, projectDir);
+  const tpl = template(container, projectDir, p.migrations ?? null);
   let r = psql(container, 'postgres', `create database ${db} template ${tpl};`);
   if (r.status !== 0) throw new Error(`create database: ${r.err.trim()}`);
   try {
