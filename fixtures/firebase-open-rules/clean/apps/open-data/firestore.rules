@@ -6,7 +6,7 @@ service cloud.firestore {
       allow read: if false;
     }
     match /datasets/{datasetId} {
-      allow read: if true;
+      allow read: if resource.data.licence == 'open';
       allow write: if false;
     }
   }

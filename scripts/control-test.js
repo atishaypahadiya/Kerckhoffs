@@ -412,10 +412,17 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
 {
   const d = copy(FO, 'brief-public');
   edit(join(d, 'apps/shop/kerckhoffs.brief.json'), '"orders/{orderId}": {\n      "access": "owner",\n      "owner": "owner"\n    }', '"orders/{orderId}": {\n      "access": "public",\n      "reason": "A public order board."\n    }');
-  ok('brief: if true on a path the brief declares public is not reported', !fps(scan(d, { only: [FO] })).some((x) => x.includes('/orders/')));
+  // A brief explains a finding and never erases it (AUZ-07).
+  const orders = () => scan(d, { only: [FO] }).findings.filter((x) => x.fingerprint.includes('/orders/'));
+  const shape = (fs) => fs.map((x) => `${x.severity}:${x.kerckhoffs.methods.join()}`).sort().join(' ');
+  const pub = orders();
+  ok('brief: if true on a path the brief declares public is an error for its writes and info for its reads', shape(pub) === 'error:create,update,delete info:get,list', shape(pub));
+  ok('brief: both carry the brief\'s access and reason', pub.length === 2 && pub.every((x) => x.message.includes('"A public order board."') && x.kerckhoffs.access === 'public'), pub.map((x) => x.message).join(' | '));
   edit(join(d, 'apps/shop/kerckhoffs.brief.json'), '"access": "public",\n      "reason": "A public order board."', '"access": "public-read",\n      "reason": "A public order board."');
-  const f = scan(d, { only: [FO] }).findings.find((x) => x.fingerprint.includes('/orders/'));
-  ok('brief: declared public-read, the same rule is reported for its writes only', f?.kerckhoffs.methods.join() === 'create,update,delete', f?.kerckhoffs.methods.join());
+  const pr = orders();
+  ok('brief: declared public-read, the same rule is an error for its writes and info for its reads', shape(pr) === 'error:create,update,delete info:get,list' && pr.every((x) => x.message.includes('"A public order board."')), shape(pr));
+  edit(join(d, 'apps/shop/kerckhoffs.brief.json'), '"access": "public-read",\n      "reason": "A public order board."', '"access": "signed-in-read",\n      "reason": "A public order board."');
+  ok('brief: declared signed-in-read, if true is an error for every method (anyone, not only signed-in users)', shape(orders()) === 'error:get,list,create,update,delete', shape(orders()));
 }
 {
   const d = copy(FO, 'catch-all-declared');
@@ -442,6 +449,16 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   edit(join(d, 'apps/legacy/firestore.rules'), 'service cloud.firestore {', "rules_version = '2';\nservice cloud.firestore {");
   const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/legacy/firestore.rules|users/{userId}|`));
   ok('version: under rules_version 2 the recursive wildcard matches zero segments, reaches the user document, and is reported (x04-24 is a decoy only under version 1)', f?.kerckhoffs.methods.join() === 'get,list' && f.kerckhoffs.fix.kind === 'guided', f?.kerckhoffs.methods.join());
+}
+{
+  // An explained grant (info in open-rules) does not excuse the same rule
+  // on a narrower path it reaches: .read: true on a public-read parent still
+  // breaks the owner-only entries below it.
+  const d = copy(FP, 'explained-parent');
+  edit(join(d, 'apps/journal/kerckhoffs.brief.json'), '"access": "signed-in",\n      "reason": "Any signed-in user may see which journals exist."', '"access": "public-read",\n      "reason": "Anyone may see which journals exist."');
+  edit(join(d, 'apps/journal/database.rules.json'), '".write": "auth != null",', '".read": true,');
+  const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/journal/database.rules.json|journals/$uid/entries/$entryId|`));
+  ok('brief: a read the brief explains on a parent is still an error on the owner-only path below it', f?.severity === 'error' && f.kerckhoffs.methods.join() === 'read', f?.message);
 }
 {
   const d = copy(FP, 'no-brief');

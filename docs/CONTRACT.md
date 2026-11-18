@@ -45,7 +45,7 @@ node bin/kerckhoffs.js --version
 **Each finding:** `finding/1` fields, plus KERCKHOFFS's own fields under `kerckhoffs` (`schema/finding-kerckhoffs.schema.json`).
 
 - `check`: one of `rls-disabled`, `rls-permissive`, `brief-missing`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`.
-- `severity`: `error`, `warning` or `info`. Info is a Firestore recursive catch-all that grants only reads, reported whatever the brief declares (AUZ-07).
+- `severity`: `error`, `warning` or `info`. Info is a Firestore recursive catch-all that grants only reads, or a read with no condition (`if true`, `true`) on a Firebase path the brief declares public or public-read; both are reported whatever the brief declares, with its reason (AUZ-07).
 - `floor`: `security`.
 - `detection`: `static` or `config`.
 - `rules`: ids from `reference/`.

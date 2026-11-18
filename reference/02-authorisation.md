@@ -64,6 +64,8 @@ Never deploy `allow read, write: if true`, or a test-mode rule that grants all u
 
 Read the rules as Firebase evaluates them: overlapping matches combine with OR, so one broad grant overrides every narrower rule it overlaps [S60]; in the Realtime Database a grant reaches everything below it and cannot be taken back deeper down [S62]; and `request.auth != null` admits everyone who can create an account, or anyone at all when anonymous sign-in is on. Give each per-user path a rule tied to its owner, for every method (`read` is get and list, `write` is create, update and delete [S60]).
 
+A brief (AUZ-10) explains a finding; it never erases one. A grant with no condition (`if true`, an `allow` with no `if`, or a Realtime Database `true`) on a write (create, update or delete) is an error even on a path the brief declares public: nothing checks who writes or what. The same on a read, on a path the brief declares public or public-read, is info. Both carry the brief's reason.
+
 A Cloud Firestore recursive catch-all (`match /{document=**}` at the root of the documents) is reported whatever the brief (AUZ-10) declares, never dropped: a warning when it grants a write (create, update or delete), info when it grants only reads, with the brief's reason attached. Firestore rules combine by OR, so a recursive catch-all overrides every narrower rule beneath it and also covers collections added later, which no brief can declare.
 
 *Why:* Firebase's own guidance: "NEVER use this ruleset in production"; with open rules, "anyone who guesses your project ID can steal, modify, or delete the data" [S34]. An exposed Firebase storage bucket leaked about 72,000 user images in 2025 [E15].

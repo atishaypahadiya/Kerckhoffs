@@ -960,7 +960,7 @@ const FIREBASE_OPEN_APPS = [
         { v: '      allow read, write: if true;', c: '      allow read, update, delete: if request.auth != null && request.auth.uid == resource.data.owner; allow create: if request.auth != null && request.auth.uid == request.resource.data.owner;', planted: 'k04b', title: 'orders (owner) is open to anyone: allow read, write: if true', probe: { service: 'firestore', path: 'orders/o1', method: 'get', as: 'anonymous', seed: ALICE } },
         '    }',
         '    match /products/{productId} {',
-        { line: '      allow read: if true;', decoy: 'x04-05', title: 'allow read: if true on a collection the brief declares public-read', probe: { service: 'firestore', path: 'products/p1', method: 'get', as: 'anonymous', seed: { name: 'mug' }, expect: 'allow' } },
+        { v: '      allow read: if true;', c: '      allow read: if resource.data.listed == true;', planted: 'k04q', severity: 'info', title: 'allow read: if true on a collection the brief declares public-read: explained by the brief, reported as info, never dropped', probe: { service: 'firestore', path: 'products/p1', method: 'get', as: 'anonymous', seed: { name: 'mug' } } },
         { line: '      allow write: if false;', decoy: 'x04-03', title: 'if false', probe: { service: 'firestore', path: 'products/p1', method: 'update', as: 'stranger', seed: { name: 'mug' }, data: { name: 'free mug' }, expect: 'deny' } },
         '    }',
         '    match /announcements/{id} {',
@@ -986,7 +986,7 @@ const FIREBASE_OPEN_APPS = [
         '      }',
         '    },',
         '    "leaderboard": {',
-        { line: '      ".read": true,', decoy: 'x04-08', title: 'A Realtime Database path read by anyone, which the brief declares public-read', probe: { service: 'database', path: 'leaderboard', method: 'read', as: 'anonymous', seed: { top: 'alice' }, expect: 'allow' } },
+        { v: '      ".read": true,', c: '      ".read": "data.child(\'published\').val() === true",', planted: 'k04r', severity: 'info', title: 'A Realtime Database path read by anyone with .read: true, which the brief declares public-read: reported as info, never dropped', probe: { service: 'database', path: 'leaderboard', method: 'read', as: 'anonymous', seed: { top: 'alice' } } },
         '      ".write": false',
         '    }',
         '  }',
@@ -1004,7 +1004,7 @@ const FIREBASE_OPEN_APPS = [
         { line: '      allow read: if request.auth != null && firestore.exists(/databases/(default)/documents/teams/$(teamId)/members/$(request.auth.uid));', decoy: 'x04-11', title: 'Storage rules that read a Firestore document through the (default) database path: the file is read, and team membership is not open', probe: { service: 'storage', path: 'teams/t1/plan.pdf', method: 'get', as: 'stranger', seed: {}, expect: 'deny' } },
         '    }',
         '    match /public/{allPaths=**} {',
-        { line: '      allow read: if true;', decoy: 'x04-09', title: 'Storage read by anyone under a path the brief declares public-read', probe: { service: 'storage', path: 'public/banner.png', method: 'get', as: 'anonymous', seed: {}, expect: 'allow' } },
+        { v: '      allow read: if true;', c: "      allow read: if resource.metadata.visibility == 'public';", planted: 'k04s', severity: 'info', title: 'Storage read: if true under a path the brief declares public-read: reported as info, never dropped', probe: { service: 'storage', path: 'public/banner.png', method: 'get', as: 'anonymous', seed: {} } },
         '      allow write: if false;',
         '    }',
         '  }',
@@ -1111,7 +1111,7 @@ const FIREBASE_OPEN_APPS = [
         { v: '      allow read: if true;', c: '      allow read: if false;', planted: 'k04o', severity: 'info', title: 'A recursive catch-all granting reads only, which the brief declares public-read on purpose: every collection added later is readable by anyone too', probe: { service: 'firestore', path: 'embargoed/e1', method: 'get', as: 'anonymous', seed: { figure: 42 } } },
         '    }',
         '    match /datasets/{datasetId} {',
-        '      allow read: if true;',
+        "      allow read: if resource.data.licence == 'open';",
         '      allow write: if false;',
         '    }',
         '  }',
@@ -1172,6 +1172,53 @@ const FIREBASE_OPEN_APPS = [
         '    }',
         '    match /guestbook/{entryId} {',
         { line: '      allow read: if request.auth != null;', decoy: 'x04-10', title: 'With anonymous sign-in on, request.auth != null on a path the brief declares signed-in-read', probe: { service: 'firestore', path: 'guestbook/g1', method: 'get', as: 'anonymous-sign-in', seed: { text: 'hi' }, expect: 'allow' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  // k04t to k04v: a brief explains a grant and never erases it (AUZ-07).
+  // The brief declares posts and the lobby chat public, with a reason. A
+  // read with no condition there is info, with the reason; a write with no
+  // condition is an error whatever the brief says, with the reason too.
+  // The clean twin keeps the paths public: reads check a field, and writes
+  // are validated (Firestore) or may only add a message (the Realtime
+  // Database), which the brief's public excuses.
+  {
+    dir: 'apps/bulletin', name: 'kerckhoffs-fixture-k04-bulletin', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore', 'database']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        'posts/{postId}': { access: 'public', reason: 'Anyone may read the board and pin a note to it, without an account.' },
+      }, database: {
+        'lobby/$messageId': { access: 'public', reason: 'Visitors chat in the lobby before they sign up.' },
+      } }, null, 2) + '\n',
+      'src/board.js': [
+        RULES_HEADER.replace('Local only', 'Client code. Local only'),
+        "import { collection, addDoc, getDocs } from 'firebase/firestore';",
+        "export const notes = (db) => getDocs(collection(db, 'posts'));",
+        "export const pin = (db, text) => addDoc(collection(db, 'posts'), { text });",
+      ].join('\n') + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /posts/{postId} {',
+        { v: '      allow read: if true;', c: '      allow read: if resource.data.hidden == false;', planted: 'k04t', severity: 'info', title: 'allow read: if true on posts, which the brief declares public: info with the brief\'s reason', probe: { service: 'firestore', path: 'posts/p1', method: 'get', as: 'anonymous', seed: { text: 'Lost cat' } } },
+        { v: '      allow write: if true;', c: "      allow create: if request.resource.data.keys().hasOnly(['text']) && request.resource.data.text is string && request.resource.data.text.size() <= 280;", planted: 'k04u', title: 'allow write: if true on posts, which the brief declares public: an error whatever the brief says, with its reason', probe: { service: 'firestore', path: 'posts/p2', method: 'create', as: 'anonymous', data: { text: 'Free mugs', pinned: true } } },
+        '    }',
+        '  }',
+        '}',
+      ],
+      'database.rules.json': [
+        '{',
+        '  "rules": {',
+        '    "lobby": {',
+        '      "$messageId": {',
+        { v: '        ".write": true', c: '        ".write": "!data.exists() && newData.child(\'text\').isString()"', planted: 'k04v', title: 'A Realtime Database .write: true on lobby messages, which the brief declares public: an error whatever the brief says, with its reason', probe: { service: 'database', path: 'lobby/m1', method: 'write', as: 'anonymous', seed: { text: 'Hello' }, data: { text: 'Overwritten' } } },
+        '      }',
         '    }',
         '  }',
         '}',

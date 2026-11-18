@@ -12,7 +12,7 @@ service cloud.firestore {
       allow read, update, delete: if request.auth != null && request.auth.uid == resource.data.owner; allow create: if request.auth != null && request.auth.uid == request.resource.data.owner;
     }
     match /products/{productId} {
-      allow read: if true;
+      allow read: if resource.data.listed == true;
       allow write: if false;
     }
     match /announcements/{id} {

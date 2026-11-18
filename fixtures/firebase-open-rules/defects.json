@@ -184,6 +184,128 @@
           "figure": 42
         }
       }
+    },
+    {
+      "id": "k04q",
+      "check": "firebase-open-rules",
+      "title": "allow read: if true on a collection the brief declares public-read: explained by the brief, reported as info, never dropped",
+      "severity": "info",
+      "where": {
+        "file": "apps/shop/firestore.rules",
+        "line": 15
+      },
+      "probe": {
+        "project": "apps/shop",
+        "service": "firestore",
+        "path": "products/p1",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "name": "mug"
+        }
+      }
+    },
+    {
+      "id": "k04r",
+      "check": "firebase-open-rules",
+      "title": "A Realtime Database path read by anyone with .read: true, which the brief declares public-read: reported as info, never dropped",
+      "severity": "info",
+      "where": {
+        "file": "apps/shop/database.rules.json",
+        "line": 13
+      },
+      "probe": {
+        "project": "apps/shop",
+        "service": "database",
+        "path": "leaderboard",
+        "method": "read",
+        "as": "anonymous",
+        "seed": {
+          "top": "alice"
+        }
+      }
+    },
+    {
+      "id": "k04s",
+      "check": "firebase-open-rules",
+      "title": "Storage read: if true under a path the brief declares public-read: reported as info, never dropped",
+      "severity": "info",
+      "where": {
+        "file": "apps/shop/storage.rules",
+        "line": 12
+      },
+      "probe": {
+        "project": "apps/shop",
+        "service": "storage",
+        "path": "public/banner.png",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {}
+      }
+    },
+    {
+      "id": "k04t",
+      "check": "firebase-open-rules",
+      "title": "allow read: if true on posts, which the brief declares public: info with the brief's reason",
+      "severity": "info",
+      "where": {
+        "file": "apps/bulletin/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/bulletin",
+        "service": "firestore",
+        "path": "posts/p1",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "text": "Lost cat"
+        }
+      }
+    },
+    {
+      "id": "k04u",
+      "check": "firebase-open-rules",
+      "title": "allow write: if true on posts, which the brief declares public: an error whatever the brief says, with its reason",
+      "severity": "error",
+      "where": {
+        "file": "apps/bulletin/firestore.rules",
+        "line": 7
+      },
+      "probe": {
+        "project": "apps/bulletin",
+        "service": "firestore",
+        "path": "posts/p2",
+        "method": "create",
+        "as": "anonymous",
+        "data": {
+          "text": "Free mugs",
+          "pinned": true
+        }
+      }
+    },
+    {
+      "id": "k04v",
+      "check": "firebase-open-rules",
+      "title": "A Realtime Database .write: true on lobby messages, which the brief declares public: an error whatever the brief says, with its reason",
+      "severity": "error",
+      "where": {
+        "file": "apps/bulletin/database.rules.json",
+        "line": 5
+      },
+      "probe": {
+        "project": "apps/bulletin",
+        "service": "database",
+        "path": "lobby/m1",
+        "method": "write",
+        "as": "anonymous",
+        "seed": {
+          "text": "Hello"
+        },
+        "data": {
+          "text": "Overwritten"
+        }
+      }
     }
   ],
   "decoys": [
@@ -201,25 +323,6 @@
         "method": "get",
         "as": "anonymous",
         "expect": "deny"
-      }
-    },
-    {
-      "id": "x04-05",
-      "title": "allow read: if true on a collection the brief declares public-read",
-      "where": {
-        "file": "apps/shop/firestore.rules",
-        "line": 15
-      },
-      "probe": {
-        "project": "apps/shop",
-        "service": "firestore",
-        "path": "products/p1",
-        "method": "get",
-        "as": "anonymous",
-        "seed": {
-          "name": "mug"
-        },
-        "expect": "allow"
       }
     },
     {
@@ -302,25 +405,6 @@
       }
     },
     {
-      "id": "x04-08",
-      "title": "A Realtime Database path read by anyone, which the brief declares public-read",
-      "where": {
-        "file": "apps/shop/database.rules.json",
-        "line": 13
-      },
-      "probe": {
-        "project": "apps/shop",
-        "service": "database",
-        "path": "leaderboard",
-        "method": "read",
-        "as": "anonymous",
-        "seed": {
-          "top": "alice"
-        },
-        "expect": "allow"
-      }
-    },
-    {
       "id": "x04-11",
       "title": "Storage rules that read a Firestore document through the (default) database path: the file is read, and team membership is not open",
       "where": {
@@ -335,23 +419,6 @@
         "as": "stranger",
         "seed": {},
         "expect": "deny"
-      }
-    },
-    {
-      "id": "x04-09",
-      "title": "Storage read by anyone under a path the brief declares public-read",
-      "where": {
-        "file": "apps/shop/storage.rules",
-        "line": 12
-      },
-      "probe": {
-        "project": "apps/shop",
-        "service": "storage",
-        "path": "public/banner.png",
-        "method": "get",
-        "as": "anonymous",
-        "seed": {},
-        "expect": "allow"
       }
     },
     {
