@@ -15,10 +15,12 @@
 //   Every report names the config and each excluded path (run.scope); a
 //   config that cannot be read refuses the scan. See lib/scope.js and
 //   schema/config.schema.json.
-// Exit codes: 0 complete with no findings, 1 findings (whether or not the
-// report is also partial), 2 refused, 3 partial with no findings (a file
-// could not be read, so the silence vouches for nothing; the report's reason
-// names each file and why), 64 bad usage (EX_USAGE in sysexits.h). The shared proposal is in
+// Exit codes: 0 complete with no failing findings, 1 failing findings
+// (whether or not the report is also partial), 2 refused, 3 partial with no
+// failing findings (a file could not be read, so the silence vouches for
+// nothing; the report's reason names each file and why), 64 bad usage
+// (EX_USAGE in sysexits.h). Errors and warnings fail a run; info findings
+// are reported and never move the exit code. The shared proposal is in
 // research/finding1-requirements.md.
 
 import { readFileSync, statSync, realpathSync } from 'node:fs';
@@ -97,6 +99,10 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
 // from it: 'kerckhoffs 0.0.1 <sha>', with ' (uncommitted changes)' after it
 // when they do, or 'commit unknown' outside a git checkout. Only --version
 // runs git; a scan never starts a process.
+// The exit code for a report: info findings never fail a run.
+export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
+export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
+
 export function versionLine() {
   const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   let commit = 'commit unknown';
@@ -127,6 +133,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const loc = f.where.locations?.[0];
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
   }
-  console.log(`${r.status}: ${r.findings.length} finding(s)${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
-  process.exit(r.status === 'refused' ? 2 : r.findings.length ? 1 : r.status === 'partial' ? 3 : 0);
+  const info = r.findings.length - failing(r).length;
+  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  process.exit(exitCode(r));
 }

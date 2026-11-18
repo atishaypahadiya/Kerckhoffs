@@ -45,7 +45,7 @@ node bin/kerckhoffs.js --version
 **Each finding:** `finding/1` fields, plus KERCKHOFFS's own fields under `kerckhoffs` (`schema/finding-kerckhoffs.schema.json`).
 
 - `check`: one of `rls-disabled`, `rls-permissive`, `brief-missing`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`.
-- `severity`: `error`, `warning` or `info`. Info is a Firestore or Storage recursive catch-all that grants only reads, or whose writes are restricted to a role (a condition on a token claim or another document); or a read with no condition (`if true`, `true`) on a Firebase path the brief declares public or public-read; both are reported whatever the brief declares, with its reason (AUZ-07).
+- `severity`: `error`, `warning` or `info`. Info is a Firestore or Storage recursive catch-all that grants only reads, or whose writes are restricted to a role (a condition on a token claim or another document); or a read with no condition (`if true`, `true`) on a Firebase path the brief declares public or public-read; both are reported whatever the brief declares, with its reason (AUZ-07). Info never fails a run (see Exit codes).
 - `floor`: `security`.
 - `detection`: `static` or `config`.
 - `rules`: ids from `reference/`.
@@ -60,10 +60,12 @@ node bin/kerckhoffs.js --version
 
 | Code | Meaning |
 |---|---|
-| 0 | complete, no findings |
-| 1 | findings (whether or not the report is also partial) |
+| 0 | complete, no errors or warnings (info findings may be present) |
+| 1 | errors or warnings (whether or not the report is also partial) |
 | 2 | refused |
-| 3 | partial, no findings: something could not be read, so the silence vouches for nothing |
+| 3 | partial, no errors or warnings: something could not be read, so the silence vouches for nothing (info findings may be present) |
+
+Info findings never fail a run: they are reported, in the report and on standard output, and never move the exit code. A run whose only findings are info exits 0 when complete and 3 when partial.
 | 64 | bad usage (`EX_USAGE`) |
 
 A set of exit codes shared by every specialist is proposed for ITTEN 0.5 (`research/finding1-requirements.md`). Until it is released, these are KERCKHOFFS's own.

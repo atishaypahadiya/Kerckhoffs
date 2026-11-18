@@ -95,7 +95,7 @@ Every specialist's command line should end with the same exit code for the same 
 | 3 | `partial`, with no findings at or above `fail-on`. |
 | 64 | Bad usage: the command line could not be understood, so no report was made (`EX_USAGE` in `sysexits.h`). |
 
-A partial run that already has a failing finding exits 1, because the run has already failed and the gaps change nothing. A partial run without one exits 3, never 0: it found nothing only in what it read, so it cannot be taken as clean. Bad usage gets its own code so that it cannot be mistaken for a refusal: a refused run made a report saying why, while bad usage made none. KERCKHOFFS uses these codes already. It has no `fail-on` option yet, so any finding counts.
+A partial run that already has a failing finding exits 1, because the run has already failed and the gaps change nothing. A partial run without one exits 3, never 0: it found nothing only in what it read, so it cannot be taken as clean. Bad usage gets its own code so that it cannot be mistaken for a refusal: a refused run made a report saying why, while bad usage made none. KERCKHOFFS uses these codes already. It has no `fail-on` option yet; its fixed level is `warning`, so errors and warnings fail a run and info findings never do.
 
 ## KERCKHOFFS's extension: `kerckhoffs`
 

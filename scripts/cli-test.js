@@ -60,6 +60,38 @@ writeFileSync(join(partial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 
   const rep = json(at);
   ok('<dir>: a file that cannot be read, and no findings, exits 3 with the file named', r.status === 3 && rep?.status === 'partial' && rep.reason.includes('.env.local: not read'), `exit ${r.status}, ${rep?.reason}`);
 }
+// Info findings are reported and never fail a run: a public-read path
+// read with if true, which the brief explains (AUZ-07).
+const infoOnly = join(OUT, 'cli-info');
+const infoPartial = join(OUT, 'cli-info-partial');
+const infoAndError = join(OUT, 'cli-info-error');
+for (const [d, extra] of [[infoOnly, ''], [infoPartial, ''], [infoAndError, '    match /orders/{orderId} {\n      allow write: if true;\n    }\n']]) {
+  rmSync(d, { recursive: true, force: true });
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'package.json'), '{ "name": "kerckhoffs-cli-info", "private": true }\n');
+  writeFileSync(join(d, 'firebase.json'), '{ "firestore": { "rules": "firestore.rules" } }\n');
+  writeFileSync(join(d, 'kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "products/{productId}": { "access": "public-read", "reason": "The catalogue is public." }, "orders/{orderId}": { "access": "server", "reason": "Written by the server." } } }\n');
+  writeFileSync(join(d, 'firestore.rules'), `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /products/{productId} {\n      allow read: if true;\n    }\n${extra}  }\n}\n`);
+}
+writeFileSync(join(infoPartial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+{
+  const at = join(OUT, 'info.json');
+  const r = cli(infoOnly, '--out', at);
+  const rep = json(at);
+  ok('<dir>: a complete run whose only findings are info exits 0, and the summary says they do not fail it', r.status === 0 && rep?.status === 'complete' && rep.findings.length === 1 && rep.findings[0].severity === 'info' && /1 finding\(s\), 1 of them info, which do not fail the run/.test(r.stdout), `exit ${r.status}`);
+}
+{
+  const at = join(OUT, 'info-partial.json');
+  const r = cli(infoPartial, '--out', at);
+  const rep = json(at);
+  ok('<dir>: a partial run whose only findings are info exits 3, never 0', r.status === 3 && rep?.status === 'partial' && rep.findings.every((f) => f.severity === 'info') && rep.findings.length > 0, `exit ${r.status}, ${rep?.status}`);
+}
+{
+  const at = join(OUT, 'info-error.json');
+  const r = cli(infoAndError, '--out', at);
+  const rep = json(at);
+  ok('<dir>: info beside an error exits 1', r.status === 1 && rep?.findings.some((f) => f.severity === 'info') && rep.findings.some((f) => f.severity === 'error'), `exit ${r.status}`);
+}
 {
   const at = join(OUT, 'refused.json');
   const r = cli(join(OUT, 'no-such-dir'), '--out', at);

@@ -10,7 +10,7 @@
       }
     },
     "leaderboard": {
-      ".read": "data.child('published').val() === true",
+      ".read": true,
       ".write": false
     }
   }

@@ -20,7 +20,7 @@
 import { readFileSync, writeFileSync, cpSync, rmSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scan } from '../bin/kerckhoffs.js';
+import { scan, exitCode } from '../bin/kerckhoffs.js';
 import { write, check } from '../core/report.js';
 import { validate } from '../core/schema.js';
 import { score, format, passed } from '../core/fixture-score.js';
@@ -72,6 +72,8 @@ function runCheck(name) {
     write(join(OUT, name, twin, 'report.json'), reports[twin]);
     problems.push(...problemsOf(reports[twin], `${name}/${twin}`));
   }
+  // Info never fails a run: the clean twin exits 0 even with expected info.
+  if (exitCode(reports.clean) !== 0) problems.push(`${name}/clean: the clean twin would exit ${exitCode(reports.clean)}, not 0`);
   return { check: name, plan: spec.plan, ...score(spec, { planted: reports.vulnerable, clean: reports.clean }), problems };
 }
 

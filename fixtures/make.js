@@ -529,6 +529,11 @@ function buildBundleCheck({ check, plan, apps }) {
 //                                               the defect named
 //   { line, decoy, title }                      the same in both twins, and
 //                                               never to be reported
+//   { line, expected, title, severity }         the same in both twins, and
+//                                               reported on both at that
+//                                               severity (info): a finding
+//                                               the brief explains, which no
+//                                               fix removes and no run fails
 // Every planted defect has at least one line that differs.
 // with: [{ file, find }] adds, before this row's place, the line and column
 // where `find` first occurs in that file (app-relative), as k05 needs for a
@@ -556,6 +561,7 @@ function buildRowsCheck({ check, apps }) {
   const files = { vulnerable: {}, clean: {} };
   const defects = [];
   const decoys = [];
+  const expected = [];
   const pending = [];
   const fixed = new Set();
   for (const app of apps) {
@@ -570,6 +576,12 @@ function buildRowsCheck({ check, apps }) {
       spec.forEach((row, i) => {
         const line = i + 1;
         if (typeof row === 'string') { lines.vulnerable.push(row); lines.clean.push(row); return; }
+        if (row.expected) {
+          if (row.severity !== 'info') throw new Error(`make.js: ${f}:${line}: expected row ${row.expected} must be info; a finding that fails a run is a planted defect`);
+          lines.vulnerable.push(row.line); lines.clean.push(row.line);
+          expected.push({ id: row.expected, check: row.check ?? check, title: row.title, severity: row.severity, where: { file: at(f), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
+          return;
+        }
         if (row.decoy) { lines.vulnerable.push(row.line); lines.clean.push(row.line); decoys.push({ id: row.decoy, title: row.title, where: { file: at(f), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) }); return; }
         if (row.fixes) {
           if (row.v === row.c) throw new Error(`make.js: ${f}:${line} fixes ${row.fixes} but does not differ`);
@@ -594,7 +606,8 @@ function buildRowsCheck({ check, apps }) {
     defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
   }
   defects.sort((x, y) => x.id.localeCompare(y.id));
-  return { files, defects, decoys };
+  expected.sort((x, y) => x.id.localeCompare(y.id));
+  return { files, defects, decoys, expected };
 }
 
 // rls-disabled (k01): one Supabase project. Migrations in the order the CLI
@@ -961,7 +974,7 @@ const FIREBASE_OPEN_APPS = [
         { v: '      allow read, write: if true;', c: '      allow read, update, delete: if request.auth != null && request.auth.uid == resource.data.owner; allow create: if request.auth != null && request.auth.uid == request.resource.data.owner;', planted: 'k04b', title: 'orders (owner) is open to anyone: allow read, write: if true', probe: { service: 'firestore', path: 'orders/o1', method: 'get', as: 'anonymous', seed: ALICE } },
         '    }',
         '    match /products/{productId} {',
-        { v: '      allow read: if true;', c: '      allow read: if resource.data.listed == true;', planted: 'k04q', severity: 'info', title: 'allow read: if true on a collection the brief declares public-read: explained by the brief, reported as info, never dropped', probe: { service: 'firestore', path: 'products/p1', method: 'get', as: 'anonymous', seed: { name: 'mug' } } },
+        { line: '      allow read: if true;', expected: 'k04q', severity: 'info', title: 'allow read: if true on a collection the brief declares public-read: explained by the brief, info on both twins, never dropped', probe: { service: 'firestore', path: 'products/p1', method: 'get', as: 'anonymous', seed: { name: 'mug' }, expect: 'allow' } },
         { line: '      allow write: if false;', decoy: 'x04-03', title: 'if false', probe: { service: 'firestore', path: 'products/p1', method: 'update', as: 'stranger', seed: { name: 'mug' }, data: { name: 'free mug' }, expect: 'deny' } },
         '    }',
         '    match /announcements/{id} {',
@@ -987,7 +1000,7 @@ const FIREBASE_OPEN_APPS = [
         '      }',
         '    },',
         '    "leaderboard": {',
-        { v: '      ".read": true,', c: '      ".read": "data.child(\'published\').val() === true",', planted: 'k04r', severity: 'info', title: 'A Realtime Database path read by anyone with .read: true, which the brief declares public-read: reported as info, never dropped', probe: { service: 'database', path: 'leaderboard', method: 'read', as: 'anonymous', seed: { top: 'alice' } } },
+        { line: '      ".read": true,', expected: 'k04r', severity: 'info', title: 'A Realtime Database path read by anyone with .read: true, which the brief declares public-read: info on both twins, never dropped', probe: { service: 'database', path: 'leaderboard', method: 'read', as: 'anonymous', seed: { top: 'alice' }, expect: 'allow' } },
         '      ".write": false',
         '    }',
         '  }',
@@ -1005,7 +1018,7 @@ const FIREBASE_OPEN_APPS = [
         { line: '      allow read: if request.auth != null && firestore.exists(/databases/(default)/documents/teams/$(teamId)/members/$(request.auth.uid));', decoy: 'x04-11', title: 'Storage rules that read a Firestore document through the (default) database path: the file is read, and team membership is not open', probe: { service: 'storage', path: 'teams/t1/plan.pdf', method: 'get', as: 'stranger', seed: {}, expect: 'deny' } },
         '    }',
         '    match /public/{allPaths=**} {',
-        { v: '      allow read: if true;', c: "      allow read: if resource.metadata.visibility == 'public';", planted: 'k04s', severity: 'info', title: 'Storage read: if true under a path the brief declares public-read: reported as info, never dropped', probe: { service: 'storage', path: 'public/banner.png', method: 'get', as: 'anonymous', seed: {} } },
+        { line: '      allow read: if true;', expected: 'k04s', severity: 'info', title: 'Storage read: if true under a path the brief declares public-read: info on both twins, never dropped', probe: { service: 'storage', path: 'public/banner.png', method: 'get', as: 'anonymous', seed: {}, expect: 'allow' } },
         '      allow write: if false;',
         '    }',
         '  }',
@@ -1112,7 +1125,7 @@ const FIREBASE_OPEN_APPS = [
         { v: '      allow read: if true;', c: '      allow read: if false;', planted: 'k04o', severity: 'info', title: 'A recursive catch-all granting reads only, which the brief declares public-read on purpose: every collection added later is readable by anyone too', probe: { service: 'firestore', path: 'embargoed/e1', method: 'get', as: 'anonymous', seed: { figure: 42 } } },
         '    }',
         '    match /datasets/{datasetId} {',
-        "      allow read: if resource.data.licence == 'open';",
+        { line: '      allow read: if true;', expected: 'k04z', severity: 'info', title: 'allow read: if true on datasets, which the brief declares public-read: info with the brief\'s reason on both twins; the clean twin keeps its plain read', probe: { service: 'firestore', path: 'datasets/d1', method: 'get', as: 'anonymous', seed: { name: 'rainfall' }, expect: 'allow' } },
         '      allow write: if false;',
         '    }',
         '  }',
@@ -1278,9 +1291,10 @@ const FIREBASE_OPEN_APPS = [
   // The brief declares posts and the lobby chat public, with a reason. A
   // read with no condition there is info, with the reason; a write with no
   // condition is an error whatever the brief says, with the reason too.
-  // The clean twin keeps the paths public: reads check a field, and writes
-  // are validated (Firestore) or may only add a message (the Realtime
-  // Database), which the brief's public excuses.
+  // The read is expected in both twins: the clean twin keeps its plain read
+  // and reports the same info. Writes in the clean twin are validated
+  // (Firestore) or may only add a message (the Realtime Database), which the
+  // brief's public excuses.
   {
     dir: 'apps/bulletin', name: 'kerckhoffs-fixture-k04-bulletin', deps: FIREBASE_DEPS,
     files: {
@@ -1302,7 +1316,7 @@ const FIREBASE_OPEN_APPS = [
         'service cloud.firestore {',
         '  match /databases/{database}/documents {',
         '    match /posts/{postId} {',
-        { v: '      allow read: if true;', c: '      allow read: if resource.data.hidden == false;', planted: 'k04t', severity: 'info', title: 'allow read: if true on posts, which the brief declares public: info with the brief\'s reason', probe: { service: 'firestore', path: 'posts/p1', method: 'get', as: 'anonymous', seed: { text: 'Lost cat' } } },
+        { line: '      allow read: if true;', expected: 'k04t', severity: 'info', title: 'allow read: if true on posts, which the brief declares public: info with the brief\'s reason, on both twins', probe: { service: 'firestore', path: 'posts/p1', method: 'get', as: 'anonymous', seed: { text: 'Lost cat' }, expect: 'allow' } },
         { v: '      allow write: if true;', c: "      allow create: if request.resource.data.keys().hasOnly(['text']) && request.resource.data.text is string && request.resource.data.text.size() <= 280;", planted: 'k04u', title: 'allow write: if true on posts, which the brief declares public: an error whatever the brief says, with its reason', probe: { service: 'firestore', path: 'posts/p2', method: 'create', as: 'anonymous', data: { text: 'Free mugs', pinned: true } } },
         '    }',
         '  }',
@@ -1571,9 +1585,9 @@ function buildEnvCheck({ check, apps }) {
 
 // One check's pair: { files: { vulnerable, clean }, spec }.
 function buildCheck(c) {
-  const { files, defects, decoys } = c.make();
+  const { files, defects, decoys, expected = [] } = c.make();
   const spec = {
-    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/PLAN.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Paths are relative to each twin. Manifests are package.fixture.json and Supabase directories supabase.fixture/ here; the copy under dist/ that the fixture test scans gives them their real names (package.json, supabase/), which the paths here use; JWT placeholders are replaced there with JWTs signed by make.js.`,
+    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/PLAN.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Expected findings (info, when present) are in both twins and must be reported on both at their severity; they are neither defects nor false positives, and never fail a run, so the clean twin still exits 0. Paths are relative to each twin. Manifests are package.fixture.json and Supabase directories supabase.fixture/ here; the copy under dist/ that the fixture test scans gives them their real names (package.json, supabase/), which the paths here use; JWT placeholders are replaced there with JWTs signed by make.js.`,
     check: c.check,
     checks: c.checks,
     plan: c.plan,
@@ -1581,17 +1595,18 @@ function buildCheck(c) {
     clean: `fixtures/${c.check}/clean`,
     defects,
     decoys,
+    ...(expected.length ? { expected } : {}),
   };
   return { files, spec };
 }
 
-// Every planted row and decoy id is used once across all checks: the plan,
-// the reports and the test notes name rows by id alone.
+// Every planted, decoy and expected row id is used once across all checks:
+// the plan, the reports and the test notes name rows by id alone.
 export const build = () => {
   const built = CHECKS.map((c) => ({ check: c.check, ...buildCheck(c) }));
   const seen = new Map();
   for (const { check, spec } of built) {
-    for (const { id } of [...spec.defects, ...spec.decoys]) {
+    for (const { id } of [...spec.defects, ...spec.decoys, ...(spec.expected ?? [])]) {
       if (seen.has(id)) throw new Error(`make.js: ${id} is used by both ${seen.get(id)} and ${check}`);
       seen.set(id, check);
     }

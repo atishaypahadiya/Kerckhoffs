@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, cop
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run as fixtureTest } from './fixture-test.js';
-import { scan } from '../bin/kerckhoffs.js';
+import { scan, exitCode } from '../bin/kerckhoffs.js';
 import { score, passed } from '../core/fixture-score.js';
 import { finding } from '../core/finding.js';
 import { decodeVlq } from '../lib/sourcemap.js';
@@ -449,6 +449,15 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   edit(join(d, 'apps/legacy/firestore.rules'), 'service cloud.firestore {', "rules_version = '2';\nservice cloud.firestore {");
   const f = scan(d, { only: FPCHECKS }).findings.find((x) => x.fingerprint.startsWith(`${FP}|apps/legacy/firestore.rules|users/{userId}|`));
   ok('version: under rules_version 2 the recursive wildcard matches zero segments, reaches the user document, and is reported (x04-24 is a decoy only under version 1)', f?.kerckhoffs.methods.join() === 'get,list' && f.kerckhoffs.fix.kind === 'guided', f?.kerckhoffs.methods.join());
+}
+{
+  // A clean twin never needs a dummy condition: the public-read datasets
+  // keep a plain if true, reported as info with the brief's reason, and
+  // the run still exits 0.
+  const d = copy(FO, 'clean-expected-info', { twin: 'clean' });
+  const r = scan(d, { only: [FO] });
+  const f = r.findings.find((x) => x.fingerprint.startsWith(`${FO}|apps/open-data/firestore.rules|/datasets/`));
+  ok('info: the clean twin\'s plain public-read is info with the brief\'s reason, and the run exits 0', f?.severity === 'info' && f.message.includes('"Published under an open licence."') && r.findings.every((x) => x.severity === 'info') && exitCode(r) === 0, `${f?.severity}, exit ${exitCode(r)}`);
 }
 {
   // A role check beside one any signed-in user passes is no restriction:

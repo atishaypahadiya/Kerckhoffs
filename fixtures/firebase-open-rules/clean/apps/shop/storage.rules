@@ -9,7 +9,7 @@ service firebase.storage {
       allow read: if request.auth != null && firestore.exists(/databases/(default)/documents/teams/$(teamId)/members/$(request.auth.uid));
     }
     match /public/{allPaths=**} {
-      allow read: if resource.metadata.visibility == 'public';
+      allow read: if true;
       allow write: if false;
     }
   }

@@ -1,6 +1,6 @@
 // The k04 fixtures against Firebase's own rules engines: the Cloud Firestore,
 // Realtime Database and Cloud Storage emulators (fixtures/PLAN.md, k04).
-// Every planted row and decoy of firebase-open-rules and
+// Every planted, decoy and expected row of firebase-open-rules and
 // firebase-rules-permissive carries a probe, one request
 // ({ service, path, method, as, seed?, data?, expect? } in defects.json).
 // For each twin, the rules its project deploys (the file firebase.json
@@ -11,9 +11,10 @@
 //   stranger            signed in as mallory, who owns nothing
 //   owner               signed in as alice, who owns what the seeds own
 //   anonymous-sign-in   signed in anonymously, as guest
+//   admin               signed in as root, with the custom claim admin: true
 // A planted row's request must be allowed on the vulnerable twin and denied
-// on the clean one (unless the row says otherwise); a decoy's must give its
-// expect on both. So the semantics KERCKHOFFS assumes (OR across matches,
+// on the clean one (unless the row says otherwise); a decoy's or an
+// expected row's must give its expect on both. So the semantics KERCKHOFFS assumes (OR across matches,
 // rules_version 1 and 2 wildcards, the Realtime Database cascade, test-mode
 // dates) are checked against the engines that decide them, and every rules
 // file in the fixtures is compiled by Firebase's own compiler.
@@ -155,11 +156,11 @@ for (const check of CHECKS) {
   console.log(`\n${check}`);
   const twins = {};
   for (const twin of ['vulnerable', 'clean']) { twins[twin] = join(OUT, check, twin); copyTwin(check, twin, twins[twin]); }
-  const rows = [...spec.defects.map((d) => ({ ...d, kind: 'planted' })), ...spec.decoys.map((d) => ({ ...d, kind: 'decoy' }))];
+  const rows = [...spec.defects.map((d) => ({ ...d, kind: 'planted' })), ...spec.decoys.map((d) => ({ ...d, kind: 'decoy' })), ...(spec.expected ?? []).map((d) => ({ ...d, kind: 'expected' }))];
   for (const row of rows) {
-    if (!row.probe) { ok(`${row.id}: has a probe`, false, 'every planted row and decoy is checked against the emulator'); continue; }
+    if (!row.probe) { ok(`${row.id}: has a probe`, false, 'every planted, decoy and expected row is checked against the emulator'); continue; }
     const p = row.probe;
-    const want = (twin) => (row.kind === 'decoy'
+    const want = (twin) => (row.kind !== 'planted'
       ? (typeof p.expect === 'string' ? p.expect : p.expect?.[twin])
       : (p.expect?.[twin] ?? (twin === 'vulnerable' ? 'allow' : 'deny')));
     for (const twin of ['vulnerable', 'clean']) {
