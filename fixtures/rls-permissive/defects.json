@@ -17,6 +17,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 2
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.profiles",
+        "method": "select",
+        "as": "stranger",
+        "seed": {
+          "id": "alice",
+          "display_name": "Alice"
+        }
       }
     },
     {
@@ -27,6 +38,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 5
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.orders",
+        "method": "select",
+        "as": "stranger",
+        "seed": {
+          "user_id": "alice",
+          "total_cents": 100
+        }
       }
     },
     {
@@ -37,6 +59,22 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 13
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.invoices",
+        "method": "select",
+        "as": "stranger",
+        "claims": {
+          "user_metadata": {
+            "role": "admin"
+          }
+        },
+        "seed": {
+          "user_id": "alice",
+          "amount_cents": 500
+        }
       }
     },
     {
@@ -47,6 +85,21 @@
       "where": {
         "file": "supabase/migrations/20260201000000_tables.sql",
         "line": 14
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.wishlists",
+        "method": "select",
+        "as": "owner",
+        "seed": {
+          "user_id": "alice",
+          "sku": "mug"
+        },
+        "expect": {
+          "vulnerable": "allow",
+          "clean": "allow"
+        }
       }
     },
     {
@@ -57,6 +110,30 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 24
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.org_files",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.memberships",
+            "row": {
+              "org_id": 1,
+              "user_id": "mallory"
+            }
+          },
+          {
+            "table": "public.org_files",
+            "row": {
+              "id": 1,
+              "org_id": 2,
+              "path": "board.pdf"
+            }
+          }
+        ]
       }
     },
     {
@@ -67,6 +144,27 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 11
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.order_items",
+        "method": "insert",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "id": 1,
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "data": {
+          "order_id": 1,
+          "sku": "mug"
+        }
       }
     },
     {
@@ -77,6 +175,20 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 6
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.orders",
+        "method": "update",
+        "as": "owner",
+        "seed": {
+          "user_id": "alice",
+          "total_cents": 100
+        },
+        "data": {
+          "user_id": "mallory"
+        }
       }
     },
     {
@@ -87,6 +199,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 7
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.orders",
+        "method": "insert",
+        "as": "stranger",
+        "data": {
+          "user_id": "alice",
+          "total_cents": 1
+        }
       }
     }
   ],
@@ -97,6 +220,21 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 3
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.profiles",
+        "method": "update",
+        "as": "stranger",
+        "seed": {
+          "id": "alice",
+          "display_name": "Alice"
+        },
+        "data": {
+          "display_name": "Mallory"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -105,6 +243,18 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 8
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.orders",
+        "method": "delete",
+        "as": "stranger",
+        "seed": {
+          "user_id": "alice",
+          "total_cents": 100
+        },
+        "expect": "deny"
       }
     },
     {
@@ -113,6 +263,32 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 10
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.order_items",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "id": 1,
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          },
+          {
+            "table": "public.order_items",
+            "row": {
+              "id": 1,
+              "order_id": 1,
+              "sku": "mug"
+            }
+          }
+        ],
+        "expect": "deny"
       }
     },
     {
@@ -121,6 +297,18 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 14
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.invoices",
+        "method": "insert",
+        "as": "stranger",
+        "data": {
+          "user_id": "alice",
+          "amount_cents": 1
+        },
+        "expect": "deny"
       }
     },
     {
@@ -129,6 +317,18 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 16
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.notes",
+        "method": "select",
+        "as": "stranger",
+        "seed": {
+          "user_id": "alice",
+          "body": "private"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -137,6 +337,18 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 19
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.drafts",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "user_id": "alice",
+          "body": "private"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -145,6 +357,18 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 21
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.drafts",
+        "method": "insert",
+        "as": "owner",
+        "data": {
+          "user_id": "alice",
+          "body": "mine"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -153,6 +377,27 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 25
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.org_files",
+        "method": "insert",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.memberships",
+            "row": {
+              "org_id": 1,
+              "user_id": "mallory"
+            }
+          }
+        ],
+        "data": {
+          "org_id": 2,
+          "path": "planted.pdf"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -161,6 +406,31 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 26
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.org_notes",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.memberships",
+            "row": {
+              "org_id": 1,
+              "user_id": "mallory"
+            }
+          },
+          {
+            "table": "public.org_notes",
+            "row": {
+              "id": 1,
+              "org_id": 2,
+              "body": "minutes"
+            }
+          }
+        ],
+        "expect": "deny"
       }
     },
     {
@@ -169,6 +439,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 28
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.products",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "name": "mug"
+        },
+        "expect": "allow"
       }
     },
     {
@@ -177,6 +458,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 29
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.products",
+        "method": "insert",
+        "as": "anonymous",
+        "data": {
+          "name": "free mug"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -185,6 +477,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 31
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.guestbook",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "message": "hello"
+        },
+        "expect": "allow"
       }
     },
     {
@@ -193,6 +496,17 @@
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
         "line": 35
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.audit_log",
+        "method": "select",
+        "as": "stranger",
+        "seed": {
+          "event": "refund"
+        },
+        "expect": "deny"
       }
     }
   ]

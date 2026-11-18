@@ -1,0 +1,30 @@
+# Checks every row-level security planted row and decoy (k01 to k03)
+# against Postgres's own policy engine (scripts/pg-check.sh): the same
+# digest-pinned postgres image as local runs, with no network, and a stub
+# of Supabase's auth schema and grants. Not part of npm test, which needs
+# no Docker.
+name: postgres
+
+on:
+  push:
+    branches: [main]
+    paths: ['checks/rls-*.js', 'lib/policy.js', 'lib/sql*.js', 'fixtures/rls-*/**', 'fixtures/make.js', 'scripts/pg-*', '.github/workflows/postgres.yml']
+  pull_request:
+    paths: ['checks/rls-*.js', 'lib/policy.js', 'lib/sql*.js', 'fixtures/rls-*/**', 'fixtures/make.js', 'scripts/pg-*', '.github/workflows/postgres.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: bash scripts/pg-check.sh

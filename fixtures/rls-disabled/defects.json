@@ -16,6 +16,17 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 12
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.orders",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "user_id": "alice",
+          "total_cents": 100
+        }
       }
     },
     {
@@ -26,6 +37,17 @@
       "where": {
         "file": "supabase/migrations/20260104000000_debug_checkout.sql",
         "line": 3
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.coupons",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "code": "TEN",
+          "percent_off": 10
+        }
       }
     },
     {
@@ -36,6 +58,17 @@
       "where": {
         "file": "supabase/migrations/20260105000000_invoices.sql",
         "line": 3
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.invoices",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "user_id": "alice",
+          "amount_cents": 500
+        }
       }
     }
   ],
@@ -46,6 +79,18 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 4
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.products",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "name": "mug",
+          "price_cents": 100
+        },
+        "expect": "allow"
       }
     },
     {
@@ -54,6 +99,18 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 20
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.profiles",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "id": "alice",
+          "display_name": "Alice"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -62,6 +119,17 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 25
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "private.audit_log",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "event": "signin"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -70,6 +138,19 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 30
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.job_queue",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "payload": {
+            "job": "email"
+          }
+        },
+        "expect": "deny"
       }
     },
     {
@@ -78,6 +159,14 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 36
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.scratch_notes",
+        "method": "select",
+        "as": "anonymous",
+        "expect": "deny"
       }
     },
     {
@@ -86,6 +175,14 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 37
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.quoted_rows",
+        "method": "select",
+        "as": "anonymous",
+        "expect": "deny"
       }
     },
     {
@@ -94,6 +191,14 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 38
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.temp_rows",
+        "method": "select",
+        "as": "anonymous",
+        "expect": "deny"
       }
     },
     {
@@ -102,6 +207,14 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 40
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.legacy_carts",
+        "method": "select",
+        "as": "anonymous",
+        "expect": "deny"
       }
     },
     {
@@ -110,6 +223,17 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 44
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.\"Order_Archive\"",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "id": 1
+        },
+        "expect": "deny"
       }
     },
     {
@@ -118,6 +242,14 @@
       "where": {
         "file": "supabase/migrations/notes.sql",
         "line": 2
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.scratch",
+        "method": "select",
+        "as": "anonymous",
+        "expect": "deny"
       }
     }
   ]
