@@ -121,6 +121,11 @@ const PUBLIC_PREFIX_APPS = [
       { planted: 'k11j', title: "Stripe secret key under a configured envPrefix ('APP_')", severity: 'error', vulnerable: `APP_STRIPE_SECRET_KEY=sk_test_${MARK}`, clean: `STRIPE_SECRET_KEY=sk_test_${MARK}` },
       { decoy: 'x11-20', title: 'VITE_ in a project whose envPrefix replaces it', line: `VITE_STRIPE_SECRET_KEY=sk_test_${MARK}` },
     ],
+    sources: {
+      'src/report.js': [
+        { decoy: 'x11-27', title: "Another framework's prefix read in code, which this project's Vite does not expose", line: 'export const reportSecret = process.env.NEXT_PUBLIC_REPORT_SECRET;' },
+      ],
+    },
   },
   {
     dir: 'frameworks/api', name: 'fixture-api', deps: {}, env: '.env',
@@ -128,6 +133,21 @@ const PUBLIC_PREFIX_APPS = [
       { decoy: 'x11-21', title: 'A public-looking prefix in a project no framework reads', line: `PUBLIC_STRIPE_SECRET_KEY=sk_test_${MARK}` },
       { decoy: 'x11-22', title: 'A public-looking prefix in a project no framework reads', line: `NEXT_PUBLIC_SUPABASE_SECRET_KEY=sb_secret_${MARK}` },
     ],
+  },
+  {
+    // No env file at all: the variables are set where the app is deployed,
+    // and only the code that reads them says what they are called.
+    dir: 'frameworks/next-deployed', name: 'fixture-next-deployed', deps: { next: '^16.0.0' }, env: null,
+    sources: {
+      'src/server/payouts.ts': [
+        '// Server code. The variables are set in the hosting dashboard, not in a file.',
+        { planted: 'k11k', title: 'A secret by name under NEXT_PUBLIC_, read in code, with no env file defining it', severity: 'warning', symbol: 'NEXT_PUBLIC_PAYOUTS_SIGNING_SECRET', vulnerable: 'export const signingSecret = () => process.env.NEXT_PUBLIC_PAYOUTS_SIGNING_SECRET;', clean: 'export const signingSecret = () => process.env.PAYOUTS_SIGNING_SECRET;' },
+        { decoy: 'x11-24', title: 'A URL under the public prefix, read in code', line: 'export const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;' },
+        { decoy: 'x11-25', title: 'An anon key by name, read in code', line: "export const anonKey = process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY'];" },
+        { decoy: 'x11-26', title: 'A secret name under the public prefix in a comment, not a read', line: '// process.env.NEXT_PUBLIC_ADMIN_PASSWORD was replaced by a server-only variable.' },
+      ],
+    },
+    rows: [],
   },
   {
     // No manifest: an env file beside no package.json is loaded by no
@@ -1209,7 +1229,25 @@ function buildEnvCheck({ check, apps }) {
         decoys.push({ id: row.decoy, title: row.title, where: { file: at(app.env), line } });
       }
     }
-    for (const twin of ['vulnerable', 'clean']) files[twin][at(app.env)] = lines[twin].join('\n') + '\n';
+    if (app.env) for (const twin of ['vulnerable', 'clean']) files[twin][at(app.env)] = lines[twin].join('\n') + '\n';
+    // Source files with rows of their own: reads of variables in code.
+    for (const [f, rows] of Object.entries(app.sources ?? {})) {
+      const src = { vulnerable: [], clean: [] };
+      for (const row of rows) {
+        const line = src.vulnerable.length + 1;
+        if (typeof row === 'string') { src.vulnerable.push(row); src.clean.push(row); continue; }
+        if (row.planted) {
+          src.vulnerable.push(row.vulnerable);
+          src.clean.push(row.clean);
+          defects.push({ id: row.planted, check, title: row.title, severity: row.severity, where: { file: at(f), line, symbol: row.symbol }, fixedInClean: 'the read renamed to an unprefixed variable, same line' });
+        } else {
+          src.vulnerable.push(row.line);
+          src.clean.push(row.line);
+          decoys.push({ id: row.decoy, title: row.title, where: { file: at(f), line } });
+        }
+      }
+      for (const twin of ['vulnerable', 'clean']) files[twin][at(f)] = src[twin].join('\n') + '\n';
+    }
   }
   return { files, defects, decoys };
 }

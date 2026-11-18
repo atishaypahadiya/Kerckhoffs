@@ -127,6 +127,18 @@
         "symbol": "APP_STRIPE_SECRET_KEY"
       },
       "fixedInClean": "renamed to STRIPE_SECRET_KEY, same line"
+    },
+    {
+      "id": "k11k",
+      "check": "secret-public-prefix",
+      "title": "A secret by name under NEXT_PUBLIC_, read in code, with no env file defining it",
+      "severity": "warning",
+      "where": {
+        "file": "frameworks/next-deployed/src/server/payouts.ts",
+        "line": 2,
+        "symbol": "NEXT_PUBLIC_PAYOUTS_SIGNING_SECRET"
+      },
+      "fixedInClean": "the read renamed to an unprefixed variable, same line"
     }
   ],
   "decoys": [
@@ -291,6 +303,14 @@
       }
     },
     {
+      "id": "x11-27",
+      "title": "Another framework's prefix read in code, which this project's Vite does not expose",
+      "where": {
+        "file": "frameworks/vite-env-prefix/src/report.js",
+        "line": 1
+      }
+    },
+    {
       "id": "x11-21",
       "title": "A public-looking prefix in a project no framework reads",
       "where": {
@@ -304,6 +324,30 @@
       "where": {
         "file": "frameworks/api/.env",
         "line": 4
+      }
+    },
+    {
+      "id": "x11-24",
+      "title": "A URL under the public prefix, read in code",
+      "where": {
+        "file": "frameworks/next-deployed/src/server/payouts.ts",
+        "line": 3
+      }
+    },
+    {
+      "id": "x11-25",
+      "title": "An anon key by name, read in code",
+      "where": {
+        "file": "frameworks/next-deployed/src/server/payouts.ts",
+        "line": 4
+      }
+    },
+    {
+      "id": "x11-26",
+      "title": "A secret name under the public prefix in a comment, not a read",
+      "where": {
+        "file": "frameworks/next-deployed/src/server/payouts.ts",
+        "line": 5
       }
     },
     {

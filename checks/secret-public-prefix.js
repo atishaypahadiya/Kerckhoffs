@@ -17,12 +17,17 @@
 //   4. The value is a key whose issuer documents it as secret: an error.
 //   5. Otherwise the name: a secret token in it (SECRET, PASSWORD, PRIVATE,
 //      SERVICE_ROLE, DATABASE_URL) and no client-safe sign is a warning.
+// And for each project with a framework, the variables its source code reads
+// (process.env.X, import.meta.env.X, SvelteKit's $env imports) that no env
+// file of the project defines: their values are set where the app is
+// deployed, so only the name can be judged, by rules 2 and 5. A read in a
+// line comment is not a read.
 // Values are never written to a finding; lib/keys.js describes a key by
 // issuer, kind, prefix and length only, and core/finding.js refuses a finding
 // that contains any value the check read.
 
 import { join, dirname, basename } from 'node:path';
-import { references, projectOf, uniqueLines } from '../lib/refs.js';
+import { references, projectOf, uniqueLines, projectFiles, envReads } from '../lib/refs.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
@@ -47,6 +52,11 @@ const FLAG_HEADS = ['ENABLE', 'DISABLE', 'ALLOW', 'REQUIRE', 'FEATURE', 'FLAG'];
 // A name that ends in one of these is about a secret, not one: the address of
 // a reset page, the name of a header (DATABASE_URL excepted, above).
 const NOT_A_VALUE_TAILS = ['URL', 'URI', 'ENDPOINT', 'PATH', 'HEADER', 'NAME', 'KIND', 'TYPE'];
+
+// Files whose reads of environment variables count: code a bundler builds.
+const CODE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/;
+// A whole-line comment: // ..., or a line of a block comment.
+const COMMENT = /^\s*(?:\/\/|\/\*|\*)/;
 
 const has = (tokens, seq) => tokens.some((_, i) => seq.every((s, j) => tokens[i + j] === s));
 
@@ -119,10 +129,85 @@ export function run(root) {
       }, { forbidden }));
     }
   });
+  // Reads in code of variables no env file of the project defines.
+  const defined = new Map();
+  for (const file of files) {
+    const proj = projectOf(root, file);
+    if (proj === null || posixDir(file) !== proj) continue;
+    try { for (const v of read(root, file)) (defined.get(proj) ?? defined.set(proj, new Set()).get(proj)).add(v.name); } catch { /* a gap already, above */ }
+  }
+  const manifests = walk(root, (name) => name === 'package.json');
+  let codeReads = 0;
+  for (const m of manifests) perFile(gaps, m, () => {
+    const proj = posixDir(m);
+    const dir = proj === '.' ? root : join(root, proj);
+    if (!projects.has(dir)) {
+      const p = frameworksOf(dir, proj);
+      notes.push(...p.notes);
+      gaps.push(...p.gaps);
+      projects.set(dir, p);
+    }
+    const { frameworks } = projects.get(dir);
+    if (!frameworks.length) return;
+    const reads = new Map();
+    for (const file of projectFiles(root, proj)) {
+      if (!CODE.test(file)) continue;
+      let text;
+      try { text = decode(readFileSync(join(root, file))); } catch { continue; }
+      if (text.length > 1 << 20) continue;
+      text.split('\n').forEach((line, i) => {
+        if (COMMENT.test(line)) return;
+        for (const name of envReads(line)) {
+          if (defined.get(proj)?.has(name)) continue;
+          (reads.get(name) ?? reads.set(name, []).get(name)).push({ file, line: i + 1, symbol: name });
+        }
+      });
+    }
+    for (const [name, locs] of reads) {
+      const exposedBy = frameworks.filter((f) => f.prefixes.some((p) => name.startsWith(p)));
+      if (!exposedBy.length) continue;
+      const prefix = exposedBy[0].prefixes.find((p) => name.startsWith(p));
+      const token = secretToken(name.slice(prefix.length), '');
+      if (!token) continue;
+      codeReads++;
+      const who = exposedBy.map((f) => f.name).join(' and ');
+      const where = uniqueLines(locs);
+      const plain = name.slice(prefix.length);
+      const extension = {
+        ...BASE,
+        variable: name,
+        publicPrefix: prefix,
+        frameworks: exposedBy.map((f) => f.id),
+        basis: 'name',
+        token,
+        fix: {
+          kind: 'guided',
+          locations: where,
+          symbols: [name],
+          note: `No env file in the repository defines ${name}, so its value is set where the app is deployed. Rename it there to ${plain}, change ${where.length === 1 ? 'the read' : `the ${where.length} reads`} listed to ${plain}, keep ${where.length === 1 ? 'it' : 'them'} in server code, and rebuild. If it held a secret, rotate it.`,
+        },
+      };
+      const errors = validate(extensionSchema, extension);
+      if (errors.length) throw new Error(`kerckhoffs extension for ${name}: ${errors.join('; ')}`);
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: 'warning',
+        fingerprint: fingerprint(CHECK, `${proj}#code#${name}`),
+        message: `${name} is read in code (${where[0].file}:${where[0].line}${where.length > 1 ? ` and ${where.length - 1} more` : ''}) and named as a secret (${token}), but carries the public prefix ${prefix}, which ${who} exposes to client code. No env file in the repository defines it, so it is set where the app is deployed. If it holds a secret, drop the prefix and read it on the server only; if it is public, rename it so it does not look secret.`,
+        floor: 'security',
+        detection: ['config'],
+        rules: ['SEC-02'],
+        where: { locations: where },
+        extension,
+      }, { forbidden: [] }));
+    }
+  });
   return {
     findings,
     run: {
       envFiles: files.length,
+      codeReads,
       projects: [...projects].map(([dir, p]) => ({ dir: rel(root, dir), frameworks: p.frameworks.map((f) => ({ id: f.id, prefixes: f.prefixes })) })),
       notes,
     },
@@ -164,4 +249,5 @@ function nameColumn(root, file, v) {
 }
 
 const cap = (s) => ({ stripe: 'Stripe', supabase: 'Supabase' }[s] ?? s);
+const posixDir = (file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.');
 const rel = (root, dir) => (dir === root ? '.' : dir.slice(root.length + 1).split('\\').join('/'));
