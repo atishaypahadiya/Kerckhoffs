@@ -95,17 +95,43 @@ function invalid(rs, key, segs, entry) {
 
 // The requests that must not get through, per method:
 // [{ caller, existing, fixed, hand? }].
+// publicWhen: a read must not reach a stored document that is not public,
+// whatever else its field holds: the other value, null, and every other
+// value the rules compare the field with; a write must reach no stored
+// document, public or not (public is for reads). Each is a scenario of its
+// own, so a rule open for any one of them is found.
 function scenarios(rs, entry, method) {
+  const half = halfOf(entry, method);
+  const flag = half.publicWhen ?? half.readFlag;
+  const base = baseScenarios(rs, entry, method);
+  if (!flag) return base;
+  const values = flagValues(rs, flag, !half.publicWhen);
+  return base.flatMap((sc) => (sc.existing instanceof Map ? values.map((v) => ({ ...sc, existing: new Map([...sc.existing, [flag.field, v]]) })) : [sc]));
+}
+
+// The values a flag field is tried with: for a read, every value but the
+// public one; for a write, the public one too.
+function flagValues(rs, flag, write) {
+  const quoted = [];
+  const re = new RegExp(`resource\\.data\\.${flag.field}\\s*(?:==|!=)\\s*(?:'([^']*)'|"([^"]*)"|(-?[0-9.]+|true|false|null))|(?:'([^']*)'|"([^"]*)"|(-?[0-9.]+|true|false|null))\\s*(?:==|!=)\\s*resource\\.data\\.${flag.field}\\b`, 'g');
+  for (const st of rs.statements) for (const m of (st.text ?? '').matchAll(re)) {
+    const raw = m.slice(1).find((x) => x !== undefined);
+    const bare = m[3] ?? m[6];
+    quoted.push(bare === undefined ? raw : bare === 'true' ? true : bare === 'false' ? false : bare === 'null' ? null : Number(bare));
+  }
+  const others = [notFlag(flag.equals), null, ...quoted].filter((v) => v !== flag.equals);
+  const unique = others.filter((v, i) => others.findIndex((w) => Object.is(w, v)) === i);
+  return write ? [flag.equals, ...unique] : unique;
+}
+
+function baseScenarios(rs, entry, method) {
   entry = halfOf(entry, method);
   const { field } = ownerOf(entry);
   // Anyone first: a rule that lets in a caller with no sign-in is reported
   // as open to anyone, not only to signed-in users.
   const callers = ['anonymous', 'signed-in'];
   const fresh = method === 'create';
-  // publicWhen: a read must not reach a stored document that is not
-  // public; a write must not reach one that is (public is for reads).
-  const flag = entry.publicWhen ? [[entry.publicWhen.field, notFlag(entry.publicWhen.equals)]] : entry.readFlag ? [[entry.readFlag.field, entry.readFlag.equals]] : [];
-  const stored = (known) => (fresh ? null : new Map([...known, ...flag]));
+  const stored = (known) => (fresh ? null : new Map(known));
   if (entry.access === 'owner' && field) {
     const theirs = [[field, OWNER]];
     if (method === 'create') return callers.map((caller) => ({ caller, existing: null, fixed: new Map(theirs) }));

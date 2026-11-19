@@ -800,6 +800,27 @@ const P = 'secret-public-prefix';
   ok('leak guard: a finding carrying a JWT it read is refused, without echoing it', /secret material/.test(msg) && !msg.includes('eyJ'));
 }
 
+// ---- publicWhen: every value of the flag is tried ----
+// A write must reach no stored document, public or not; a read none that
+// is not public, whatever its flag holds (null too). A rule open for only
+// one such value is still found.
+{
+  const FRP = 'firebase-rules-permissive';
+  const mutate = (name, from, to) => {
+    const d = copy(FRP, name, { twin: 'clean' });
+    const f = join(d, 'apps', 'cookbook', 'firestore.rules');
+    const text = readFileSync(f, 'utf8');
+    if (!text.includes(from)) return null;
+    writeFileSync(f, text.replace(from, to));
+    return scan(d, { only: spec(FRP).checks });
+  };
+  const hit = (r, method) => r?.status === 'complete' && r.findings.some((f) => f.check === FRP && f.kerckhoffs?.path === 'recipes/{recipeId}' && f.kerckhoffs.methods.includes(method));
+  let r = mutate('flag-write-private', 'allow delete: if request.auth != null && resource.data.author == request.auth.uid;', 'allow delete: if resource.data.isPublic == false;');
+  ok('publicWhen: a delete open on every document that is not public is found (the write is tried with private documents too)', hit(r, 'delete'), r ? `${r.status}, ${r.findings.length} findings` : 'rule not found');
+  r = mutate('flag-read-null', 'allow get: if resource.data.isPublic == true || (request.auth != null && resource.data.author == request.auth.uid);', 'allow get: if resource.data.isPublic != false;');
+  ok('publicWhen: a get open where the flag is null is found (a read is tried with every value but the public one)', hit(r, 'get'), r ? `${r.status}, ${r.findings.length} findings` : 'rule not found');
+}
+
 // ---- Briefs: read and write declared separately ----
 // An old brief and the same brief with each public-read entry written as
 // read public, write server (and signed-in-read as read signed-in, write
