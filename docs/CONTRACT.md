@@ -1,6 +1,6 @@
 # KERCKHOFFS contract
 
-What a caller can rely on when running KERCKHOFFS, version 0.1.0. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes).
+What a caller can rely on when running KERCKHOFFS, version 0.2.0. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes).
 
 ## Invocation
 
