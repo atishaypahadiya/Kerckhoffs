@@ -40,7 +40,7 @@ import {
   selfProbe, relText, anonymousSentence, anonymousState, METHODS, READS,
 } from '../lib/firebase.js';
 import { decide, OWNER, CALLER, ANY } from '../lib/firebase-eval.js';
-import { briefFor, BRIEF, halfFor, isSplit, accessLabel, accessFor, declaredHalves } from '../lib/brief.js';
+import { briefFor, BRIEF, halfFor, isSplit, accessLabel, accessFor, declaredHalves, notFlag } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -60,7 +60,12 @@ const isRead = (m) => READS.includes(m) || m === 'read';
 // Read and write declared separately: what each half lets through.
 const READ_SAID = { owner: 'only its owner may read it', public: 'anyone may read it', 'signed-in': 'any signed-in user may read it', server: 'no client may read it' };
 const WRITE_SAID = { owner: 'only its owner may write it', public: 'anyone may write it', 'signed-in': 'any signed-in user may write it', server: 'no client may write it' };
-const declaredText = (entry) => (isSplit(entry) ? `${READ_SAID[entry.read.access]} and ${WRITE_SAID[entry.write.access]}` : DECLARED[entry.access]);
+// A publicWhen flag adds the documents anyone may read.
+const flagValue = (v) => (typeof v === 'string' ? `'${v}'` : String(v));
+const flagSaid = (e) => (e?.publicWhen ? `, except that anyone may read one whose ${e.publicWhen.field} is ${flagValue(e.publicWhen.equals)}` : '');
+const declaredText = (entry) => (isSplit(entry)
+  ? `${READ_SAID[entry.read.access]}${flagSaid(entry.read)} and ${WRITE_SAID[entry.write.access]}`
+  : `${DECLARED[entry.access]}${flagSaid(entry)}`);
 // The half a method is judged against (the entry itself unless reads and
 // writes are declared separately).
 const halfOf = (entry, method) => halfFor(entry, isRead(method));
@@ -83,6 +88,8 @@ function invalid(rs, key, segs, entry) {
   if (variable && !segs.some((s) => s.kind === 'var' && s.name === variable)) return `its owner ${entry.owner} is not a wildcard of ${key}`;
   if (field && rs.service === 'storage') return 'a Storage path\'s owner is a path wildcard, such as {userId}';
   if (rs.service === 'database' && segs.some((s) => s.kind === 'rec')) return 'Realtime Database paths have no recursive wildcards';
+  const flagged = [entry, entry.read].some((e) => e?.publicWhen);
+  if (flagged && rs.service !== 'firestore') return 'publicWhen is judged for Cloud Firestore documents only, not yet for Storage files or Realtime Database nodes';
   return null;
 }
 
@@ -95,7 +102,10 @@ function scenarios(rs, entry, method) {
   // as open to anyone, not only to signed-in users.
   const callers = ['anonymous', 'signed-in'];
   const fresh = method === 'create';
-  const stored = (known) => (fresh ? null : new Map(known));
+  // publicWhen: a read must not reach a stored document that is not
+  // public; a write must not reach one that is (public is for reads).
+  const flag = entry.publicWhen ? [[entry.publicWhen.field, notFlag(entry.publicWhen.equals)]] : entry.readFlag ? [[entry.readFlag.field, entry.readFlag.equals]] : [];
+  const stored = (known) => (fresh ? null : new Map([...known, ...flag]));
   if (entry.access === 'owner' && field) {
     const theirs = [[field, OWNER]];
     if (method === 'create') return callers.map((caller) => ({ caller, existing: null, fixed: new Map(theirs) }));
@@ -244,6 +254,12 @@ const ruleVariable = (rs, st, segs, entry) => ownerBinding(rs, st, segs, entry).
 // for nothing (the method is not judged).
 function scopedCond(rs, entry, method, name) {
   entry = halfOf(entry, method);
+  // A read with publicWhen lets the public documents through first.
+  if (entry.publicWhen && entry.access === 'owner') {
+    const rest = scopedCond(rs, { ...entry, publicWhen: undefined }, method, name);
+    const { field: f, equals: v } = entry.publicWhen;
+    return rest && `resource.data.${f} == ${flagValue(v)} || (${rest})`;
+  }
   const { field } = ownerOf(entry);
   const db = rs.service === 'database';
   if (entry.access === 'server' || ((entry.access === 'public-read' || entry.access === 'signed-in-read') && !isRead(method))) return 'false';

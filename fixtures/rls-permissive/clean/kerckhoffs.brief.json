@@ -16,6 +16,8 @@
     "public.support_tickets": { "access": "owner", "owner": "user_id" },
     "public.Post": { "access": "owner", "owner": "authorId" },
     "public.posts": { "read": { "access": "public", "reason": "Anyone reads the blog." }, "write": { "access": "owner", "owner": "author_id" } },
+    "public.recipes": { "access": "owner", "owner": "user_id", "publicWhen": { "column": "is_public", "equals": true } },
+    "public.photos": { "access": "owner", "owner": "user_id", "publicWhen": { "column": "is_public", "equals": true } },
     "public.guestbook": { "access": "public", "reason": "A public guestbook: anyone may sign it and read it." }
   }
 }

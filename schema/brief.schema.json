@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/brief.schema.json",
   "title": "KERCKHOFFS brief",
-  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth and separate read and write access were added without changing it, and every section is optional.",
+  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth, separate read and write access and publicWhen were added without changing it, and every section is optional.",
   "type": "object",
   "required": ["brief"],
   "additionalProperties": false,
@@ -140,6 +140,7 @@
       "properties": {
         "access": { "enum": ["owner"], "description": "Only the user whose id is in the owner column may read or write a row." },
         "owner": { "$ref": "#/$defs/column", "description": "The column holding the owning user's id, compared with auth.uid()." },
+        "publicWhen": { "$ref": "#/$defs/publicWhenColumn" },
         "note": { "type": "string" }
       }
     },
@@ -161,6 +162,7 @@
             "key": { "$ref": "#/$defs/column", "description": "The parent's key that column points at; default id." }
           }
         },
+        "publicWhen": { "$ref": "#/$defs/publicWhenColumn" },
         "note": { "type": "string" }
       }
     },
@@ -183,6 +185,7 @@
             "user": { "$ref": "#/$defs/column" }
           }
         },
+        "publicWhen": { "$ref": "#/$defs/publicWhenColumn" },
         "note": { "type": "string" }
       }
     },
@@ -256,6 +259,7 @@
           "pattern": "^(?:\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)$",
           "description": "Who owns it: a wildcard of the key holding the owner's user id ({userId}, or $uid in the Realtime Database), or a field of the document (Firestore) or child of the node (Realtime Database) holding it, compared with request.auth.uid or auth.uid."
         },
+        "publicWhen": { "$ref": "#/$defs/publicWhenField" },
         "note": { "type": "string" }
       }
     },
@@ -312,6 +316,26 @@
           }
         }
       ]
+    },
+    "publicWhenColumn": {
+      "type": "object",
+      "required": ["column", "equals"],
+      "additionalProperties": false,
+      "description": "Reads only: a row is public, readable by anyone, when this column holds this value (is_public = true); the others keep the entry's access. Never applies to writes.",
+      "properties": {
+        "column": { "$ref": "#/$defs/column" },
+        "equals": { "type": ["boolean", "string", "number"] }
+      }
+    },
+    "publicWhenField": {
+      "type": "object",
+      "required": ["field", "equals"],
+      "additionalProperties": false,
+      "description": "Reads only, Cloud Firestore only: a document is public, readable by anyone, when this field holds this value (isPublic == true); the others keep the entry's access. Never applies to writes. On a Storage or Realtime Database path the entry is not judged (a note).",
+      "properties": {
+        "field": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "equals": { "type": ["boolean", "string", "number"] }
+      }
     }
   }
 }

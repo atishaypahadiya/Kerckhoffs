@@ -264,7 +264,7 @@ const PCHECKS = [RP, 'brief-missing'];
   const r = scan(d, { only: PCHECKS });
   const missing = r.findings.filter((f) => f.check === 'brief-missing').length;
   const open = fps(r).filter((f) => f.startsWith(`${RP}|`)).sort();
-  ok('no brief: the report stays complete, with a brief-missing warning for each of the 16 reachable tables', r.status === 'complete' && missing === 16, `status ${r.status}, ${missing} warnings`);
+  ok('no brief: the report stays complete, with a brief-missing warning for each of the 18 reachable tables', r.status === 'complete' && missing === 18, `status ${r.status}, ${missing} warnings`);
   ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, k02g\'s writes, and the guestbook nothing now declares public), and only those',
     open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`, `${RP}|supabase|public.posts|delete`, `${RP}|supabase|public.posts|insert`, `${RP}|supabase|public.posts|update`].join(), open.join(', '));
 }

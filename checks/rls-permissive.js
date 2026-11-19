@@ -63,10 +63,14 @@ const DECLARED = {
 // Read and write declared separately: what each half lets through.
 const READ_SAID = { owner: 'only the row\'s owner may read it', tenant: 'only members of the row\'s tenant may read it', public: 'anyone may read it', server: 'no client may read it' };
 const WRITE_SAID = { owner: 'only the row\'s owner may write it', tenant: 'only members of the row\'s tenant may write it', public: 'anyone may write it', server: 'no client may write it' };
-const declaredText = (entry) => (isSplit(entry) ? `${READ_SAID[entry.read.access]} and ${WRITE_SAID[entry.write.access]}` : DECLARED[entry.access]);
+// A publicWhen flag adds the rows anyone may read.
+const flagSaid = (e) => (e?.publicWhen ? `, except that anyone may read a row whose ${e.publicWhen.column} is ${typeof e.publicWhen.equals === 'string' ? `'${e.publicWhen.equals}'` : e.publicWhen.equals}` : '');
+const declaredText = (entry) => (isSplit(entry)
+  ? `${READ_SAID[entry.read.access]}${flagSaid(entry.read)} and ${WRITE_SAID[entry.write.access]}`
+  : `${DECLARED[entry.access]}${flagSaid(entry)}`);
 const FIX = {
-  owner: (e, brief, t) => (e.via ? `scope it through ${e.via.parent}: ${scoped(e, brief, t)}` : `scope it to the owner: ${scoped(e, brief, t)}`),
-  tenant: (e, brief, t) => `scope it to members: ${scoped(e, brief, t)}`,
+  owner: (e, brief, t) => (e.via ? `scope it through ${e.via.parent}${e.publicWhen ? ' and the public rows' : ''}: ${scoped(e, brief, t)}` : `scope it to the owner${e.publicWhen ? ' and the public rows' : ''}: ${scoped(e, brief, t)}`),
+  tenant: (e, brief, t) => `scope it to members${e.publicWhen ? ' and the public rows' : ''}: ${scoped(e, brief, t)}`,
   'public-read': () => 'drop the write policy; writes belong on the server, with the secret key',
   server: () => 'drop the policy; the server reaches it with the secret key, which bypasses row-level security',
 };

@@ -41,4 +41,9 @@ create policy "Post: author edits" on public."Post" for update to authenticated 
 
 create policy "posts: anyone reads" on public.posts for select to anon, authenticated using (true);
 create policy "posts: members edit" on public.posts for all to authenticated using ((select auth.uid()) = author_id) with check ((select auth.uid()) = author_id);
+
+create policy "recipes: public or own" on public.recipes for select to anon, authenticated using (is_public = true or (select auth.uid()) = user_id);
+create policy "recipes: owner adds" on public.recipes for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "recipes: edit" on public.recipes for update to authenticated using ((select auth.uid()) = user_id);
+create policy "photos: read" on public.photos for select to anon, authenticated using (is_public or (select auth.uid()) = user_id);
 -- public.audit_log: no policies; the server writes it with the secret key.

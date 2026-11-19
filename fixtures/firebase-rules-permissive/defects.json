@@ -35,6 +35,51 @@
       }
     },
     {
+      "id": "k04ae",
+      "check": "firebase-rules-permissive",
+      "title": "recipes is public to read where isPublic is true; list also lets any signed-in user through, so private recipes are listed",
+      "severity": "error",
+      "where": {
+        "file": "apps/cookbook/firestore.rules",
+        "line": 7
+      },
+      "probe": {
+        "project": "apps/cookbook",
+        "service": "firestore",
+        "path": "recipes",
+        "method": "list",
+        "as": "stranger",
+        "seed": {
+          "author": "alice",
+          "title": "Soup",
+          "isPublic": false
+        },
+        "seedPath": "recipes/r1"
+      }
+    },
+    {
+      "id": "k04af",
+      "check": "firebase-rules-permissive",
+      "title": "The publicWhen flag let through on update and delete: anyone, with no sign-in, deletes a public recipe",
+      "severity": "error",
+      "where": {
+        "file": "apps/cookbook/firestore.rules",
+        "line": 9
+      },
+      "probe": {
+        "project": "apps/cookbook",
+        "service": "firestore",
+        "path": "recipes/r2",
+        "method": "delete",
+        "as": "anonymous",
+        "seed": {
+          "author": "alice",
+          "title": "Bread",
+          "isPublic": true
+        }
+      }
+    },
+    {
       "id": "k04h",
       "check": "firebase-rules-permissive",
       "title": "Any signed-in user may create an order owned by someone else",
@@ -341,6 +386,27 @@
         "as": "stranger",
         "seed": {
           "name": "Alice"
+        },
+        "expect": "deny"
+      }
+    },
+    {
+      "id": "x04-31",
+      "title": "get of public recipes by the brief's publicWhen flag, or the author's own",
+      "where": {
+        "file": "apps/cookbook/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/cookbook",
+        "service": "firestore",
+        "path": "recipes/r1",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "author": "alice",
+          "title": "Soup",
+          "isPublic": false
         },
         "expect": "deny"
       }

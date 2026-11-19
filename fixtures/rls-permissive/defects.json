@@ -84,7 +84,7 @@
       "severity": "warning",
       "where": {
         "file": "supabase/migrations/20260201000000_tables.sql",
-        "line": 16
+        "line": 18
       },
       "probe": {
         "project": ".",
@@ -175,6 +175,53 @@
         "seed": {
           "author_id": "alice",
           "title": "Hello"
+        },
+        "data": {
+          "title": "Defaced"
+        }
+      }
+    },
+    {
+      "id": "k02h",
+      "check": "rls-permissive",
+      "title": "photos is public to read where is_public = true; is_public is not null holds for every row, so anyone reads the private ones",
+      "severity": "error",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 48
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.photos",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "user_id": "alice",
+          "path": "me.jpg",
+          "is_public": false
+        }
+      }
+    },
+    {
+      "id": "k02i",
+      "check": "rls-permissive",
+      "title": "recipes is public to read where is_public = true; the update policy lets that flag through too, so any signed-in user edits every public recipe",
+      "severity": "error",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 47
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.recipes",
+        "method": "update",
+        "as": "stranger",
+        "seed": {
+          "user_id": "alice",
+          "title": "Soup",
+          "is_public": true
         },
         "data": {
           "title": "Defaced"
@@ -599,11 +646,32 @@
       }
     },
     {
+      "id": "x02-17",
+      "title": "Public rows by a flag, or the owner's own: the brief's publicWhen (is_public = true) OR-ed with the owner column",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 45
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.recipes",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "user_id": "alice",
+          "title": "Soup",
+          "is_public": false
+        },
+        "expect": "deny"
+      }
+    },
+    {
       "id": "x02-12",
       "title": "A server-only table with row-level security on and no policies",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 44
+        "line": 49
       },
       "probe": {
         "project": ".",

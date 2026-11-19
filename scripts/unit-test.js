@@ -300,6 +300,25 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   rmSync(dir, { recursive: true, force: true });
 }
 
+// publicWhen: refused in a write half (a reading gap, the run partial);
+// on a Storage path, a note that the entry is not judged.
+{
+  const dir = join(ROOT, 'dist', 'unit-flag');
+  const brief = (b) => { rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, ...b })); };
+  const flag = { field: 'isPublic', equals: true };
+  brief({ firestore: { 'recipes/{id}': { read: { access: 'owner', owner: 'author' }, write: { access: 'owner', owner: 'author', publicWhen: flag } } } });
+  writeFileSync(join(dir, 'firebase.json'), '{ "firestore": { "rules": "firestore.rules" } }\n');
+  writeFileSync(join(dir, 'firestore.rules'), "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /recipes/{id} {\n      allow read: if false;\n    }\n  }\n}\n");
+  let r = await scan(dir);
+  ok('brief: publicWhen in a write half is refused, and the run is partial', r.status === 'partial' && /publicWhen makes rows or documents public to read, never to write, so it cannot be in a write half \(recipes\/\{id\}\)/.test(r.reason), r.reason);
+  brief({ storage: { 'photos/{userId}/{file=**}': { access: 'owner', owner: '{userId}', publicWhen: flag } } });
+  writeFileSync(join(dir, 'firebase.json'), '{ "storage": { "rules": "storage.rules" } }\n');
+  writeFileSync(join(dir, 'storage.rules'), "rules_version = '2';\nservice firebase.storage {\n  match /b/{bucket}/o {\n    match /photos/{userId}/{file=**} {\n      allow read: if request.auth != null && request.auth.uid == userId;\n    }\n  }\n}\n");
+  r = await scan(dir);
+  ok('brief: publicWhen on a Storage path is a note that the entry is not judged', r.status === 'complete' && JSON.stringify(r.kerckhoffs ?? {}).includes('publicWhen is judged for Cloud Firestore documents only'), r.status);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 // The command line's exit codes (research/finding1-requirements.md).
 const UNIT = join(ROOT, 'dist', 'unit');
 rmSync(UNIT, { recursive: true, force: true });
