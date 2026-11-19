@@ -53,7 +53,7 @@ Local probes are non-destructive by default: they read, and the only writes are 
 |---|---|---|
 | For each handler: does it read an id from params or body and query by it, with no comparison against the session user on every path to the query? Does a state-changing handler have a path that reaches the write with no authentication check? Is a token read with `decode` rather than `verify`? Is authorisation expressed only in client code? | Route middleware: which routes a matcher excludes from authentication | With two test users from the brief: A creates a record; B and an anonymous caller each try to read, change and delete it by id. Any success is a finding with the exact request as evidence |
 
-**Checks:** `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`.
+**Checks:** `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`.
 
 The static check will not be complete; authorisation can live in many shapes. It targets the commonest shape and is backed by the local replay, which does not care how the check is written.
 
@@ -69,7 +69,7 @@ The static check will not be complete; authorisation can live in many shapes. It
 |---|---|---|
 | Scan the built output and source maps, not only source, with key patterns and the framework's prefix rules; tell publishable from secret keys (SEC-03); scan git history; find `process.env.X \|\| '<literal>'` for secret-named variables | `.env*` files tracked by git; secret-shaped names (`SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `sk_`) behind a public prefix | Fetch every script and source map the app serves and scan them; request `/.env`, `/.git/HEAD` and similar |
 
-**Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`.
+**Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`, `secret-in-url`, `live-key-in-tests`.
 
 KERCKHOFFS does not verify a found key by calling its issuer. Verification sends the key to a third party, and the fixture keys are fakes. A key in the bundle is a finding whether or not it works.
 
@@ -85,7 +85,7 @@ KERCKHOFFS does not verify a found key by calling its issuer. Verification sends
 |---|---|---|
 | Request body spread or passed whole into a create or update; columns such as `price`, `total`, `role`, `owner_id`, `user_id`, `status`, `paid` written from request fields; numeric fields with no schema or bounds; client-side inserts of those columns | Database column defaults and check constraints in migrations (a `check (quantity > 0)` satisfies the bounds check) | Replay a valid create with an extra `role` or `payment_status` field and with a negative quantity; read the record back |
 
-**Checks:** `mass-assignment`, `client-derived-value`, `input-bounds`.
+**Checks:** `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`.
 
 ### 5. Server-side request forgery
 
@@ -131,7 +131,7 @@ HSTS is checked in configuration only: browsers ignore it over plain HTTP, so a 
 |---|---|---|
 | A limiter defined or imported but not applied to the sign-in, sign-up, reset and code routes (resolve the router to see what each route passes through); a key function reading a forwarded header | Managed auth settings, where the provider's limits apply (record which) | Send a short burst of failed sign-ins to a test account and expect a 429 or lockout before the burst ends; repeat with a changing `X-Forwarded-For`. The burst is small and only against loopback |
 
-**Checks:** `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`.
+**Checks:** `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`.
 
 ### 8. Injection and cross-site scripting
 
@@ -159,7 +159,7 @@ HSTS is checked in configuration only: browsers ignore it over plain HTTP, so a 
 |---|---|---|
 | Lockfile through OSV-Scanner or the OSV API; each new manifest name looked up on the registry (exists, age, downloads, near-miss of a popular name) | Lockfile present and committed | — |
 
-**Checks:** `known-vuln-dependency`, `missing-package`.
+**Checks:** `known-vuln-dependency`, `missing-package`, `lockfile-missing`, `sri-missing`.
 
 ### 10. Permissive CORS
 
@@ -187,7 +187,7 @@ HSTS is checked in configuration only: browsers ignore it over plain HTTP, so a 
 |---|---|---|
 | Responses built from `err.stack`, `err.message` or raw database errors; secrets passed to loggers | `NODE_ENV`, `next dev` in the start script, debug flags, public source maps | Send malformed JSON, an unknown id and a wrong type to each route; look for stack frames, file paths, SQL or framework names in the response |
 
-**Checks:** `error-detail`, `debug-mode`.
+**Checks:** `error-detail`, `debug-mode`, `secret-in-log`.
 
 ## Not ranked yet
 

@@ -2124,6 +2124,69 @@ const JWT_APPS = [{
   },
 }];
 
+// deny-by-default (k41, AUZ-04): auth applied by a list of protected
+// prefixes, so routes outside it start open. k41a a PROTECTED list tested
+// in middleware, k41b auth mounted on two admin prefixes. Decoys, in a
+// third app: a rate limiter on a prefix, a list of signed webhook paths,
+// and global auth after the public sign-in route.
+const DENY_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k41'),
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      { v: "const PROTECTED = ['/api/orders', '/api/account'];", c: "const PUBLIC = ['/api/login', '/api/products'];", planted: 'k41a', title: 'Sessions are asked for only on the paths in PROTECTED: GET /api/invoices/:id, added later, starts open' },
+      { v: "app.use((req, res, next) => (PROTECTED.some((p) => req.path.startsWith(p)) ? requireUser(req, res, next) : next()));", c: "app.use((req, res, next) => (PUBLIC.includes(req.path) ? next() : requireUser(req, res, next)));", fixes: 'k41a' },
+      '',
+      "app.post('/api/login', async (req, res) => res.json(200, { ok: true }));",
+      "app.get('/api/products', async (req, res) => res.json(200, (await db.query('select * from products')).rows));",
+      "app.get('/api/orders/:id', async (req, res) => res.json(200, (await db.query('select * from orders where id = $1 and user_id = $2', [req.params.id, req.user.id])).rows[0]));",
+      "app.get('/api/account', async (req, res) => res.json(200, (await db.query('select * from profiles where id = $1', [req.user.id])).rows[0]));",
+      "app.get('/api/invoices/:id', async (req, res) => res.json(200, (await db.query('select * from invoices where id = $1 and user_id = $2', [req.params.id, req.user?.id])).rows[0]));",
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'admin',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k41-admin'),
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      { v: "app.use('/admin/orders', requireAdmin);", c: "app.use('/admin', requireAdmin);", planted: 'k41b', title: 'requireAdmin mounted on /admin/orders and /admin/users only: POST /admin/refunds starts open' },
+      { v: "app.use('/admin/users', requireAdmin);", c: '// Every /admin route is behind requireAdmin, above.', fixes: 'k41b' },
+      '',
+      "app.get('/admin/orders', async (req, res) => res.json(200, (await db.query('select * from orders')).rows));",
+      "app.get('/admin/users', async (req, res) => res.json(200, (await db.query('select id, email from users')).rows));",
+      "app.post('/admin/refunds', async (req, res) => { await db.query('insert into refunds (order_id, amount_cents) values ($1, $2)', [req.body.orderId, req.body.amountCents]); res.json(201, { ok: true }); });",
+      '',
+      "app.listen(3001, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'support',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k41-support'),
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      'const rateLimit = async (req, res, next) => next();',
+      "const verifySignature = async (req, res, next) => (req.headers['x-signature'] ? next() : res.json(401, { error: 'unsigned' }));",
+      { line: "app.use('/support', rateLimit);", decoy: 'x41-01', title: 'A rate limiter mounted on a prefix: not auth' },
+      "const SIGNED = ['/support/hooks/email'];",
+      { line: "app.use((req, res, next) => (SIGNED.includes(req.path) ? verifySignature(req, res, next) : next()));", decoy: 'x41-02', title: 'A list of webhook paths that must carry a signature: not a list of the only protected paths' },
+      "app.post('/support/hooks/email', async (req, res) => { await db.query('insert into tickets (body) values ($1)', [req.body.text]); res.json(200, { ok: true }); });",
+      "app.post('/support/login', async (req, res) => res.json(200, { ok: true }));",
+      { line: 'app.use(requireUser);', decoy: 'x41-03', title: 'Auth for every route registered after the public sign-in: deny by default' },
+      "app.get('/support/tickets', async (req, res) => res.json(200, (await db.query('select * from tickets where user_id = $1', [req.user.id])).rows));",
+      '',
+      "app.listen(3002, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2139,6 +2202,7 @@ export const CHECKS = [
   { check: 'unauthenticated-write', checks: ['unauthenticated-write'], plan: 'k07', make: () => buildRowsCheck({ check: 'unauthenticated-write', apps: UNAUTH_WRITE_APPS }) },
   { check: 'client-only-auth', checks: ['client-only-auth'], plan: 'k08', make: () => buildRowsCheck({ check: 'client-only-auth', apps: CLIENT_ONLY_APPS }) },
   { check: 'jwt-unverified', checks: ['jwt-unverified'], plan: 'k09', make: () => buildRowsCheck({ check: 'jwt-unverified', apps: JWT_APPS }) },
+  { check: 'deny-by-default', checks: ['deny-by-default'], plan: 'k41', make: () => buildRowsCheck({ check: 'deny-by-default', apps: DENY_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

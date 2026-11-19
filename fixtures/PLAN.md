@@ -180,7 +180,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k38 | `cors-origin` | HDR-08, HDR-09 | C, L | `/api/*` reflects any `Origin` with `Access-Control-Allow-Credentials: true`. | An exact-match allow-list of the fixture's own origin, with `Vary: Origin`. |
 | k39 | `error-detail` | ERR-01 | S, L | Malformed JSON returns `err.stack`; an unknown order returns the SQL error text. | A generic message and a reference id. |
 | k40 | `debug-mode` | ERR-02 | C | The start script sets `NODE_ENV=development`, and the source map is served. | `NODE_ENV=production`; the source map is not served. |
-| k41 | `deny-by-default` | AUZ-04 | C | Auth middleware applied by a list of protected path prefixes, so a route outside the list starts open. | Applied to everything, with a short list of public routes. |
+| k41 | `deny-by-default` | AUZ-04 | C | **Built.** k41a a `PROTECTED` list of prefixes tested in global middleware, so `GET /api/invoices/:id`, added later, starts open; k41b `requireAdmin` mounted on `/admin/orders` and `/admin/users` only, so `POST /admin/refunds` starts open. Reported when a route outside the list has no auth of its own; the finding names the list and every open route. | k41a a `PUBLIC` list in front of `requireUser` for everything else; k41b `requireAdmin` on `/admin`. |
 | k42 | `service-key-in-request` | AUZ-08 | S | **Built.** Two rows, warnings (AUZ-08 is a SHOULD), in a plain Node server (`server.js`, the shared `server/router.js`): k42a `GET /api/orders`, behind `requireUser`, reads through a client made at module level with `SUPABASE_SERVICE_ROLE_KEY`, filtering by `user_id` itself; k42b `PATCH /api/profile` makes a `SUPABASE_SECRET_KEY` client after `await requireUser(req)`. The finding names the route (`where.endpoints`), the use and where the client is made; the fix is guided. | Each queries through `asCaller(req)`, a client made per request with the publishable key and the caller's `Authorization` header. |
 | k43 | `secret-in-url` | SEC-07 | S | An API key put in a request's query string. | Sent in a header. |
 | k44 | `live-key-in-tests` | SEC-08 | S | A test fixture holding a key in a live shape. | A documented test value. |
@@ -234,6 +234,8 @@ For k07, 6 decoys are in both twins (`unauthenticated-write/defects.json`): open
 For k08, 5 decoys are in both twins (`client-only-auth/defects.json`): admin routes the admin page calls that check the role (`requireAdmin`, or the handler comparing `req.user.role`); a signed-in page's account route behind `requireUser`; a public catalogue read from that page; and a theme preference in `localStorage`.
 
 For k09, 4 decoys are in both twins (`jwt-unverified/defects.json`): a decode of an identity token's header to choose the key, then a verify of the same token; a verify with an allow-list and `maxAge`; a page decoding its own token to greet the user (client code is not judged); and a test helper signing tokens.
+
+For k41, 3 decoys are in both twins (`deny-by-default/defects.json`), in a third app (`support/`): a rate limiter mounted on a prefix; a list of webhook paths that must carry a signature; and `app.use(requireUser)` after the public sign-in route.
 
 ## Tests that will read this
 

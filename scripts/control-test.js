@@ -428,6 +428,20 @@ for (const signup of [true, false]) {
   ok('jwt: a verify whose algorithm list allows none is reported', fps(scan(n, { only: [JW] })).join() === `${JW}|server/session.js|verify-none|1`, fps(scan(n, { only: [JW] })).join(', '));
 }
 
+// ---- deny-by-default (k41) ----
+{
+  const DD = 'deny-by-default';
+  const route = "app.get('/reports/sales', async (req, res) => res.json(200, (await db.query('select sum(total_cents) from orders')).rows[0]));\n";
+  const d = copy(DD, 'outside', { twin: 'clean' });
+  const f = join(d, 'admin', 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("app.listen(3001", `${route}app.listen(3001`));
+  ok('deny by default: a route added outside the one /admin mount starts open, and the mount is reported', fps(scan(d, { only: [DD] })).join() === `${DD}|admin/server.js|mounts|/admin`, fps(scan(d, { only: [DD] })).join(', '));
+  const g = copy(DD, 'outside-guarded', { twin: 'clean' });
+  const h = join(g, 'admin', 'server.js');
+  writeFileSync(h, readFileSync(h, 'utf8').replace("app.listen(3001", `${route.replace("'/reports/sales', ", "'/reports/sales', requireAdmin, ")}app.listen(3001`));
+  ok('deny by default: the same route with its own requireAdmin leaves nothing open', fps(scan(g, { only: [DD] })).length === 0, fps(scan(g, { only: [DD] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
