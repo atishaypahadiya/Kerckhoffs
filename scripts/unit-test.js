@@ -25,6 +25,7 @@ import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib
 import { ignoredBy, tracked } from '../lib/git.js';
 import { bodyIn } from '../lib/body.js';
 import { apply } from '../lib/fix.js';
+import { liveKeysIn } from '../checks/live-key-in-tests.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -447,6 +448,20 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   ok('git: the index lists what was added, an ignored file forced in included, and nothing else', t.paths && [...t.paths].sort().join() === '.env,a-name-long-enough-to-need-more-padding.txt,server/.gitignore,src.js', t.paths ? [...t.paths].join(',') : t.reason);
   run('update-index', '--index-version', '4');
   ok('git: an index in version 4 is not read, and says so', tracked(dir).paths === null && /version 4/.test(tracked(dir).reason));
+}
+
+// ---- live-key-in-tests (k44): values assembled in memory, never written ----
+{
+  // A live-shaped value exists only here, joined from parts at run time;
+  // no tracked file and no file on disk ever holds it (docs/decisions.md D7).
+  const live = ['sk', 'live', 'KERCKHOFFS', 'FIXTURE', 'NOT', 'A', 'KEY'].join('_');
+  const restricted = ['rk', 'live', 'KERCKHOFFS', 'FIXTURE'].join('_');
+  const test = ['sk', 'test', 'KERCKHOFFS', 'FIXTURE'].join('_');
+  const pub = ['pk', 'live', 'KERCKHOFFS', 'FIXTURE'].join('_');
+  const found = liveKeysIn('tests/pay.test.js', `const a = '${test}';\nconst b = '${live}';\nconst c = '${pub}';\nconst d = "${restricted}";\n`);
+  ok('live-key-in-tests: live secret and restricted keys are reported, a test key and a publishable key are not', found.length === 2 && found[0].where.locations[0].line === 2 && found[1].where.locations[0].line === 4 && found.every((f) => f.severity === 'warning'), found.map((f) => f.fingerprint).join(', '));
+  ok('live-key-in-tests: a finding names issuer, prefix and length, never the value', found.every((f) => !JSON.stringify(f).includes(live) && !JSON.stringify(f).includes(restricted)) && found[0].kerckhoffs.secret.prefix === 'sk_live_' && found[0].kerckhoffs.secret.length === live.length);
+  ok('live-key-in-tests: risk_live_... is not read as a key', liveKeysIn('tests/a.test.js', `x = 'ris${live.slice(1)}'`).length === 0);
 }
 
 // ---- The shared edit unit (lib/fix.js apply) ----

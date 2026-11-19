@@ -3341,6 +3341,34 @@ const ERROR_APPS = [{
   },
 }];
 
+// live-key-in-tests (k44, SEC-08): no planted row. A live-shaped key is
+// never written to a tracked file or to disk (docs/decisions.md D7); the
+// detector, liveKeysIn(), is tested in scripts/unit-test.js on values
+// assembled in memory. The pair holds the decoys that must stay quiet: a
+// documented Stripe test key in a test, a publishable test key in an
+// example, and a plain placeholder in the docs.
+const LIVE_KEY_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k44'),
+    'tests/payments.test.js': [
+      '// KERCKHOFFS fixture. Local only, never run.',
+      `const MARK = '${MARK}';`,
+      { line: `const stripeKey = 'sk_test_${MARK}';`, decoy: 'x44-01', title: "A documented Stripe test key (sk_test_) in a test" },
+      "export const config = { stripeKey, mark: MARK };",
+    ],
+    'examples/checkout.js': [
+      '// KERCKHOFFS fixture. Local only, never run.',
+      { line: `export const publishable = 'pk_test_${MARK}';`, decoy: 'x44-02', title: 'A publishable test key in an example' },
+    ],
+    'docs/setup.md': [
+      '# Setup',
+      '',
+      { line: 'Set STRIPE_SECRET_KEY to your own key, for example sk_test_... from the dashboard.', decoy: 'x44-03', title: 'A placeholder in the docs' },
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -3372,6 +3400,7 @@ export const CHECKS = [
   { check: 'dependencies', checks: ['missing-package', 'lockfile-missing', 'sri-missing'], plan: 'k37, k48, k49', make: () => buildRowsCheck({ check: 'dependencies', apps: DEPENDENCY_APPS }) },
   { check: 'cors-origin', checks: ['cors-origin'], plan: 'k38', make: () => buildRowsCheck({ check: 'cors-origin', apps: CORS_APPS }) },
   { check: 'errors-and-logs', checks: ['error-detail', 'debug-mode', 'secret-in-log'], plan: 'k39, k40, k47', make: () => buildRowsCheck({ check: 'errors-and-logs', apps: ERROR_APPS }) },
+  { check: 'live-key-in-tests', checks: ['live-key-in-tests'], plan: 'k44', make: () => buildRowsCheck({ check: 'live-key-in-tests', apps: LIVE_KEY_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 
