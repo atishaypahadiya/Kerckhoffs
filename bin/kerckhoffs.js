@@ -43,12 +43,13 @@ import * as unauthenticatedWrite from '../checks/unauthenticated-write.js';
 import * as clientOnlyAuth from '../checks/client-only-auth.js';
 import * as jwtUnverified from '../checks/jwt-unverified.js';
 import * as denyByDefault from '../checks/deny-by-default.js';
+import * as secretInRepo from '../checks/secret-in-repo.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

@@ -44,7 +44,7 @@ node bin/kerckhoffs.js --version
 
 **Each finding:** `finding/1` fields, plus KERCKHOFFS's own fields under `kerckhoffs` (`schema/finding-kerckhoffs.schema.json`).
 
-- `check`: one of `rls-disabled`, `rls-permissive`, `brief-missing`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `service-key-in-request`, `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`.
+- `check`: one of `rls-disabled`, `rls-permissive`, `brief-missing`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `service-key-in-request`, `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`, `secret-in-repo`.
 - `severity`: `error`, `warning` or `info`. Info is a Firestore or Storage recursive catch-all that grants only reads, or whose writes are restricted to a role (a token claim compared with a fixed value, or another document; an email-domain match is not a role and stays a warning); or a read with no condition (`if true`, `true`) on a Firebase path the brief declares public or public-read; both are reported whatever the brief declares, with its reason (AUZ-07). Info is also a Supabase policy condition KERCKHOFFS cannot evaluate (a function call, a subquery it does not know) on an owner or tenant table or bucket, which may scope it right: "can't verify", with the reason in `kerckhoffs.unverified` and a guided fix; the same on a server table or write half (including a `public-read` table's writes) is a warning instead, since any client admitted contradicts the brief. Either has the fingerprint an error on that table and command would have, and neither makes the run partial: the policy was read, only its meaning could not be decided. Info never fails a run (see Exit codes).
 - `floor`: `security`.
 - `detection`: `static` or `config`.
@@ -72,7 +72,7 @@ A set of exit codes shared by every specialist is proposed for ITTEN 0.5 (`resea
 
 ## Network
 
-None. A scan opens no sockets, makes no DNS lookups and starts no processes. It never contacts a deployment, a database, a bucket or an API. `--version` runs the local `git` binary on the KERCKHOFFS checkout and nothing else.
+None. A scan opens no sockets, makes no DNS lookups and starts no processes. It never contacts a deployment, a database, a bucket or an API. What git tracks is read from `<dir>/.git/index` and `.gitignore` files under `<dir>`, as files; git is not run. `--version` runs the local `git` binary on the KERCKHOFFS checkout and nothing else.
 
 ## Writes
 

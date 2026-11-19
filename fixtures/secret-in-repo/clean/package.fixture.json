@@ -1,0 +1,10 @@
+{
+  "name": "kerckhoffs-fixture-k12",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KERCKHOFFS fixture. Never installed, never published.",
+  "dependencies": {
+    "stripe": "17.0.0"
+  }
+}

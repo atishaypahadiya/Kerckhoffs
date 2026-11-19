@@ -33,6 +33,9 @@ copyTwin('secret-public-prefix', 'clean', clean);
 copyTwin('secret-public-prefix', 'vulnerable', vulnerable);
 copyTwin('secret-public-prefix', 'clean', partial);
 writeFileSync(join(partial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+// k11's clean twin is clean for k11; a clean project also keeps its .env
+// files out of git (secret-in-repo).
+for (const d of [clean, partial]) writeFileSync(join(d, '.gitignore'), '.env*\n');
 
 {
   const at = join(ROOT, 'dist', 'reports', 'cli-clean', 'report.json');

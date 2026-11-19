@@ -1,0 +1,142 @@
+// secret-in-repo (SEC-04): a secret in a file that is committed, or that
+// nothing keeps out of the next commit. A secret that reached history stays
+// compromised after the file is deleted; rotate it.
+//
+// Which files: everything under the root outside dependencies and build
+// output that git would carry. With root/.git/index readable, a tracked file
+// is committed (whatever .gitignore says now: a rule added after the commit
+// does not remove it); an untracked file that no .gitignore rule covers is
+// one git add away. Without an index, a file no .gitignore rule covers is
+// taken as committed (lib/git.js says what is read).
+//
+// What counts as a secret:
+//   - in any text file: a key its issuer documents as secret (lib/keys.js:
+//     Stripe secret and restricted keys, Supabase secret keys, a
+//     service_role JWT), error;
+//   - in an .env file: a variable whose name says secret (as in
+//     secret-public-prefix) with a value that is not a placeholder, warning:
+//     the name is the evidence, not the value.
+// A documented test key (sk_test_, rk_test_) in tests, fixtures, examples
+// or docs is what SEC-08 asks for, and is not reported. Placeholders in
+// .env.example files are not values.
+// The value is never written: a finding names the file, the line, the
+// variable and what the key is (issuer, kind, prefix, length).
+
+import { readFileSync, statSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { walk, isEnvFile, parse } from '../lib/env.js';
+import { OUTPUT_DIRS } from '../lib/refs.js';
+import { findKeys } from '../lib/keys.js';
+import { ignoredBy, tracked } from '../lib/git.js';
+import { perFile, decode } from '../lib/isolate.js';
+import { secretToken } from './secret-public-prefix.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const CHECK = 'secret-in-repo';
+const TEXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|ini|cfg|conf|properties|sh|bash|zsh|py|rb|go|java|kt|php|cs|rs|swift|vue|svelte|astro|html?|md|txt|tf|tfvars|sql|xml|gradle|npmrc|env)$/i;
+const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass)$/;
+const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
+const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
+const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|\$[A-Z_]+|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
+const MAX = 1024 * 1024;
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  const ignored = ignoredBy(root);
+  const index = tracked(root);
+  if (index.reason && index.reason !== 'no .git at the scan root') notes.push(`git index: ${index.reason}; .gitignore rules decide what is committed`);
+  const files = walk(root, (n) => TEXT.test(n) || NAMED.test(n) || isEnvFile(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
+  // Every place each secret value appears, ignored files included: rotating
+  // a key means changing every copy, so a fix lists them all.
+  const texts = new Map();
+  const places = new Map();
+  for (const file of files) perFile(gaps, file, () => {
+    if (statSync(join(root, file)).size > MAX) { notes.push(`${file}: over 1 MB, not read`); return; }
+    const text = decode(readFileSync(join(root, file)));
+    texts.set(file, text);
+    for (const k of findKeys(text)) {
+      if (k.key.public) continue;
+      const before = text.slice(0, k.index);
+      const at = { file, line: before.split('\n').length, column: k.index - before.lastIndexOf('\n') };
+      places.set(k.value, [...(places.get(k.value) ?? []), at]);
+    }
+  });
+  let read = 0;
+  for (const [file, text] of texts) perFile(gaps, file, () => {
+    const isTracked = index.paths?.has(file) ?? false;
+    const isIgnored = ignored(file);
+    if (!isTracked && isIgnored) return;
+    read++;
+    const state = isTracked ? 'committed' : index.paths ? 'not committed yet, but no .gitignore rule keeps it out of the next git add' : 'not covered by any .gitignore rule, so it is committed with the rest';
+    const lines = text.split('\n');
+    const lineAt = (i) => { let n = 0; let at = 0; while (n < lines.length && at + lines[n].length + 1 <= i) { at += lines[n].length + 1; n++; } return { line: n + 1, column: i - at + 1 }; };
+    const env = isEnvFile(basename(file));
+    const vars = env ? parse(text) : [];
+    const counts = {};
+    const keyLines = new Set();
+    for (const k of findKeys(text)) {
+      if (k.key.public) continue;
+      if (k.key.test && TESTY.test(file)) continue;
+      const at = lineAt(k.index);
+      keyLines.add(at.line);
+      const variable = vars.find((v) => v.line === at.line)?.name;
+      const tag = variable ?? `${k.key.issuer}-${k.key.kind}`;
+      counts[tag] = (counts[tag] ?? 0) + 1;
+      const locations = [{ file, line: at.line, column: at.column }];
+      const copies = (places.get(k.value) ?? []).filter((p) => !(p.file === file && p.line === at.line));
+      const what = `${k.key.issuer === 'stripe' ? 'a Stripe' : 'a Supabase'} ${k.key.kind}${k.key.test ? ' (a test key)' : ''}`;
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: !isTracked && index.paths ? 'warning' : 'error',
+        fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
+        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository can use the key, and it stays in history after the file changes. Rotate the key with ${k.key.issuer === 'stripe' ? 'Stripe' : 'Supabase'}, then keep the new one out of the repository: read it from the environment, and add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}.`,
+        floor: 'security',
+        detection: [env ? 'config' : 'static'],
+        rules: ['SEC-04'],
+        where: { locations },
+        extension: checked({
+          strength: 'MUST',
+          cwe: ['CWE-798', 'CWE-540'],
+          asvs: ['v5.0.0-13.3.1'],
+          top10: ['A07:2025', 'A01:2025'],
+          ...(variable ? { variable } : {}),
+          basis: 'value',
+          secret: { issuer: k.key.issuer, kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
+          fix: { kind: 'guided', locations: [...locations, ...copies], note: `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
+        }, file),
+      }, { forbidden: [k.value] }));
+    }
+    if (!env || EXAMPLE.test(file)) return;
+    for (const v of vars) {
+      if (keyLines.has(v.line) || PLACEHOLDER.test(v.value)) continue;
+      const token = secretToken(v.name, v.value);
+      if (!token) continue;
+      const locations = [{ file, line: v.line }];
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: 'warning',
+        fingerprint: fingerprint(CHECK, file, v.name),
+        message: `${file}:${v.line} sets ${v.name}, a name that says ${token.replace('_', ' ').toLowerCase()}, to a value, and the file is ${state}. KERCKHOFFS does not recognise the value as a key, so only the name says it is secret. If it is, rotate it and move it out of the repository: read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values.`,
+        floor: 'security',
+        detection: ['config'],
+        rules: ['SEC-04'],
+        where: { locations },
+        extension: checked({
+          strength: 'MUST',
+          cwe: ['CWE-798', 'CWE-540'],
+          asvs: ['v5.0.0-13.3.1'],
+          top10: ['A07:2025', 'A01:2025'],
+          variable: v.name,
+          basis: 'name',
+          fix: { kind: 'guided', locations, note: 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
+        }, file),
+      }, { forbidden: v.value.length >= 8 ? [v.value] : [] }));
+    }
+  });
+  return { findings, run: { read, index: index.paths ? index.paths.size : null, notes }, incomplete: gaps };
+}

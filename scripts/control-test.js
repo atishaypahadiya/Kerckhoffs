@@ -9,6 +9,7 @@
 import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync, symlinkSync, chmodSync, appendFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { run as fixtureTest } from './fixture-test.js';
 import { scan, exitCode } from '../bin/kerckhoffs.js';
 import { score, passed } from '../core/fixture-score.js';
@@ -440,6 +441,23 @@ for (const signup of [true, false]) {
   const h = join(g, 'admin', 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace("app.listen(3001", `${route.replace("'/reports/sales', ", "'/reports/sales', requireAdmin, ")}app.listen(3001`));
   ok('deny by default: the same route with its own requireAdmin leaves nothing open', fps(scan(g, { only: [DD] })).length === 0, fps(scan(g, { only: [DD] })).join(', '));
+}
+
+// ---- secret-in-repo (k12) ----
+{
+  const SR = 'secret-in-repo';
+  const d = copy(SR, 'tracked', { twin: 'clean' });
+  const git = (...a) => execFileSync('git', ['-C', d, ...a], { stdio: 'ignore' });
+  git('init', '-q');
+  git('add', '-f', '.env');
+  const r = scan(d, { only: [SR] });
+  const got = r.findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
+  ok('secret in repo: an .env committed before .gitignore covered it is still committed, and its key is an error (the index is read, not git run)', r.status === 'complete' && got === 'error .env:2, warning .env:3', got);
+  const n = copy(SR, 'negated', { twin: 'clean' });
+  mkdirSync(join(n, 'worker'), { recursive: true });
+  writeFileSync(join(n, 'worker', '.gitignore'), '!.env\n');
+  writeFileSync(join(n, 'worker', '.env'), `STRIPE_WEBHOOK_SECRET_KEY=sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY_WORKER\n`);
+  ok('secret in repo: a deeper .gitignore that re-includes .env lets its key into the repository, and it is reported', fps(scan(n, { only: [SR] })).join() === `${SR}|worker/.env|STRIPE_WEBHOOK_SECRET_KEY|1`, fps(scan(n, { only: [SR] })).join(', '));
 }
 
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----

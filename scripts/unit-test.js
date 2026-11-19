@@ -9,7 +9,7 @@
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SourceMap } from 'node:module';
@@ -22,6 +22,7 @@ import { scan } from '../bin/kerckhoffs.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
 import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
+import { ignoredBy, tracked } from '../lib/git.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -403,6 +404,30 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   const last = tokenize('const user = await requireUser(req); db.write();');
   ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
 }
+// ---- lib/git.js ----
+{
+  const dir = join(UNIT, 'git');
+  mkdirSync(join(dir, 'server', 'logs'), { recursive: true });
+  mkdirSync(join(dir, 'build'), { recursive: true });
+  writeFileSync(join(dir, '.gitignore'), "# comment\n/build\n*.log\nlogs/\n.env*\n!.env.example\ndocs/**/draft.md\nsecret/\n!secret/keep.txt\n");
+  writeFileSync(join(dir, 'server', '.gitignore'), '!.env\n');
+  const ig = ignoredBy(dir);
+  const cases = [['build/app.js', true], ['server/build/app.js', false], ['a/b/c.log', true], ['server/logs/x.txt', true], ['logs', false], ['.env', true], ['.env.local', true], ['.env.example', false], ['server/.env', false], ['docs/a/b/draft.md', true], ['docs/draft.md', true], ['secret/keep.txt', true], ['src/app.js', false]];
+  const wrong = cases.filter(([p, want]) => ig(p) !== want).map(([p, want]) => `${p} should${want ? '' : ' not'} be ignored`);
+  ok('git: .gitignore rules (anchors, globs, **, directories, negation, a deeper file, an ignored directory)', !wrong.length, wrong.join('; '));
+  ok('git: no .git at the root: no index, said so', tracked(dir).paths === null && /no \.git/.test(tracked(dir).reason));
+  const run = (...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' });
+  writeFileSync(join(dir, '.env'), 'X=1\n');
+  writeFileSync(join(dir, 'src.js'), '1\n');
+  writeFileSync(join(dir, 'a-name-long-enough-to-need-more-padding.txt'), '1\n');
+  run('init', '-q');
+  run('add', '-f', '.env', 'src.js', 'a-name-long-enough-to-need-more-padding.txt', 'server/.gitignore');
+  const t = tracked(dir);
+  ok('git: the index lists what was added, an ignored file forced in included, and nothing else', t.paths && [...t.paths].sort().join() === '.env,a-name-long-enough-to-need-more-padding.txt,server/.gitignore,src.js', t.paths ? [...t.paths].join(',') : t.reason);
+  run('update-index', '--index-version', '4');
+  ok('git: an index in version 4 is not read, and says so', tracked(dir).paths === null && /version 4/.test(tracked(dir).reason));
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

@@ -181,8 +181,10 @@ export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCa
 // Gives a copied twin its real names: package.fixture.json -> package.json,
 // package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
 // supabase/. Deepest first, so a renamed directory's contents are found.
-const REAL_NAMES = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase', 'firebase.fixture.json': 'firebase.json' };
-const stored = (path) => path.replace(/(^|\/)supabase\//, '$1supabase.fixture/').replace(/(^|\/)firebase\.json$/, '$1firebase.fixture.json');
+// A fixture's .gitignore is stored under another name, so this repository's
+// git does not apply it to the fixture's own files.
+const REAL_NAMES = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase', 'firebase.fixture.json': 'firebase.json', 'gitignore.fixture': '.gitignore' };
+const stored = (path) => path.replace(/(^|\/)supabase\//, '$1supabase.fixture/').replace(/(^|\/)firebase\.json$/, '$1firebase.fixture.json').replace(/(^|\/)\.gitignore$/, '$1gitignore.fixture');
 export function realNames(dir) {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((e) => REAL_NAMES[e.name] && (e.isFile() || (e.isDirectory() && e.name.endsWith('.fixture'))))
@@ -2187,6 +2189,64 @@ const DENY_APPS = [{
   },
 }];
 
+// secret-in-repo (k12, SEC-04): secrets in files git carries. k12a and
+// k12b sit in an .env that the Vite template's *.local rule does not cover;
+// k12c is a key written into source; k12d one in docker-compose.yml. The
+// clean twin ignores .env*, reads the keys from the environment, and keeps
+// .env.example. Decoys: a publishable key, settings that are not secrets,
+// an empty value, an example file's placeholders, a documented test key in
+// a test, and the same names in an ignored file.
+const SECRET_REPO_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k12', { stripe: '17.0.0' }),
+    '.gitignore': [
+      'node_modules/',
+      'dist/',
+      { v: '*.local', c: '.env*', fixes: 'k12a' },
+      { v: '# local overrides', c: '!.env.example', fixes: 'k12b' },
+    ],
+    '.env': [
+      '# Local settings.',
+      { line: `STRIPE_SECRET_KEY=sk_test_${MARK}`, planted: 'k12a', title: 'A Stripe secret key in .env, which no .gitignore rule covers (the template ignores *.local only)' },
+      { line: `JWT_SECRET=${MARK}`, planted: 'k12b', severity: 'warning', title: 'A value under a name that says secret, in the same .env: a warning, the name the only evidence' },
+      { line: `VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_${MARK}`, decoy: 'x12-01', title: 'A publishable key, public by design (SEC-03)' },
+      { line: 'PORT=3000', decoy: 'x12-02', title: 'A setting that is not a secret' },
+      { line: 'DATABASE_PASSWORD=', decoy: 'x12-03', title: 'A secret name with an empty value' },
+    ],
+    '.env.example': [
+      '# Copy to .env and fill in.',
+      'STRIPE_SECRET_KEY=',
+      { line: 'JWT_SECRET=change-me', decoy: 'x12-04', title: 'A placeholder in the committed example file' },
+    ],
+    '.env.local': [
+      '# Ignored in both twins.',
+      { line: `SUPABASE_SECRET_KEY=sb_secret_${MARK}`, decoy: 'x12-05', title: 'A Supabase secret key in .env.local, which .gitignore covers in both twins' },
+    ],
+    'server/payments.js': [
+      SERVER_HEADER,
+      "import Stripe from 'stripe';",
+      '',
+      { v: `export const stripe = new Stripe('rk_test_${MARK}');`, c: 'export const stripe = new Stripe(process.env.STRIPE_RESTRICTED_KEY);', planted: 'k12c', title: 'A Stripe restricted key written into source' },
+    ],
+    'docker-compose.yml': [
+      '# KERCKHOFFS fixture. Local only, never deployed.',
+      'services:',
+      '  api:',
+      '    build: .',
+      '    environment:',
+      '      - PORT=3000',
+      { v: `      - SUPABASE_SERVICE_KEY=sb_secret_${MARK}`, c: '      - SUPABASE_SERVICE_KEY=${SUPABASE_SERVICE_KEY}', planted: 'k12d', title: 'A Supabase secret key in docker-compose.yml' },
+    ],
+    'test/payments.test.js': [
+      SERVER_HEADER,
+      "import { test } from 'node:test';",
+      { line: `const key = 'sk_test_${MARK}';`, decoy: 'x12-06', title: 'A documented Stripe test key in a test: what SEC-08 asks for' },
+      "test('charges in test mode', () => key.startsWith('sk_test_'));",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2203,6 +2263,7 @@ export const CHECKS = [
   { check: 'client-only-auth', checks: ['client-only-auth'], plan: 'k08', make: () => buildRowsCheck({ check: 'client-only-auth', apps: CLIENT_ONLY_APPS }) },
   { check: 'jwt-unverified', checks: ['jwt-unverified'], plan: 'k09', make: () => buildRowsCheck({ check: 'jwt-unverified', apps: JWT_APPS }) },
   { check: 'deny-by-default', checks: ['deny-by-default'], plan: 'k41', make: () => buildRowsCheck({ check: 'deny-by-default', apps: DENY_APPS }) },
+  { check: 'secret-in-repo', checks: ['secret-in-repo'], plan: 'k12', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_REPO_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
