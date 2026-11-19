@@ -2423,6 +2423,77 @@ const MASS_APPS = [{
   },
 }];
 
+// A payment provider in Stripe's shape, sending nothing, and the shop's
+// own pricing from product records (stubbed).
+const STRIPE_STUB = [
+  SERVER_HEADER,
+  "// Stripe's shape, no network: create returns what it was given.",
+  'export const stripe = {',
+  '  paymentIntents: { create: async (x) => x },',
+  "  checkout: { sessions: { retrieve: async (id) => ({ id, payment_status: 'unpaid', metadata: {} }) } },",
+  '  webhooks: { constructEvent: (raw, signature, secret) => { if (!signature || !secret) throw new Error(\'unsigned\'); return JSON.parse(raw); } },',
+  '};',
+].join('\n') + '\n';
+const PRICING_STUB = [SERVER_HEADER, "// Totals from the product records, never from the client.", 'export const totalFor = async (items) => items.length * 0;'].join('\n') + '\n';
+
+// client-derived-value (k16, INP-03): values the server must derive, taken
+// from the body. k16a charges the client's total; k16b writes a total and
+// a status from the body; k16c lets a profile update set its role. Decoys:
+// an admin setting a role, a quantity (bounds are k17's), a verified
+// webhook's amount, a status read only in a condition, and the client's
+// total compared with the server's.
+const DERIVED_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k16'),
+    'server/models.js': MODELS_STUB,
+    'server/stripe.js': STRIPE_STUB,
+    'server/pricing.js': PRICING_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import { createApp } from './server/router.js';",
+      "import { db } from './server/db.js';",
+      "import { requireUser, requireAdmin } from './server/auth.js';",
+      "import { Order, Profile } from './server/models.js';",
+      "import { stripe } from './server/stripe.js';",
+      "import { totalFor } from './server/pricing.js';",
+      '',
+      'const app = createApp();',
+      '',
+      "app.post('/api/checkout', requireUser, async (req, res) => {",
+      { v: '  const { items, total } = req.body;', c: '  const { items } = req.body; const total = await totalFor(items);', planted: 'k16a', title: 'The checkout charges the total the client sent', with: [{ file: 'server.js', find: "create({ amount: total" }] },
+      "  const intent = await stripe.paymentIntents.create({ amount: total, currency: 'usd', metadata: { userId: req.user.id } });",
+      '  res.json(200, { clientSecret: intent.client_secret });',
+      '});',
+      "app.post('/api/orders', requireUser, async (req, res) => {",
+      { v: "  await db.query('insert into orders (user_id, total_cents, status) values ($1, $2, $3)', [req.user.id, req.body.totalCents, req.body.status]);", c: "  await db.query('insert into orders (user_id, total_cents, status) values ($1, $2, $3)', [req.user.id, await totalFor(req.body.items), 'pending']);", planted: 'k16b', title: 'An order written with the total and the status from the body' },
+      '  res.json(201, { ok: true });',
+      '});',
+      "app.patch('/api/profile', requireUser, async (req, res) => {",
+      { v: '  res.json(200, await Profile.update(req.user.id, { displayName: req.body.displayName, role: req.body.role }));', c: '  res.json(200, await Profile.update(req.user.id, { displayName: req.body.displayName }));', planted: 'k16c', title: 'A profile update that sets the role the client sent' },
+      '});',
+      { line: "app.patch('/api/admin/users/:id/role', requireAdmin, async (req, res) => res.json(200, await Profile.update(req.params.id, { role: req.body.role })));", decoy: 'x16-01', title: 'An admin setting a role: the role is the admin\'s decision' },
+      { line: "app.post('/api/cart/items', requireUser, async (req, res) => { await db.query('insert into cart_items (user_id, product_id, quantity) values ($1, $2, $3)', [req.user.id, req.body.productId, req.body.quantity]); res.json(201, { ok: true }); });", decoy: 'x16-02', title: 'A quantity is the client\'s to choose (its bounds are input-bounds\'s)' },
+      "app.post('/api/webhooks/stripe', async (req, res) => {",
+      '  const event = stripe.webhooks.constructEvent(JSON.stringify(req.body), req.headers[\'stripe-signature\'], process.env.STRIPE_WEBHOOK_SECRET);',
+      { line: "  await Order.update(event.data.object.metadata.orderId, { status: 'paid', amountCents: event.data.object.amount_received });", decoy: 'x16-03', title: 'Payment state and amount from the provider\'s verified event' },
+      '  res.json(200, { received: true });',
+      '});',
+      "app.post('/api/orders/:id/cancel', requireUser, async (req, res) => {",
+      { line: "  if (req.body.status === 'cancelled') await Order.update(req.params.id, { status: 'cancelled', userId: req.user.id });", decoy: 'x16-04', title: 'A status read only in a condition; the server writes its own value' },
+      '  res.json(200, { ok: true });',
+      '});',
+      "app.post('/api/checkout/quote', requireUser, async (req, res) => {",
+      '  const total = await totalFor(req.body.items);',
+      { line: "  if (req.body.total !== total) return res.json(409, { error: 'prices changed', total });", decoy: 'x16-05', title: 'The client\'s total compared with the server\'s, never used' },
+      '  res.json(200, { total });',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2443,6 +2514,7 @@ export const CHECKS = [
   { check: 'secret-fallback', checks: ['secret-fallback'], plan: 'k13', make: () => buildRowsCheck({ check: 'secret-fallback', apps: FALLBACK_APPS }) },
   { check: 'secret-in-url', checks: ['secret-in-url'], plan: 'k43', make: () => buildRowsCheck({ check: 'secret-in-url', apps: SECRET_URL_APPS }) },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
+  { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

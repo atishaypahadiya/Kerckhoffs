@@ -499,6 +499,19 @@ for (const signup of [true, false]) {
   ok('mass assignment: Prisma\'s data: req.body, and the body under another name passed bare, are both reported', fps(scan(d, { only: [MA] })).sort().join() === [`${MA}|server.js|POST /api/orders/alias`, `${MA}|server.js|POST /api/orders/prisma`].join(), fps(scan(d, { only: [MA] })).join(', '));
 }
 
+// ---- client-derived-value (k16) ----
+{
+  const CD = 'client-derived-value';
+  const d = copy(CD, 'not-admin', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("'/api/admin/users/:id/role', requireAdmin,", "'/api/admin/users/:id/role', requireUser,"));
+  ok('client-derived value: the role route behind requireUser instead of requireAdmin lets a user set a role, and is reported', fps(scan(d, { only: [CD] })).join() === `${CD}|server.js|PATCH /api/admin/users/:id/role`, fps(scan(d, { only: [CD] })).join(', '));
+  const o = copy(CD, 'owner', { twin: 'clean' });
+  const g = join(o, 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace("app.listen(3000", "app.post('/api/reviews', requireUser, async (req, res) => { const { userId, text } = req.body; res.json(201, await db.from('reviews').insert({ user_id: userId, text })); });\napp.listen(3000"));
+  ok('client-derived value: an owner destructured from the body and inserted is reported', fps(scan(o, { only: [CD] })).join() === `${CD}|server.js|POST /api/reviews`, fps(scan(o, { only: [CD] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
