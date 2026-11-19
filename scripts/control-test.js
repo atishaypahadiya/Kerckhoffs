@@ -372,6 +372,19 @@ for (const signup of [true, false]) {
   ok('service key: a handler passed through a wrapper is not followed (a documented gap): only k42b is left', fps(scan(w, { only: [SK] })).join() === `${SK}|server.js|PATCH /api/profile`, fps(scan(w, { only: [SK] })).join(', '));
 }
 
+// ---- object-ownership (k06) ----
+{
+  const OO = 'object-ownership';
+  const d = copy(OO, 'no-compare', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("  if (!rows[0] || rows[0].user_id !== req.user.id) return res.json(404, { error: 'not found' });\n", "  if (!rows[0]) return res.json(404, { error: 'not found' });\n"));
+  const r = scan(d, { only: [OO] });
+  ok('object ownership: without the owner comparison, the invoice read by id is reported', fps(r).join() === `${OO}|server.js|GET /api/invoices/:id`, fps(r).join(', '));
+  const m = copy(OO, 'no-migrations', { twin: 'clean' });
+  rmSync(join(m, 'db'), { recursive: true });
+  ok('object ownership: with no migrations to show products have no owner, a signed-in product read by id is reported', fps(scan(m, { only: [OO] })).join() === `${OO}|server.js|GET /api/catalogue/:id`, fps(scan(m, { only: [OO] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

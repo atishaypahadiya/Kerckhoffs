@@ -1872,6 +1872,70 @@ const SERVICE_KEY_APPS = [{
   },
 }];
 
+// The server pairs' shared stubs: a database with node-postgres's shape
+// (db.query(text, params) -> { rows }), answering nothing, and session
+// middleware. Standard library only, so every server runs as it is.
+const DB_STUB = [
+  SERVER_HEADER,
+  '// node-postgres shape, no database: every query answers no rows.',
+  'export const db = { query: async (text, params = []) => ({ rows: [], rowCount: 0, text, params }) };',
+].join('\n') + '\n';
+const AUTH_STUB = [
+  SERVER_HEADER,
+  "// Sessions by cookie. Each fixture user's id is a fixed uuid.",
+  "const SESSIONS = { 'alice-session': { id: '00000000-0000-4000-8000-00000000a11c', role: 'customer' }, 'mallory-session': { id: '00000000-0000-4000-8000-0000000ba11e', role: 'customer' }, 'admin-session': { id: '00000000-0000-4000-8000-0000000ad414', role: 'admin' } };",
+  "export const sessionOf = (req) => SESSIONS[(req.headers.cookie ?? '').match(/(?:^|; )session=([^;]+)/)?.[1]] ?? null;",
+  "export const requireUser = async (req, res, next) => { req.user = sessionOf(req); if (!req.user) return res.json(401, { error: 'sign in' }); await next(); };",
+  "export const requireAdmin = async (req, res, next) => { req.user = sessionOf(req); if (req.user?.role !== 'admin') return res.json(403, { error: 'forbidden' }); await next(); };",
+].join('\n') + '\n';
+const SHOP_MIGRATION = [
+  '-- KERCKHOFFS fixture. Local only, never deployed.',
+  'create table orders (id uuid primary key, user_id uuid not null, status text not null, total_cents integer not null);',
+  'create table products (id uuid primary key, name text not null, price_cents integer not null);',
+  'create table invoices (id uuid primary key, order_id uuid not null, user_id uuid not null, pdf_path text not null);',
+].join('\n') + '\n';
+const serverFiles = (name) => ({ 'package.fixture.json': serverManifest(name), 'server/router.js': ROUTER, 'server/db.js': DB_STUB, 'server/auth.js': AUTH_STUB, 'db/migrations/0001_shop.sql': SHOP_MIGRATION });
+const SERVER_IMPORTS = ["import { createApp } from './server/router.js';", "import { db } from './server/db.js';", "import { requireUser, requireAdmin, sessionOf } from './server/auth.js';", '', 'const app = createApp();', ''];
+
+// object-ownership (k06, AUZ-01): a signed-in route that reads or changes a
+// record by an id from the request without comparing its owner with the
+// caller. Decoys: public products by id, a signed-in product read (no owner
+// column), a handler that compares the owner, a list scoped to the caller,
+// and an admin route.
+const OBJECT_OWNERSHIP_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k06'),
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      "app.get('/api/orders/:id', requireUser, async (req, res) => {",
+      { v: "  const { rows } = await db.query('select * from orders where id = $1', [req.params.id]);", c: "  const { rows } = await db.query('select * from orders where id = $1 and user_id = $2', [req.params.id, req.user.id]);", planted: 'k06a', title: 'GET /api/orders/:id loads the order by the id in the path and returns it, never comparing its owner with the signed-in caller' },
+      "  if (!rows[0]) return res.json(404, { error: 'not found' });",
+      '  res.json(200, rows[0]);',
+      '});',
+      '',
+      "app.post('/api/orders/cancel', requireUser, async (req, res) => {",
+      '  const orderId = req.body.orderId;',
+      { v: "  await db.query(\"update orders set status = 'cancelled' where id = $1\", [orderId]);", c: "  await db.query(\"update orders set status = 'cancelled' where id = $1 and user_id = $2\", [orderId, req.user.id]);", planted: 'k06b', title: 'POST /api/orders/cancel cancels the order whose id the body names, anyone\'s', with: [{ file: 'server.js', find: 'const orderId = req.body.orderId;' }] },
+      "  res.json(200, { ok: true });",
+      '});',
+      '',
+      { line: "app.get('/api/products/:id', async (req, res) => res.json(200, (await db.query('select * from products where id = $1', [req.params.id])).rows[0]));", decoy: 'x06-01', title: 'A public product page by id: no caller, shared rows' },
+      { line: "app.get('/api/catalogue/:id', requireUser, async (req, res) => res.json(200, (await db.query('select name, price_cents from products where id = $1', [req.params.id])).rows[0]));", decoy: 'x06-02', title: 'A signed-in read by id of products, which the migrations create with no owner column' },
+      "app.get('/api/invoices/:id', requireUser, async (req, res) => {",
+      { line: "  const { rows } = await db.query('select * from invoices where id = $1', [req.params.id]);", decoy: 'x06-03', title: 'Loads the invoice by id, then compares its owner with the caller before answering' },
+      "  if (!rows[0] || rows[0].user_id !== req.user.id) return res.json(404, { error: 'not found' });",
+      '  res.json(200, rows[0]);',
+      '});',
+      { line: "app.get('/api/orders', requireUser, async (req, res) => res.json(200, (await db.query('select * from orders where user_id = $1', [req.user.id])).rows));", decoy: 'x06-04', title: 'The caller\'s own orders, by the session, no id from the request' },
+      { line: "app.get('/api/admin/orders/:id', requireAdmin, async (req, res) => res.json(200, (await db.query('select * from orders where id = $1', [req.params.id])).rows[0]));", decoy: 'x06-05', title: 'An admin route reading any order by id, behind requireAdmin' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -1883,6 +1947,7 @@ export const CHECKS = [
   { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
   { check: 'service-key-in-request', checks: ['service-key-in-request'], plan: 'k42', make: () => buildRowsCheck({ check: 'service-key-in-request', apps: SERVICE_KEY_APPS }) },
+  { check: 'object-ownership', checks: ['object-ownership'], plan: 'k06', make: () => buildRowsCheck({ check: 'object-ownership', apps: OBJECT_OWNERSHIP_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
