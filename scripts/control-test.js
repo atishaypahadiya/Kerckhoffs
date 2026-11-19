@@ -835,6 +835,15 @@ const P = 'secret-public-prefix';
   // binds tighter, so it holds in every bucket.
   r = media('bucket-under-or', (d) => swap(d, "using (bucket_id = 'avatars');", "using (bucket_id = 'avatars' and auth.uid() is not null or true);"));
   ok('buckets: bucket_id = \'avatars\' and ... or true is judged for every bucket, not avatars alone', ofMedia(r).some((f) => f.kerckhoffs.bucket === 'invoices' && f.kerckhoffs.policies?.includes('avatars: read')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // On conflict do nothing keeps a bucket already there as it was.
+  r = media('bucket-conflict-nothing', (d) => writeFileSync(join(d, MIGS, '20260302000000_again.sql'), "insert into storage.buckets (id, name, public) values ('invoices', 'invoices', false) on conflict (id) do nothing;\n"));
+  ok('buckets: a later insert on conflict do nothing leaves invoices public', ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:invoices|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // An update through an alias, or of only storage.buckets, is followed.
+  r = media('bucket-update-alias', (d) => writeFileSync(join(d, MIGS, '20260302000000_alias.sql'), "update only storage.buckets as b set public = true where b.id = 'avatars';\n"));
+  ok('buckets: update only storage.buckets as b set public = true where b.id = ... makes the bucket public', r.status === 'complete' && ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:avatars|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // An update of storage.buckets that does not set public changes no flag.
+  r = media('bucket-update-other', (d) => writeFileSync(join(d, MIGS, '20260302000000_limit.sql'), "update storage.buckets set file_size_limit = 1048576 where id = 'avatars';\n"));
+  ok('buckets: an update that sets only file_size_limit leaves the report complete', r.status === 'complete', `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
   // A public flag in another spelling Postgres takes is read as one.
   const declare = (d, id) => { const f = join(d, M, 'kerckhoffs.brief.json'); const b = JSON.parse(readFileSync(f, 'utf8')); b.supabase.buckets[id] = { access: 'owner', folder: 1 }; writeFileSync(f, JSON.stringify(b, null, 2)); };
   r = media('bucket-public-yes', (d) => { declare(d, 'scans'); writeFileSync(join(d, MIGS, '20260302000000_scans.sql'), "insert into storage.buckets (id, name, public) values ('scans', 'scans', 'yes'::boolean);\n"); });
@@ -843,7 +852,11 @@ const P = 'secret-public-prefix';
   for (const [name, text] of [
     ['bucket-on-conflict', "insert into storage.buckets (id, name, public) values ('avatars', 'avatars', false) on conflict (id) do update set public = excluded.public;\n"],
     ['bucket-public-expr', "update storage.buckets set public = (id = 'avatars') where id = 'avatars';\n"],
-    ['bucket-public-param', "insert into storage.buckets (id, name, public) values ('scans', 'scans', current_setting('app.public')::boolean);\n"],
+    ['bucket-update-row', "update storage.buckets set (public) = row(true) where id = 'avatars';\n"],
+    ['bucket-in-cte', "with x as (update storage.buckets set public = true where id = 'avatars' returning id) select * from x;\n"],
+    ['bucket-in-do', "do $$ begin update storage.buckets set public = true where id = 'avatars'; end $$;\n"],
+    ['bucket-in-function', "create function public.open_avatars() returns void language sql as $$ update storage.buckets set public = true where id = 'avatars' $$;\n"],
+        ['bucket-public-param', "insert into storage.buckets (id, name, public) values ('scans', 'scans', current_setting('app.public')::boolean);\n"],
   ]) {
     r = media(name, (d) => writeFileSync(join(d, MIGS, '20260302000000_more.sql'), text));
     ok(`buckets: ${text.trim().slice(0, 60)}... cannot be read, so the report is partial`, r.status === 'partial' && /storage\.buckets/.test(r.reason ?? ''), `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
