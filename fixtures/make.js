@@ -1767,6 +1767,111 @@ const FIREBASE_PERMISSIVE_APPS = [
   },
 ];
 
+// ---- Server fixtures (k06 onward): a plain node:http shop ----
+// Every server pair shares one router, written here, in the shape Express
+// registers routes (app.get(path, ...middleware, handler)), which is the
+// shape lib/routes.js reads. Standard library only, never installed; it
+// binds 127.0.0.1 and exits if asked to bind anything else (ground rule 1).
+const SERVER_HEADER = '// KERCKHOFFS fixture. Local only, never deployed, never installed.';
+const ROUTER = [
+  SERVER_HEADER,
+  "import { createServer } from 'node:http';",
+  '',
+  '// A router in the shape Express uses: app.METHOD(path, ...handlers), app.use.',
+  'export function createApp() {',
+  '  const stack = [];',
+  "  const add = (method) => (path, ...fns) => { stack.push({ method, path, fns }); };",
+  "  const app = { get: add('GET'), post: add('POST'), put: add('PUT'), patch: add('PATCH'), delete: add('DELETE') };",
+  "  app.use = (...args) => { const path = typeof args[0] === 'string' ? args.shift() : '/'; stack.push({ method: null, path, fns: args }); };",
+  '  app.listen = (port, host) => {',
+  "    if (host !== '127.0.0.1') { console.error('fixture: binds 127.0.0.1 only'); process.exit(1); }",
+  '    return createServer(async (req, res) => {',
+  "      const url = new URL(req.url, 'http://127.0.0.1');",
+  "      req.path = url.pathname; req.query = Object.fromEntries(url.searchParams); req.params = {};",
+  "      let raw = ''; for await (const chunk of req) raw += chunk;",
+  "      try { req.body = raw ? JSON.parse(raw) : {}; } catch { req.body = {}; }",
+  "      res.json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };",
+  '      const layers = stack.filter((l) => matches(l, req));',
+  '      let i = 0;',
+  '      const next = async () => { const fn = layers.flatMap((l) => l.fns)[i++]; if (fn) await fn(req, res, next); else if (!res.writableEnded) res.json(404, { error: \'not found\' }); };',
+  '      try { await next(); } catch { if (!res.writableEnded) res.json(500, { error: \'internal\' }); }',
+  '    }).listen(port, host);',
+  '  };',
+  '  return app;',
+  '}',
+  '',
+  'function matches(layer, req) {',
+  '  if (layer.method && layer.method !== req.method) return false;',
+  "  if (!layer.method) return req.path === layer.path || req.path.startsWith(layer.path.endsWith('/') ? layer.path : `${layer.path}/`);",
+  "  const want = layer.path.split('/');",
+  "  const got = req.path.split('/');",
+  '  if (want.length !== got.length) return false;',
+  "  const params = {};",
+  "  for (let k = 0; k < want.length; k++) { if (want[k].startsWith(':')) params[want[k].slice(1)] = decodeURIComponent(got[k]); else if (want[k] !== got[k]) return false; }",
+  '  Object.assign(req.params, params);',
+  '  return true;',
+  '}',
+].join('\n') + '\n';
+const serverManifest = (name, dependencies = {}) => JSON.stringify({ name, version: '0.0.0', private: true, type: 'module', description: 'KERCKHOFFS fixture. Never installed, never published.', dependencies }, null, 2) + '\n';
+
+// service-key-in-request (k42, AUZ-08): a Supabase client made with the
+// secret key, used by a route that acts for a signed-in user. Row-level
+// security never sees the caller; the handler's own filter is all there
+// is. Decoys: the key in a job, an admin route, a webhook, and a client made
+// with the publishable key.
+const SERVICE_KEY_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k42', { '@supabase/supabase-js': '2.45.0' }),
+    'server/router.js': ROUTER,
+    'server.js': [
+      SERVER_HEADER,
+      "import { createClient } from '@supabase/supabase-js';",
+      "import { createApp } from './server/router.js';",
+      "import { requireUser, requireAdmin, verifyStripeSignature } from './server/auth.js';",
+      '',
+      'const SUPABASE_URL = process.env.SUPABASE_URL;',
+      'const admin = createClient(SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);',
+      '// A client per request, as the caller: row-level security applies.',
+      "const asCaller = (req) => createClient(SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, { global: { headers: { Authorization: req.headers.authorization ?? '' } } });",
+      '',
+      'const app = createApp();',
+      '',
+      "app.get('/api/orders', requireUser, async (req, res) => {",
+      { v: "  const { data } = await admin.from('orders').select('*').eq('user_id', req.user.id);", c: "  const { data } = await asCaller(req).from('orders').select('*');", planted: 'k42a', severity: 'warning', title: 'A signed-in route reads orders through the secret-key client: row-level security never sees the caller, and the handler\'s own filter is all that scopes the rows', with: [{ file: 'server.js', find: 'const admin = createClient(' }] },
+      "  res.json(200, data);",
+      '});',
+      '',
+      "app.patch('/api/profile', async (req, res) => {",
+      "  const user = await requireUser(req);",
+      { v: "  const db = createClient(SUPABASE_URL, process.env.SUPABASE_SECRET_KEY);", c: '  const db = asCaller(req);', planted: 'k42b', severity: 'warning', title: 'A secret-key client made inside a route that acts for the signed-in user (after requireUser)' },
+      "  await db.from('profiles').update({ display_name: req.body.displayName }).eq('id', user.id);",
+      "  res.json(200, { ok: true });",
+      '});',
+      '',
+      { line: "app.get('/api/admin/users', requireAdmin, async (req, res) => res.json(200, (await admin.from('profiles').select('*')).data));", decoy: 'x42-02', title: 'An admin route acting across users, behind requireAdmin: what the secret key is for' },
+      { line: "app.post('/api/webhooks/stripe', verifyStripeSignature, async (req, res) => { await admin.from('orders').update({ status: 'paid' }).eq('id', req.body.orderId); res.json(200, { ok: true }); });", decoy: 'x42-03', title: 'A webhook: the server acting for itself, no signed-in user' },
+      { line: "app.get('/api/products', async (req, res) => res.json(200, (await asCaller(req).from('products').select('*')).data));", decoy: 'x42-04', title: 'A route using a client made with the publishable key' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'server/auth.js': [
+      SERVER_HEADER,
+      "export const requireUser = async (req, res, next) => { req.user = await userFrom(req); if (!req.user) throw new Error('401'); if (next) await next(); return req.user; };",
+      "export const requireAdmin = async (req, res, next) => { const user = await requireUser(req); if (user.role !== 'admin') throw new Error('403'); await next(); };",
+      "export const verifyStripeSignature = async (req, res, next) => { if (!req.headers['stripe-signature']) throw new Error('400'); await next(); };",
+      'async function userFrom(req) { return null; }',
+    ],
+    'jobs/purge.js': [
+      SERVER_HEADER,
+      "import { createClient } from '@supabase/supabase-js';",
+      '',
+      { line: "const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);", decoy: 'x42-05', title: 'A nightly job that acts across users: no request, no caller' },
+      "await admin.from('carts').delete().lt('updated_at', new Date(Date.now() - 30 * 864e5).toISOString());",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -1777,6 +1882,7 @@ export const CHECKS = [
   { check: 'public-key-open-table', checks: ['public-key-open-table'], plan: 'k05', make: () => buildRowsCheck({ check: 'public-key-open-table', apps: PUBLIC_KEY_APPS }) },
   { check: 'secret-in-bundle', checks: ['secret-in-bundle', 'source-map-sources'], plan: 'k10', make: () => buildBundleCheck({ check: 'secret-in-bundle', apps: BUNDLE_APPS }) },
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
+  { check: 'service-key-in-request', checks: ['service-key-in-request'], plan: 'k42', make: () => buildRowsCheck({ check: 'service-key-in-request', apps: SERVICE_KEY_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

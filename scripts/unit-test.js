@@ -20,6 +20,8 @@ import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { lex, pretty } from '../lib/sql.js';
+import { tokenize } from '../lib/js.js';
+import { routesIn, middlewareOf, authenticatedAt, guardAt } from '../lib/routes.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -339,6 +341,50 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     ['exists(select 1 from m where m.org_id = t.org_id)', 'exists (select 1 from m where m.org_id = t.org_id)'],
   ];
   for (const [sql, want] of cases) ok(`pretty: ${sql}`, pretty(lex(sql)) === want, pretty(lex(sql)));
+}
+// lib/js.js: tokens.
+{
+  const v = (src) => tokenize(src).map((t) => `${t.type}:${t.value}`).join(' ');
+  ok('js: a division is not a regular expression', v('a / b / c') === 'name:a punct:/ name:b punct:/ name:c', v('a / b / c'));
+  ok('js: a regular expression after = and return', v('x = /a\\/b[/]/g; return /c/') === 'name:x punct:= regex:/a\\/b[/]/g punct:; name:return regex:/c/', v('x = /a\\/b[/]/g; return /c/'));
+  ok('js: comments are dropped, strings keep their contents', v("// a\n/* b */ 'it\\'s' \"q\"") === "str:it's str:q");
+  const t = tokenize('`select * from t where id = ${req.params.id} and x = ${`${y}`}`')[0];
+  ok('js: a template literal keeps its text and tokenizes its holes, nested ones too', t.type === 'tpl' && t.value === 'select * from t where id = ${} and x = ${}' && t.holes.length === 2 && t.holes[0].map((x) => x.value).join('') === 'req.params.id' && t.holes[1][0].type === 'tpl', JSON.stringify(t.value));
+  let threw = null;
+  try { tokenize("const a = 'never closed\n"); } catch (e) { threw = e; }
+  ok('js: a string never closed is a Plain error naming the line, quoting nothing', threw?.constructor?.name === 'Plain' && /line 1/.test(threw.message) && !threw.message.includes('never closed\n'), threw?.message);
+  const pos = tokenize('a\n  bb');
+  ok('js: tokens carry line and column', pos[1].line === 2 && pos[1].column === 3);
+}
+// lib/routes.js: routes, middleware, guards.
+{
+  const src = [
+    "app.use('/api/admin', requireAdmin);",
+    "app.get('/api/orders/:id', requireUser, async (req, res) => { res.end(); });",
+    "app.post('/api/login', login);",
+    "async function login(req, res) { if (!req.user) return res.end(); db.write(); }",
+    "app.delete('/api/products/:id', async (req, res) => { const session = await getSession(req); if (session) { check(); } db.remove(); });",
+    "app.get('/api/admin/stats', (req, res) => res.end('x'));",
+    "router.put(`/api/x`, wrap(handler));",
+    "const user = await requireUser(req);",
+  ].join('\n');
+  const tokens = tokenize(src);
+  const { routes, uses } = routesIn('server.js', src, tokens);
+  const by = (m, p) => routes.find((r) => r.method === m && r.path === p);
+  ok('routes: methods, paths and lines are read', routes.length === 5 && by('GET', '/api/orders/:id')?.line === 2 && by('DELETE', '/api/products/:id')?.line === 5, routes.map((r) => `${r.method} ${r.path}`).join(', '));
+  ok('routes: middleware between the path and the handler', by('GET', '/api/orders/:id').middleware.map((m) => m.name).join() === 'requireUser');
+  ok('routes: a named handler is found in the same file, with its parameters', by('POST', '/api/login').handler?.name === 'login' && by('POST', '/api/login').handler.req === 'req');
+  ok('routes: a handler passed through a wrapper is not followed', by('PUT', '/api/x').handler === null);
+  ok('routes: app.use with a prefix applies to the routes under it, after it', middlewareOf(by('GET', '/api/admin/stats'), uses).some((m) => m.name === 'requireAdmin') && !middlewareOf(by('GET', '/api/orders/:id'), uses).some((m) => m.name === 'requireAdmin'));
+  const login = by('POST', '/api/login');
+  const write = tokens.findIndex((t) => t.value === 'write');
+  ok('routes: if (!req.user) return guards what follows it', authenticatedAt(login, uses, tokens, write));
+  const del = by('DELETE', '/api/products/:id');
+  const remove = tokens.findIndex((t) => t.value === 'remove');
+  const checkAt = tokens.findIndex((t) => t.value === 'check');
+  ok('routes: a check inside if (session) { } protects that block only', authenticatedAt(del, uses, tokens, checkAt) && !authenticatedAt(del, uses, tokens, remove));
+  const last = tokenize('const user = await requireUser(req); db.write();');
+  ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
 }
 rmSync(UNIT, { recursive: true, force: true });
 

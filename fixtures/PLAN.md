@@ -1,6 +1,6 @@
 # Fixture plan
 
-A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. Seven checks are built (k01, k02 with k03, k04 as two checks, k05, k10 and k11, below): `make.js` writes `rls-disabled/`, `rls-permissive/`, `firebase-open-rules/`, `firebase-rules-permissive/`, `public-key-open-table/`, `secret-in-bundle/` and `secret-public-prefix/` from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The k04 rows are also checked against Firebase's own rules engines (`bash scripts/emulator-check.sh`, below). The rest of this file is the plan for the other checks.
+A test print for KERCKHOFFS, in the way ITTEN's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. The built checks are marked **Built** below: `make.js` writes each one's pair (`fixtures/<check>/`) from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The k04 rows are also checked against Firebase's own rules engines (`bash scripts/emulator-check.sh`, below). The rest of this file is the plan for the other checks.
 
 ## Ground rules
 
@@ -180,6 +180,15 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k38 | `cors-origin` | HDR-08, HDR-09 | C, L | `/api/*` reflects any `Origin` with `Access-Control-Allow-Credentials: true`. | An exact-match allow-list of the fixture's own origin, with `Vary: Origin`. |
 | k39 | `error-detail` | ERR-01 | S, L | Malformed JSON returns `err.stack`; an unknown order returns the SQL error text. | A generic message and a reference id. |
 | k40 | `debug-mode` | ERR-02 | C | The start script sets `NODE_ENV=development`, and the source map is served. | `NODE_ENV=production`; the source map is not served. |
+| k41 | `deny-by-default` | AUZ-04 | C | Auth middleware applied by a list of protected path prefixes, so a route outside the list starts open. | Applied to everything, with a short list of public routes. |
+| k42 | `service-key-in-request` | AUZ-08 | S | **Built.** Two rows, warnings (AUZ-08 is a SHOULD), in a plain Node server (`server.js`, the shared `server/router.js`): k42a `GET /api/orders`, behind `requireUser`, reads through a client made at module level with `SUPABASE_SERVICE_ROLE_KEY`, filtering by `user_id` itself; k42b `PATCH /api/profile` makes a `SUPABASE_SECRET_KEY` client after `await requireUser(req)`. The finding names the route (`where.endpoints`), the use and where the client is made; the fix is guided. | Each queries through `asCaller(req)`, a client made per request with the publishable key and the caller's `Authorization` header. |
+| k43 | `secret-in-url` | SEC-07 | S | An API key put in a request's query string. | Sent in a header. |
+| k44 | `live-key-in-tests` | SEC-08 | S | A test fixture holding a key in a live shape. | A documented test value. |
+| k45 | `flow-order` | INP-04 | S | An order marked paid by a request to the success endpoint, with no confirmed payment. | Marked paid by the payment provider's verified webhook only. |
+| k46 | `costly-unlimited` | LIM-04 | S | An endpoint that sends email with no limit. | Limited per account and address. |
+| k47 | `secret-in-log` | ERR-03 | S | A request logger that writes the `Authorization` header. | The header masked. |
+| k48 | `lockfile-missing` | DEP-03 | S | An application with a manifest and no lockfile. | The lockfile committed. |
+| k49 | `sri-missing` | DEP-04 | S | A CDN script tag with no `integrity`. | `integrity` and `crossorigin` set. |
 
 ## Must not be reported
 
@@ -215,6 +224,8 @@ For k01, 10 decoys are in both twins (`rls-disabled/defects.json`): a table with
 For k10, 12 decoys are in both twins (`secret-in-bundle/defects.json`, ids x10-01 to x10-12): publishable keys and the `anon` JWT in the bundle and in served HTML, an identifier with `sk_test_` inside it (`risk_test_level`), a secret in server source, the same secrets in each framework's server output (Vite's `dist/server`, `.next/server`, Astro's `dist/server`, SvelteKit's `output/server`), and a `dist/` in a project no framework serves.
 
 For k11, 27 decoys are in both twins (`secret-public-prefix/defects.json`, ids x11-01 to x11-27; x11-24 to x11-27 are k11k's, in its row above): publishable keys under every prefix, a Supabase anon key by name, Sentry DSNs, feature flags (one with `PRIVATE` in its name), URLs, a password-reset URL, unprefixed secrets, a commented-out definition, another framework's prefix (`VITE_` in a Next.js app, `REACT_APP_` in a Vite app), `VITE_` where `envPrefix` replaces it, public-looking prefixes in a project with no framework, and an env file beside no `package.json`, which no framework loads.
+
+For k42, 4 decoys are in both twins (`service-key-in-request/defects.json`): an admin route behind `requireAdmin` and a Stripe webhook behind its signature check, both querying through the secret-key client (acting across users, or for the server itself, is what the key is for); a route using a client made with the publishable key; and a nightly job (`jobs/purge.js`) that makes a secret-key client outside any request.
 
 ## Tests that will read this
 

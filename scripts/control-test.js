@@ -358,6 +358,20 @@ for (const signup of [true, false]) {
   ok(`roles: a policy open to authenticated only is reached with the key ${signup ? 'when sign-ups are on' : 'not at all when sign-ups are off'}`, hit === signup);
 }
 
+// ---- service-key-in-request (k42) ----
+{
+  const SK = 'service-key-in-request';
+  const d = copy(SK, 'user-route', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("app.get('/api/admin/users', requireAdmin,", "app.get('/api/admin/users', requireUser,"));
+  const r = scan(d, { only: [SK] });
+  ok('service key: the admin route\'s query behind requireUser instead acts for a user, and is reported; behind requireAdmin it is not', r.status === 'complete' && fps(r).join() === `${SK}|server.js|GET /api/admin/users`, fps(r).join(', '));
+  const w = copy(SK, 'wrapped', { twin: 'vulnerable' });
+  const g = join(w, 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace("app.get('/api/orders', requireUser, async (req, res) => {", "app.get('/api/orders', requireUser, asyncHandler(async (req, res) => {").replace("  res.json(200, data);\n});", "  res.json(200, data);\n}));"));
+  ok('service key: a handler passed through a wrapper is not followed (a documented gap): only k42b is left', fps(scan(w, { only: [SK] })).join() === `${SK}|server.js|PATCH /api/profile`, fps(scan(w, { only: [SK] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
