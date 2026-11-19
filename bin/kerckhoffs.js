@@ -60,12 +60,13 @@ import * as dependencies from '../checks/dependencies.js';
 import * as corsOrigin from '../checks/cors-origin.js';
 import * as errorsAndLogs from '../checks/errors-and-logs.js';
 import * as liveKeyInTests from '../checks/live-key-in-tests.js';
+import * as knownVulnDependency from '../checks/known-vuln-dependency.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretFallback, secretInUrl, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretFallback, secretInUrl, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

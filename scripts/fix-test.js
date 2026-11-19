@@ -116,7 +116,7 @@ function main() {
     const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', c.check, 'defects.json'), 'utf8'));
     const only = spec.checks ?? [c.check];
     const base = join(OUT, c.check, 'base');
-    copyTwin(c.check, 'vulnerable', base);
+    const live = copyTwin(c.check, 'vulnerable', base);
     const before = scan(base, { only });
     console.log(`\n${c.check} (${c.plan})`);
     for (const d of spec.defects) {
@@ -149,6 +149,7 @@ function main() {
     } catch (e) {
       ok('all auto fixes together apply', false, e.message);
     }
+    if (live) rmSync(join(OUT, c.check), { recursive: true, force: true });
   }
   console.log(failed ? `\n${failed} fix test(s) failed` : '\nevery suggested fix holds');
   return failed;

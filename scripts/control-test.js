@@ -720,6 +720,59 @@ for (const signup of [true, false]) {
   ok('errors-and-logs: a Procfile web process running the dev script is reported', got === 'debug-mode|web/Procfile|1', got);
 }
 
+// ---- known-vuln-dependency (k36): advisory files from the owner's tooling ----
+{
+  const KV = 'known-vuln-dependency';
+  const only = [KV];
+  // Without an advisory file: one info finding, and the run passes.
+  let d = copy(KV, 'no-config');
+  unlinkSync(join(d, 'kerckhoffs.config.json'));
+  let r = scan(d, { only });
+  ok('known-vuln-dependency: with no advisory file configured, one info says dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
+  // A configured file that is gone, or not an advisory file: partial.
+  d = copy(KV, 'missing-file');
+  unlinkSync(join(d, 'audit.json'));
+  r = scan(d, { only });
+  ok('known-vuln-dependency: a configured advisory file that is missing makes the run partial', r.status === 'partial' && /audit\.json/.test(r.reason), `${r.status}`);
+  d = copy(KV, 'not-advisories');
+  writeFileSync(join(d, 'audit.json'), '{"name":"not an audit"}\n');
+  r = scan(d, { only });
+  ok('known-vuln-dependency: a configured file in neither format makes the run partial', r.status === 'partial' && /neither npm audit/.test(r.reason), r.reason);
+  // npm audit's older format (report version 1) is read too.
+  d = copy(KV, 'audit-v1');
+  writeFileSync(join(d, 'audit.json'), JSON.stringify({ advisories: { 1: { module_name: 'lodash', vulnerable_versions: '<4.17.21', patched_versions: '>=4.17.21', title: 'Command Injection in lodash', url: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm', severity: 'high', cves: ['CVE-2021-23337'] } } }));
+  r = scan(d, { only });
+  ok('known-vuln-dependency: npm audit report version 1 is read', fps(r).includes('known-vuln-dependency|package-lock.json|lodash|4.17.20') && r.findings.find((f) => /lodash 4\.17\.20/.test(f.message))?.severity === 'error', fps(r).join());
+  // An advisory with no fix is info; one an advisory file names for a
+  // lockfile it does not speak for is a note, not a finding.
+  d = copy(KV, 'no-fix');
+  const audit = JSON.parse(readFileSync(join(d, 'audit.json'), 'utf8'));
+  audit.vulnerabilities.lodash.fixAvailable = false;
+  writeFileSync(join(d, 'audit.json'), JSON.stringify(audit));
+  r = scan(d, { only });
+  const lodash = r.findings.find((f) => f.fingerprint === 'known-vuln-dependency|package-lock.json|lodash|4.17.20');
+  ok('known-vuln-dependency: an advisory with no fix published is info', lodash?.severity === 'info' && /No fix is published/.test(lodash.message), lodash?.severity);
+  d = copy(KV, 'osv-elsewhere');
+  const osv = JSON.parse(readFileSync(join(d, 'legacy/osv-scanner.json'), 'utf8'));
+  osv.results[0].source.path = '/home/owner/other-app/yarn.lock';
+  renameSync(join(d, 'legacy/osv-scanner.json'), join(d, 'osv-scanner.json'));
+  writeFileSync(join(d, 'osv-scanner.json'), JSON.stringify(osv));
+  writeFileSync(join(d, 'kerckhoffs.config.json'), JSON.stringify({ advisories: ['audit.json', 'osv-scanner.json'] }));
+  r = scan(d, { only });
+  ok('known-vuln-dependency: an osv-scanner file whose source is no lockfile here falls back to the lockfiles beside it, and its versions decide', !fps(r).some((x) => x.includes('yarn.lock')) && fps(r).includes('known-vuln-dependency|package-lock.json|lodash|4.17.20'), fps(r).join());
+  // The control: the same pair with the advisory file emptied reports nothing.
+  d = copy(KV, 'empty-audit');
+  writeFileSync(join(d, 'audit.json'), JSON.stringify({ auditReportVersion: 2, vulnerabilities: {}, metadata: {} }));
+  writeFileSync(join(d, 'legacy/osv-scanner.json'), JSON.stringify({ results: [] }));
+  r = scan(d, { only });
+  ok('known-vuln-dependency: control: with advisory files that name nothing, nothing is reported', r.findings.length === 0 && r.status === 'complete', fps(r).join());
+  // An advisory path outside the root is refused by the config schema.
+  d = copy(KV, 'outside');
+  writeFileSync(join(d, 'kerckhoffs.config.json'), JSON.stringify({ advisories: ['../audit.json'] }));
+  r = scan(d, { only });
+  ok('known-vuln-dependency: an advisory path outside the scan root refuses the scan (config schema)', r.status === 'refused', r.status);
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

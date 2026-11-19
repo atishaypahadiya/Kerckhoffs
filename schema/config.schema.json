@@ -15,6 +15,16 @@
         "minLength": 1,
         "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)[^*?\\[\\]{}]+$"
       }
+    },
+    "advisories": {
+      "description": "Advisory files the owner's own tooling wrote, relative to the scan root: the JSON of `npm audit --json` or of `osv-scanner --format json`. known-vuln-dependency matches them against the lockfiles; KERCKHOFFS never fetches advisories. A file that cannot be read makes the scan partial.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*//)[^*?\\[\\]{}]+\\.json$"
+      }
     }
   }
 }

@@ -24,7 +24,7 @@ import { scan, exitCode } from '../bin/kerckhoffs.js';
 import { write, check } from '../core/report.js';
 import { validate } from '../core/schema.js';
 import { score, format, passed } from '../core/fixture-score.js';
-import { diff, CHECKS, materialize, realNames } from '../fixtures/make.js';
+import { diff, CHECKS, materialize, realNames, LIVE_KEY_PLACEHOLDER } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'fixtures');
@@ -39,7 +39,14 @@ export function copyTwin(name, twin, to = join(OUT, name, 'work', twin)) {
   cpSync(join(ROOT, 'fixtures', name, twin), to, { recursive: true });
   realNames(to);
   materialize(to);
+  return holdsLiveKey(join(ROOT, 'fixtures', name, twin));
 }
+
+// Whether a tracked twin holds the live-key placeholder (k44). A copy made
+// from it holds a live-shaped key, which is removed as soon as the test is
+// done with it (docs/decisions.md D7).
+export const holdsLiveKey = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true })
+  .some((e) => e.isFile() && readFileSync(join(e.parentPath, e.name), 'utf8').includes(LIVE_KEY_PLACEHOLDER));
 
 // Tracked fixture files that hold anything JWT-shaped (PLAN.md, Secrets).
 function jwtShaped(name) {
@@ -64,14 +71,16 @@ function runCheck(name) {
   const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', name, 'defects.json'), 'utf8'));
   const reports = {};
   const problems = jwtShaped(name);
+  let live = false;
   for (const twin of ['vulnerable', 'clean']) {
-    copyTwin(name, twin);
+    live = copyTwin(name, twin) || live;
     const prev = process.cwd();
     process.chdir(join(OUT, name, 'work'));
     try { reports[twin] = scan(twin, { only: spec.checks ?? [name] }); } finally { process.chdir(prev); }
     write(join(OUT, name, twin, 'report.json'), reports[twin]);
     problems.push(...problemsOf(reports[twin], `${name}/${twin}`));
   }
+  if (live) rmSync(join(OUT, name, 'work'), { recursive: true, force: true });
   // Info never fails a run: the clean twin exits 0 even with expected info.
   if (exitCode(reports.clean) !== 0) problems.push(`${name}/clean: the clean twin would exit ${exitCode(reports.clean)}, not 0`);
   return { check: name, plan: spec.plan, ...score(spec, { planted: reports.vulnerable, clean: reports.clean }), problems };

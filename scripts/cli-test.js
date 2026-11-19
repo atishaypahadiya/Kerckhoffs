@@ -45,6 +45,10 @@ for (const d of [clean, partial]) {
     const lock = { name: pkg.name, version: pkg.version, lockfileVersion: 3, requires: true, packages: { '': { name: pkg.name, version: pkg.version }, ...Object.fromEntries(Object.keys(deps).map((n) => [`node_modules/${n}`, { version: '0.0.0' }])) } };
     writeFileSync(join(e.parentPath, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
   }
+  // And it checks those lockfiles against advisories (known-vuln-dependency):
+  // an npm audit file that names nothing.
+  writeFileSync(join(d, 'audit.json'), JSON.stringify({ auditReportVersion: 2, vulnerabilities: {}, metadata: {} }) + '\n');
+  writeFileSync(join(d, 'kerckhoffs.config.json'), JSON.stringify({ advisories: ['audit.json'] }) + '\n');
 }
 
 {

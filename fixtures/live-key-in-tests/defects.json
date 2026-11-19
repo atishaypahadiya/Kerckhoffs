@@ -7,7 +7,18 @@
   "plan": "k44",
   "planted": "fixtures/live-key-in-tests/vulnerable",
   "clean": "fixtures/live-key-in-tests/clean",
-  "defects": [],
+  "defects": [
+    {
+      "id": "k44a",
+      "check": "live-key-in-tests",
+      "title": "A Stripe secret key in the live format in a test",
+      "severity": "warning",
+      "where": {
+        "file": "tests/payments.test.js",
+        "line": 4
+      }
+    }
+  ],
   "decoys": [
     {
       "id": "x44-01",

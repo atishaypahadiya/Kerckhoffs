@@ -178,6 +178,15 @@ export function fixtureJwt(role) {
 const JWT_ROLES = ['service_role', 'anon'];
 export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCase()}_`.padEnd(fixtureJwt(role).length, 'X');
 
+// A Stripe secret key in the live format, for live-key-in-tests (k44), the
+// one exception to "never a live-key shape" (docs/decisions.md D7, PLAN.md).
+// Tracked files hold a placeholder of the same length; materialize() writes
+// the live-shaped value only into the copy under dist/, and the tests that
+// make that copy remove it when they are done (liveKeyCopies). The value is
+// joined here from parts, so no tracked file holds it whole.
+export const fixtureLiveKey = () => ['sk', 'live', MARK].join('_');
+export const LIVE_KEY_PLACEHOLDER = 'KERCKHOFFS_STRIPE_LIVE_PLACEHOLDER'.padEnd(fixtureLiveKey().length, 'X');
+
 // Gives a copied twin its real names: package.fixture.json -> package.json,
 // package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
 // supabase/. Deepest first, so a renamed directory's contents are found.
@@ -192,8 +201,8 @@ export function realNames(dir) {
   for (const e of entries) renameSync(join(e.parentPath, e.name), join(e.parentPath, REAL_NAMES[e.name]));
 }
 
-// Replaces every JWT placeholder under dir with the signed JWT. Returns the
-// number replaced.
+// Replaces every JWT placeholder under dir with the signed JWT, and the
+// live-key placeholder with the live-shaped key. Returns the number replaced.
 export function materialize(dir) {
   let n = 0;
   for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
@@ -201,6 +210,11 @@ export function materialize(dir) {
     const p = join(e.parentPath, e.name);
     let text = readFileSync(p, 'utf8');
     let changed = false;
+    if (text.includes(LIVE_KEY_PLACEHOLDER)) {
+      n += text.split(LIVE_KEY_PLACEHOLDER).length - 1;
+      text = text.split(LIVE_KEY_PLACEHOLDER).join(fixtureLiveKey());
+      changed = true;
+    }
     for (const role of JWT_ROLES) {
       const ph = jwtPlaceholder(role);
       if (!text.includes(ph)) continue;
@@ -3341,11 +3355,11 @@ const ERROR_APPS = [{
   },
 }];
 
-// live-key-in-tests (k44, SEC-08): no planted row. A live-shaped key is
-// never written to a tracked file or to disk (docs/decisions.md D7); the
-// detector, liveKeysIn(), is tested in scripts/unit-test.js on values
-// assembled in memory. The pair holds the decoys that must stay quiet: a
-// documented Stripe test key in a test, a publishable test key in an
+// live-key-in-tests (k44, SEC-08). The planted row holds a placeholder;
+// the live-shaped key is written only into the copy under dist/ and removed
+// after the test (LIVE_KEY_PLACEHOLDER; docs/decisions.md D7, PLAN.md). The
+// clean twin has a documented test key there. Decoys that must stay quiet:
+// a documented Stripe test key in a test, a publishable test key in an
 // example, and a plain placeholder in the docs.
 const LIVE_KEY_APPS = [{
   dir: '',
@@ -3355,7 +3369,8 @@ const LIVE_KEY_APPS = [{
       '// KERCKHOFFS fixture. Local only, never run.',
       `const MARK = '${MARK}';`,
       { line: `const stripeKey = 'sk_test_${MARK}';`, decoy: 'x44-01', title: "A documented Stripe test key (sk_test_) in a test" },
-      "export const config = { stripeKey, mark: MARK };",
+      { v: `const webhookKey = '${LIVE_KEY_PLACEHOLDER}';`, c: `const webhookKey = 'sk_test_${MARK}_2';`, planted: 'k44a', severity: 'warning', title: 'A Stripe secret key in the live format in a test' },
+      "export const config = { stripeKey, webhookKey, mark: MARK };",
     ],
     'examples/checkout.js': [
       '// KERCKHOFFS fixture. Local only, never run.',
@@ -3366,6 +3381,57 @@ const LIVE_KEY_APPS = [{
       '',
       { line: 'Set STRIPE_SECRET_KEY to your own key, for example sk_test_... from the dashboard.', decoy: 'x44-03', title: 'A placeholder in the docs' },
     ],
+  },
+}];
+
+// known-vuln-dependency (k36, DEP-01). Advisories come from files the
+// owner's tooling wrote, named in kerckhoffs.config.json (docs/decisions.md D2):
+// npm audit --json beside the root lockfile, osv-scanner --format json for
+// legacy/yarn.lock. Both files are the same in both twins and older than
+// the lockfiles: the clean twin has upgraded, and each advisory is judged by
+// its own range against what the lockfile pins now. The advisory facts are
+// GitHub Advisory Database records as OSV serves them (CC-BY 4.0), trimmed.
+const LODASH_CMD = { id: 'GHSA-35jh-r3h4-6jhm', aliases: ['CVE-2021-23337'], summary: 'Command Injection in lodash', modified: '2026-10-17T02:55:38.085813876Z', affected: [{ package: { name: 'lodash', ecosystem: 'npm', purl: 'pkg:npm/lodash' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }] }], database_specific: { severity: 'HIGH' } };
+const LODASH_PROTO = { id: 'GHSA-p6mc-m468-83gw', aliases: ['CVE-2020-8203'], summary: 'Prototype Pollution in lodash', modified: '2025-08-12T21:56:17.174859Z', affected: [{ package: { name: 'lodash', ecosystem: 'npm', purl: 'pkg:npm/lodash' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '3.7.0' }, { fixed: '4.17.19' }] }] }], database_specific: { severity: 'HIGH' } };
+const NPM_AUDIT = {
+  auditReportVersion: 2,
+  vulnerabilities: {
+    lodash: { name: 'lodash', severity: 'high', isDirect: true, via: [{ name: 'lodash', dependency: 'lodash', title: 'Command Injection in lodash', url: 'https://github.com/advisories/GHSA-35jh-r3h4-6jhm', severity: 'high', cwe: ['CWE-77', 'CWE-94'], range: '<4.17.21' }], effects: [], range: '<=4.17.20', nodes: ['node_modules/lodash'], fixAvailable: true },
+    minimist: { name: 'minimist', severity: 'critical', isDirect: true, via: [{ name: 'minimist', dependency: 'minimist', title: 'Prototype Pollution in minimist', url: 'https://github.com/advisories/GHSA-xvch-5gv4-984h', severity: 'critical', cwe: ['CWE-1321'], range: '>=1.0.0 <1.2.6' }], effects: [], range: '1.0.0 - 1.2.5', nodes: ['node_modules/minimist'], fixAvailable: true },
+  },
+  metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 1, total: 2 }, dependencies: { prod: 4, dev: 0, optional: 0, peer: 0, peerOptional: 0, total: 3 } },
+};
+const OSV_SCANNER = { results: [{ source: { path: '/home/owner/shop/legacy/yarn.lock', type: 'lockfile' }, packages: [{ package: { name: 'lodash', version: '4.17.15', ecosystem: 'npm' }, vulnerabilities: [LODASH_CMD, LODASH_PROTO], groups: [{ ids: ['GHSA-35jh-r3h4-6jhm'] }, { ids: ['GHSA-p6mc-m468-83gw'] }] }] }] };
+const KNOWN_VULN_APPS = [{
+  dir: '',
+  files: {
+    'kerckhoffs.config.json': JSON.stringify({ advisories: ['audit.json', 'legacy/osv-scanner.json'] }, null, 2) + '\n',
+    'package.fixture.json': JSON.stringify({ name: 'kerckhoffs-fixture-k36', version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', dependencies: { lodash: '^4.17.20', 'lodash-es': '^4.17.21', minimist: '^1.2.8' } }, null, 2) + '\n',
+    'package-lock.fixture.json': [
+      '{',
+      '  "name": "kerckhoffs-fixture-k36",',
+      '  "version": "0.0.0",',
+      '  "lockfileVersion": 3,',
+      '  "requires": true,',
+      '  "packages": {',
+      '    "": { "name": "kerckhoffs-fixture-k36", "version": "0.0.0", "dependencies": { "lodash": "^4.17.20", "lodash-es": "^4.17.21", "minimist": "^1.2.8" } },',
+      { v: '    "node_modules/lodash": { "version": "4.17.20", "license": "MIT" },', c: '    "node_modules/lodash": { "version": "4.17.21", "license": "MIT" },', planted: 'k36a', title: 'lodash 4.17.20, which GHSA-35jh-r3h4-6jhm (fixed in 4.17.21) covers, per the npm audit file' },
+      { line: '    "node_modules/lodash-es": { "version": "4.17.21", "license": "MIT" },', decoy: 'x36-01', title: 'lodash-es, a package the audit file does not name, beside one it does' },
+      { line: '    "node_modules/minimist": { "version": "1.2.8", "license": "MIT" }', decoy: 'x36-02', title: 'minimist, upgraded past the range the audit file names: the file is older than the lockfile' },
+      '  }',
+      '}',
+    ],
+    'audit.json': JSON.stringify(NPM_AUDIT, null, 2) + '\n',
+    'legacy/package.fixture.json': JSON.stringify({ name: 'kerckhoffs-fixture-k36-legacy', version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', dependencies: { lodash: '^4.17.15' } }, null, 2) + '\n',
+    'legacy/yarn.lock': [
+      '# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.',
+      '# yarn lockfile v1',
+      '',
+      '',
+      { v: 'lodash@^4.17.15:', c: 'lodash@^4.17.21:', planted: 'k36b', title: 'lodash 4.17.15, which two advisories cover, per the osv-scanner file' },
+      { v: '  version "4.17.15"', c: '  version "4.17.21"', fixes: 'k36b' },
+    ],
+    'legacy/osv-scanner.json': JSON.stringify(OSV_SCANNER, null, 2) + '\n',
   },
 }];
 
@@ -3401,6 +3467,7 @@ export const CHECKS = [
   { check: 'cors-origin', checks: ['cors-origin'], plan: 'k38', make: () => buildRowsCheck({ check: 'cors-origin', apps: CORS_APPS }) },
   { check: 'errors-and-logs', checks: ['error-detail', 'debug-mode', 'secret-in-log'], plan: 'k39, k40, k47', make: () => buildRowsCheck({ check: 'errors-and-logs', apps: ERROR_APPS }) },
   { check: 'live-key-in-tests', checks: ['live-key-in-tests'], plan: 'k44', make: () => buildRowsCheck({ check: 'live-key-in-tests', apps: LIVE_KEY_APPS }) },
+  { check: 'known-vuln-dependency', checks: ['known-vuln-dependency'], plan: 'k36', make: () => buildRowsCheck({ check: 'known-vuln-dependency', apps: KNOWN_VULN_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 

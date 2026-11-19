@@ -26,6 +26,8 @@ import { ignoredBy, tracked } from '../lib/git.js';
 import { bodyIn } from '../lib/body.js';
 import { apply } from '../lib/fix.js';
 import { liveKeysIn } from '../checks/live-key-in-tests.js';
+import { satisfies, osvCovers } from '../lib/semver.js';
+import { lockedPackages } from '../lib/lockfile.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -448,6 +450,24 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   ok('git: the index lists what was added, an ignored file forced in included, and nothing else', t.paths && [...t.paths].sort().join() === '.env,a-name-long-enough-to-need-more-padding.txt,server/.gitignore,src.js', t.paths ? [...t.paths].join(',') : t.reason);
   run('update-index', '--index-version', '4');
   ok('git: an index in version 4 is not read, and says so', tracked(dir).paths === null && /version 4/.test(tracked(dir).reason));
+}
+
+// ---- Versions, ranges and lockfiles (known-vuln-dependency, k36) ----
+{
+  const cases = [['4.17.20', '<4.17.21', true], ['4.17.21', '<4.17.21', false], ['4.0.0', '>=3.7.0 <4.17.19', true], ['4.17.19', '>=3.7.0 <4.17.19', false], ['2.0.0', '<1.2.6 || >=2.0.0 <2.0.1', true], ['1.5.0', '1.x', true], ['2.0.0', '1.x', false], ['1.4.0', '^1.2.3', true], ['0.3.0', '^0.2.3', false], ['1.3.0', '~1.2.3', false], ['2.9.9', '1.0.0 - 2.x', true], ['1.2.6', '1.0.0 - 1.2.5', false], ['1.0.0-beta.2', '<1.0.0', true], ['1.0.0', 'nonsense', null]];
+  const wrong = cases.filter(([v, r, want]) => satisfies(v, r) !== want);
+  ok('semver: npm ranges as advisory files write them', !wrong.length, wrong.map((c) => c.join(' ')).join('; '));
+  const a = { ranges: [{ type: 'SEMVER', events: [{ introduced: '3.7.0' }, { fixed: '4.17.19' }] }, { type: 'SEMVER', events: [{ introduced: '0' }, { last_affected: '1.0.0' }] }] };
+  ok('semver: OSV ranges (introduced, fixed, last_affected)', osvCovers(a, '4.17.18') && !osvCovers(a, '4.17.19') && !osvCovers(a, '3.6.0') && osvCovers(a, '1.0.0') && !osvCovers(a, '1.0.1') && osvCovers({ versions: ['9.9.9'] }, '9.9.9'));
+  const pnpm9 = "lockfileVersion: '9.0'\n\npackages:\n\n  lodash@4.17.20:\n    resolution: {integrity: sha512-x}\n\n  '@scope/pkg@1.2.3(react@18.0.0)':\n    resolution: {integrity: sha512-y}\n";
+  const pnpm6 = "lockfileVersion: '6.0'\n\npackages:\n\n  /lodash@4.17.20:\n    resolution: {integrity: sha512-x}\n";
+  const berry = '__metadata:\n  version: 6\n\n"lodash@npm:^4.17.15, lodash@npm:^4.17.20":\n  version: 4.17.20\n  resolution: "lodash@npm:4.17.20"\n';
+  const v1 = '# yarn lockfile v1\n\n\n"@scope/a@^1.0.0", "@scope/a@^1.1.0":\n  version "1.1.0"\n';
+  const lockV1 = JSON.stringify({ lockfileVersion: 1, dependencies: { lodash: { version: '4.17.20', dependencies: { minimist: { version: '1.2.5' } } } } }, null, 2);
+  const names = (f, t) => (lockedPackages(f, t) ?? []).map((p) => `${p.name}@${p.version}:${p.line}`).join(' ');
+  ok('lockfile: pnpm 9 and 6 keys, scoped names, peer suffixes', names('pnpm-lock.yaml', pnpm9) === 'lodash@4.17.20:5 @scope/pkg@1.2.3:8' && names('pnpm-lock.yaml', pnpm6) === 'lodash@4.17.20:5', `${names('pnpm-lock.yaml', pnpm9)} | ${names('pnpm-lock.yaml', pnpm6)}`);
+  ok('lockfile: yarn berry and v1, scoped names', names('yarn.lock', berry) === 'lodash@4.17.20:4' && names('yarn.lock', v1) === '@scope/a@1.1.0:4', `${names('yarn.lock', berry)} | ${names('yarn.lock', v1)}`);
+  ok('lockfile: package-lock v1 nested dependencies', names('package-lock.json', lockV1) === 'lodash@4.17.20:4 minimist@1.2.5:7', names('package-lock.json', lockV1));
 }
 
 // ---- live-key-in-tests (k44): values assembled in memory, never written ----
