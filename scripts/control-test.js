@@ -831,6 +831,23 @@ const P = 'secret-public-prefix';
     writeFileSync(f, JSON.stringify(b, null, 2));
   });
   ok('buckets: with avatars read public and write owner, the bucket-only select is not reported', r.status === 'complete' && !ofMedia(r).some((f) => f.kerckhoffs.bucket === 'avatars' && f.check === RP), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // A bucket test under a top-level or does not confine the policy: and
+  // binds tighter, so it holds in every bucket.
+  r = media('bucket-under-or', (d) => swap(d, "using (bucket_id = 'avatars');", "using (bucket_id = 'avatars' and auth.uid() is not null or true);"));
+  ok('buckets: bucket_id = \'avatars\' and ... or true is judged for every bucket, not avatars alone', ofMedia(r).some((f) => f.kerckhoffs.bucket === 'invoices' && f.kerckhoffs.policies?.includes('avatars: read')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // A public flag in another spelling Postgres takes is read as one.
+  const declare = (d, id) => { const f = join(d, M, 'kerckhoffs.brief.json'); const b = JSON.parse(readFileSync(f, 'utf8')); b.supabase.buckets[id] = { access: 'owner', folder: 1 }; writeFileSync(f, JSON.stringify(b, null, 2)); };
+  r = media('bucket-public-yes', (d) => { declare(d, 'scans'); writeFileSync(join(d, MIGS, '20260302000000_scans.sql'), "insert into storage.buckets (id, name, public) values ('scans', 'scans', 'yes'::boolean);\n"); });
+  ok('buckets: public spelled \'yes\'::boolean makes the bucket public', ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:scans|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // What cannot be read could make a bucket public: the report is partial.
+  for (const [name, text] of [
+    ['bucket-on-conflict', "insert into storage.buckets (id, name, public) values ('avatars', 'avatars', false) on conflict (id) do update set public = excluded.public;\n"],
+    ['bucket-public-expr', "update storage.buckets set public = (id = 'avatars') where id = 'avatars';\n"],
+    ['bucket-public-param', "insert into storage.buckets (id, name, public) values ('scans', 'scans', current_setting('app.public')::boolean);\n"],
+  ]) {
+    r = media(name, (d) => writeFileSync(join(d, MIGS, '20260302000000_more.sql'), text));
+    ok(`buckets: ${text.trim().slice(0, 60)}... cannot be read, so the report is partial`, r.status === 'partial' && /storage\.buckets/.test(r.reason ?? ''), `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
+  }
   // No brief: a brief-missing warning per bucket, and the report complete.
   r = media('bucket-no-brief', (d) => unlinkSync(join(d, M, 'kerckhoffs.brief.json')));
   const missing = ofMedia(r).filter((f) => f.check === 'brief-missing').map((f) => f.kerckhoffs.bucket).sort();
