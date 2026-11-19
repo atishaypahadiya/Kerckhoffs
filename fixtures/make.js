@@ -1887,6 +1887,7 @@ const AUTH_STUB = [
   "export const sessionOf = (req) => SESSIONS[(req.headers.cookie ?? '').match(/(?:^|; )session=([^;]+)/)?.[1]] ?? null;",
   "export const requireUser = async (req, res, next) => { req.user = sessionOf(req); if (!req.user) return res.json(401, { error: 'sign in' }); await next(); };",
   "export const requireAdmin = async (req, res, next) => { req.user = sessionOf(req); if (req.user?.role !== 'admin') return res.json(403, { error: 'forbidden' }); await next(); };",
+  "export const requireRole = (role) => async (req, res, next) => { req.user = sessionOf(req); if (req.user?.role !== role) return res.json(403, { error: 'forbidden' }); await next(); };",
 ].join('\n') + '\n';
 const SHOP_MIGRATION = [
   '-- KERCKHOFFS fixture. Local only, never deployed.',
@@ -1988,6 +1989,69 @@ const UNAUTH_WRITE_APPS = [{
   },
 }];
 
+// client-only-auth (k08, AUZ-03): pages that check a flag in browser
+// storage before calling routes that do not check the same thing. Decoys:
+// a theme preference, a signed-in page whose route authenticates, a public
+// catalogue read from it, an admin route behind requireAdmin, and one that
+// compares the session user's role itself.
+const CLIENT_ONLY_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k08'),
+    'server.js': [
+      SERVER_HEADER,
+      "import { createApp } from './server/router.js';",
+      "import { db } from './server/db.js';",
+      "import { requireUser, requireAdmin, requireRole } from './server/auth.js';",
+      '',
+      'const app = createApp();',
+      '',
+      { v: "app.get('/api/admin/stats', async (req, res) => {", c: "app.get('/api/admin/stats', requireAdmin, async (req, res) => {", planted: 'k08a', title: 'The admin page checks localStorage isAdmin; GET /api/admin/stats checks nothing', with: [{ file: 'public/admin.js', find: "localStorage.getItem('isAdmin')" }] },
+      "  const { rows } = await db.query('select count(*) as orders, sum(total_cents) as revenue from orders');",
+      '  res.json(200, rows[0]);',
+      '});',
+      { v: "app.post('/api/staff/refunds', requireUser, async (req, res) => {", c: "app.post('/api/staff/refunds', requireRole('staff'), async (req, res) => {", planted: 'k08b', title: 'The staff page checks localStorage role; POST /api/staff/refunds authenticates the caller but never checks their role', with: [{ file: 'public/staff.js', find: "localStorage.getItem('role')" }] },
+      "  await db.query('insert into refunds (order_id, amount_cents) values ($1, $2)', [req.body.orderId, req.body.amountCents]);",
+      '  res.json(201, { ok: true });',
+      '});',
+      { line: "app.get('/api/admin/orders', requireAdmin, async (req, res) => res.json(200, (await db.query('select * from orders')).rows));", decoy: 'x08-01', title: 'Called from the admin page, behind requireAdmin' },
+      "app.get('/api/admin/users', requireUser, async (req, res) => {",
+      { line: "  if (req.user.role !== 'admin') return res.json(403, { error: 'forbidden' });", decoy: 'x08-02', title: 'Called from the admin page; the handler compares the session user\'s role itself' },
+      "  res.json(200, (await db.query('select id, email from users')).rows);",
+      '});',
+      { line: "app.get('/api/account', requireUser, async (req, res) => res.json(200, (await db.query('select * from profiles where id = $1', [req.user.id])).rows[0]));", decoy: 'x08-03', title: 'Called from a page that checks localStorage loggedIn; the route authenticates' },
+      { line: "app.get('/api/products', async (req, res) => res.json(200, (await db.query('select * from products')).rows));", decoy: 'x08-04', title: 'A public catalogue read, called from a signed-in page: nothing private' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'public/admin.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// The admin dashboard, shown to admins.',
+      "if (localStorage.getItem('isAdmin') !== 'true') location.href = '/';",
+      "const stats = await (await fetch('/api/admin/stats')).json();",
+      "const orders = await (await fetch('/api/admin/orders')).json();",
+      "const users = await (await fetch('/api/admin/users')).json();",
+      "document.querySelector('#stats').textContent = `${stats.orders} orders, ${orders.length} open, ${users.length} users`;",
+    ],
+    'public/staff.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "if (localStorage.getItem('role') !== 'staff') location.replace('/');",
+      "document.querySelector('#refund').addEventListener('submit', async (e) => {",
+      '  e.preventDefault();',
+      "  await fetch('/api/staff/refunds', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ orderId: e.target.orderId.value, amountCents: Number(e.target.amount.value) }) });",
+      '});',
+    ],
+    'public/account.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "if (!localStorage.getItem('loggedIn')) location.href = '/login';",
+      { line: "document.body.dataset.theme = localStorage.getItem('theme') ?? 'light';", decoy: 'x08-05', title: 'A theme preference in browser storage: no rule rests on it' },
+      "const me = await (await fetch('/api/account')).json();",
+      "const products = await (await fetch('/api/products')).json();",
+      "document.querySelector('#hello').textContent = `${me.display_name}: ${products.length} products`;",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2001,6 +2065,7 @@ export const CHECKS = [
   { check: 'service-key-in-request', checks: ['service-key-in-request'], plan: 'k42', make: () => buildRowsCheck({ check: 'service-key-in-request', apps: SERVICE_KEY_APPS }) },
   { check: 'object-ownership', checks: ['object-ownership'], plan: 'k06', make: () => buildRowsCheck({ check: 'object-ownership', apps: OBJECT_OWNERSHIP_APPS }) },
   { check: 'unauthenticated-write', checks: ['unauthenticated-write'], plan: 'k07', make: () => buildRowsCheck({ check: 'unauthenticated-write', apps: UNAUTH_WRITE_APPS }) },
+  { check: 'client-only-auth', checks: ['client-only-auth'], plan: 'k08', make: () => buildRowsCheck({ check: 'client-only-auth', apps: CLIENT_ONLY_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

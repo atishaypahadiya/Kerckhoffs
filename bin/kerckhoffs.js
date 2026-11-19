@@ -40,12 +40,13 @@ import * as firebaseRulesPermissive from '../checks/firebase-rules-permissive.js
 import * as serviceKeyInRequest from '../checks/service-key-in-request.js';
 import * as objectOwnership from '../checks/object-ownership.js';
 import * as unauthenticatedWrite from '../checks/unauthenticated-write.js';
+import * as clientOnlyAuth from '../checks/client-only-auth.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

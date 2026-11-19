@@ -138,7 +138,9 @@ export function run(root) {
   let judged = 0;
   const tables = tablesOf(root, gaps);
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
-    const { text, tokens } = readJs(root, file);
+    const read = readJs(root, file, notes);
+    if (!read) return;
+    const { text, tokens } = read;
     const { routes, uses } = routesIn(file, text, tokens);
     for (const r of routes) {
       if (!r.handler?.req) continue;

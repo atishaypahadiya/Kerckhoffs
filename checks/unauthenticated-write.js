@@ -52,7 +52,9 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
-    const { text, tokens } = readJs(root, file);
+    const read = readJs(root, file, notes);
+    if (!read) return;
+    const { text, tokens } = read;
     const { routes, uses } = routesIn(file, text, tokens);
     for (const r of routes) {
       if (!['POST', 'PUT', 'PATCH', 'DELETE', 'ALL'].includes(r.method) || !r.handler) continue;

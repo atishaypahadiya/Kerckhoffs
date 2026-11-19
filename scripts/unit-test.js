@@ -21,7 +21,7 @@ import { validate } from '../core/schema.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
-import { routesIn, middlewareOf, authenticatedAt, guardAt } from '../lib/routes.js';
+import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -389,6 +389,16 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     const { routes: br, uses: bu } = routesIn('server.js', b, bt);
     const at = (n) => bt.findIndex((t) => t.value === n);
     ok('routes: a braceless if (session) stmt; protects that statement only', authenticatedAt(br[0], bu, bt, at('insert')) && !authenticatedAt(br[0], bu, bt, at('update')));
+  }
+  {
+    const dir = join(UNIT, 'jsx');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'page.js'), "export const Page = () => <p>Don't</p>;\n");
+    writeFileSync(join(dir, 'server.js'), "app.get('/x', requireUser, async (req, res) => { res.end(`unclosed); });\n");
+    const notes = [];
+    let threw = null;
+    try { readJs(dir, 'server.js', notes); } catch (e) { threw = e; }
+    ok('routes: a client file the tokenizer cannot read is noted and skipped; a server file stays unread', readJs(dir, 'page.js', notes) === null && notes.length === 1 && threw !== null, notes.join('; '));
   }
   const last = tokenize('const user = await requireUser(req); db.write();');
   ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));

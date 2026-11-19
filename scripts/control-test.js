@@ -400,6 +400,20 @@ for (const signup of [true, false]) {
   ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(scan(m, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(scan(m, { only: [UW] })).join(', '));
 }
 
+// ---- client-only-auth (k08) ----
+{
+  const CO = 'client-only-auth';
+  const d = copy(CO, 'no-role', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("  if (req.user.role !== 'admin') return res.json(403, { error: 'forbidden' });\n", ''));
+  ok('client-only auth: without its role comparison, the users route the admin page calls is reported', fps(scan(d, { only: [CO] })).join() === `${CO}|server.js|GET /api/admin/users`, fps(scan(d, { only: [CO] })).join(', '));
+  const j = copy(CO, 'jsx', { twin: 'clean' });
+  mkdirSync(join(j, 'src'), { recursive: true });
+  writeFileSync(join(j, 'src', 'Billing.js'), "export function Billing() {\n  if (localStorage.getItem('isStaff') !== 'yes') return <p>You can't see this.</p>;\n  fetch('/api/account');\n  return <p>Billing</p>;\n}\n");
+  const r = scan(j, { only: [CO] });
+  ok('client-only auth: a React page with JSX in a .js file is read as text, and noted, not left unread: the run is complete and the role-less account route it calls is reported', r.status === 'complete' && fps(r).join() === `${CO}|server.js|GET /api/account`, `${r.status} ${fps(r).join(', ')}`);
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

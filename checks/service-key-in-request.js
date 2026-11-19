@@ -55,7 +55,9 @@ export function run(root) {
   const gaps = [];
   let routes = 0;
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
-    const { text, tokens } = readJs(root, file);
+    const read = readJs(root, file, notes);
+    if (!read) return;
+    const { text, tokens } = read;
     const clients = elevated(text, tokens);
     if (!clients.length) return;
     const { routes: rs, uses } = routesIn(file, text, tokens);
