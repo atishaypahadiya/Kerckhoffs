@@ -710,6 +710,13 @@ for (const signup of [true, false]) {
   got = variant('password', 'server.js', "console.log('order by', req.user.id);", "logger.info({ user: req.user.id, password: req.body.password });");
   ok('errors-and-logs: a password from the body written to the log is reported', got === 'secret-in-log|server.js|1', got);
   got = variant('procfile', 'web/Procfile', null, 'web: npm run dev\n');
+  {
+    const d = copy(EL, 'start-env', { twin: 'clean' });
+    const f = join(d, 'web', 'package.json');
+    writeFileSync(f, readFileSync(f, 'utf8').replace('"start": "NODE_ENV=production node server.js"', '"start": "SESSION_SECRET=fixture-inline-value NODE_ENV=development node server.js"'));
+    const r = scan(d, { only: ALL });
+    ok('errors-and-logs: a development start script is reported naming only the token, not the inline values beside it', fps(r).join() === 'debug-mode|web/package.json|1' && !JSON.stringify(r).includes('fixture-inline-value') && r.findings[0].message.includes('NODE_ENV=development'), fps(r).join(', '));
+  }
   ok('errors-and-logs: a Procfile web process running the dev script is reported', got === 'debug-mode|web/Procfile|1', got);
 }
 

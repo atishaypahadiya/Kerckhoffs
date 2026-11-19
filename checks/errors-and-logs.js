@@ -26,6 +26,8 @@
 //                          named for masking (mask, redact, hash, scrub,
 //                          truncate) and not only tested (x ? ... : ...).
 // The local replay (Q1) would confirm what a server actually returns.
+// Messages name the token that matched (NODE_ENV=development, next dev),
+// never the whole script or line: other inline assignments may be secrets.
 
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -181,7 +183,7 @@ function debugConfig(root, push, gaps) {
     if (base === 'package.json') {
       const pkg = JSON.parse(text);
       const start = pkg.scripts?.start;
-      if (typeof start === 'string' && DEV_START.test(start)) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script (${start}) runs in development mode, and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config');
+      if (typeof start === 'string' && DEV_START.test(start)) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config');
       const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
       if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
         const dir = posix.dirname(file) === '.' ? '' : `${posix.dirname(file)}/`;
@@ -198,7 +200,7 @@ function debugConfig(root, push, gaps) {
     }
     if (base.startsWith('Dockerfile')) {
       const i = lines.findIndex((l) => (/^\s*ENV\s+NODE_ENV[\s=]+(?:development|dev)\b/i.test(l)) || (/^\s*(?:CMD|ENTRYPOINT)\b/i.test(l) && (/\b(?:npm|yarn|pnpm)["',\s]+(?:run["',\s]+)?dev\b/.test(l) || DEV_START.test(l.replace(/["\[\],]/g, ' ')))));
-      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${lines[i].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config');
+      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config');
       return;
     }
     let tokens;
