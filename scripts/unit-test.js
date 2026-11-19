@@ -17,6 +17,8 @@ import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
 import { classify, findKeys } from '../lib/keys.js';
 import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
+import { validate } from '../core/schema.js';
+import { scan } from '../bin/kerckhoffs.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -272,6 +274,30 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
     ok('eval: any pattern on a string over 256 characters is unknown', v(`'${'a'.repeat(300)}'.matches('a*')`) === 'unknown');
   }
   void CALLER;
+}
+
+// Brief column names: as Postgres stores them, quoted camelCase included;
+// anything that is not an identifier is still refused.
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'brief.schema.json'), 'utf8'));
+  const brief = (owner, table = 'public.Post') => ({ brief: 1, tables: { [table]: { access: 'owner', owner } } });
+  ok('brief: a quoted camelCase owner column (authorId) is accepted', validate(schema, brief('authorId')).length === 0);
+  ok('brief: a lower-case owner column is accepted, as before', validate(schema, brief('user_id', 'public.orders')).length === 0);
+  ok('brief: a column with a space is refused', validate(schema, brief('author id')).length > 0);
+  ok('brief: a column starting with a digit is refused', validate(schema, brief('1author')).length > 0);
+}
+
+// A brief column that differs from the table's only by case is a note.
+{
+  const dir = join(ROOT, 'dist', 'unit-case');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit-case"\n');
+  writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, tables: { 'public.Post': { access: 'owner', owner: 'authorid' } } }));
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_post.sql'), 'create table public."Post" ("id" text primary key, "authorId" uuid not null);\nalter table public."Post" enable row level security;\n');
+  const r = await scan(dir);
+  ok('brief: an owner column that differs from the table\'s only by case is noted', JSON.stringify(r.kerckhoffs ?? {}).includes('no column authorid; authorId differs only by case'), JSON.stringify(r.kerckhoffs ?? {}).slice(0, 300));
+  rmSync(dir, { recursive: true, force: true });
 }
 
 // The command line's exit codes (research/finding1-requirements.md).

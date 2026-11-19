@@ -35,4 +35,7 @@ create policy "wishlists: owner" on public.wishlists for all to authenticated us
 
 create policy "support_tickets: owner reads" on public.support_tickets for select to authenticated using ((select auth.uid()) = user_id);
 create policy "support_tickets: enterprise plan reads all" on public.support_tickets for select to authenticated using (exists (select 1 from auth.users as u where u.id = (select auth.uid()) and (u.raw_user_meta_data ->> 'plan') = 'enterprise'));
+
+create policy "Post: read" on public."Post" for select to authenticated using ((select auth.uid()) = "authorId");
+create policy "Post: author edits" on public."Post" for update to authenticated using ((select auth.uid()) = "authorId") with check ((select auth.uid()) = "authorId");
 -- public.audit_log: no policies; the server writes it with the secret key.

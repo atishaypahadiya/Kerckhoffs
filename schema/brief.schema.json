@@ -23,8 +23,8 @@
     },
     "tables": {
       "type": "object",
-      "description": "Keyed by schema-qualified table name, as public.orders.",
-      "propertyNames": { "pattern": "^[a-z_][a-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+      "description": "Keyed by schema-qualified table name, as public.orders, with each name as Postgres stores it (public.Post for a table created as \"Post\").",
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
       "additionalProperties": { "$ref": "#/$defs/table" }
     },
     "anonymousAuth": {
@@ -88,7 +88,7 @@
         }
       ]
     },
-    "column": { "type": "string", "pattern": "^[a-z_][a-z0-9_$]*$" },
+    "column": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$", "description": "A column as Postgres stores its name: an unquoted identifier folded to lower case (user_id), or a quoted one with its case kept (userId, for \"userId\", as Prisma generates). Compared exactly." },
     "table": {
       "oneOf": [
         {
@@ -116,7 +116,7 @@
               "description": "The row belongs to whoever owns the parent row it points to; the parent must be briefed as owner by a column.",
               "properties": {
                 "column": { "$ref": "#/$defs/column", "description": "The column pointing at the parent row." },
-                "parent": { "type": "string", "pattern": "^[a-z_][a-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+                "parent": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
                 "key": { "$ref": "#/$defs/column", "description": "The parent's key that column points at; default id." }
               }
             },
@@ -137,7 +137,7 @@
               "additionalProperties": false,
               "description": "The membership table: one row per (tenant, user).",
               "properties": {
-                "table": { "type": "string", "pattern": "^[a-z_][a-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+                "table": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
                 "tenant": { "$ref": "#/$defs/column" },
                 "user": { "$ref": "#/$defs/column" }
               }

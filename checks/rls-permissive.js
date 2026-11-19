@@ -69,6 +69,8 @@ const FIX = {
 const ACTION = { select: 'read', insert: 'insert', update: 'update', delete: 'delete' };
 
 const placeOf = (p) => ({ file: p.at.file, line: p.at.line });
+// A name among names that differs from it only by case, or null.
+const caseOf = (name, among) => [...among].find((x) => x !== name && x.toLowerCase() === name.toLowerCase()) ?? null;
 const names = (ps) => [...new Set(ps.map((p) => p.name))];
 const quoteList = (ps) => names(ps).map((n) => `"${n}"`).join(', ');
 
@@ -86,7 +88,17 @@ export function run(root) {
     const dir = p.dir || '.';
     const ctx = { brief, tables: state.tables, authUsers: state.authUsers };
     if (!brief && !briefGaps.length) notes.push(`${dir}: no ${BRIEF} in ${p.base || 'the subject\'s root'} or above, so every table is undeclared and only shapes that are open whatever the intent are checked (AUZ-10)`);
-    for (const name of Object.keys(brief?.tables ?? {})) if (!state.tables.has(name)) notes.push(`${briefFile}: ${name} is not a table the migrations in ${dir} create`);
+    for (const name of Object.keys(brief?.tables ?? {})) if (!state.tables.has(name)) notes.push(`${briefFile}: ${name} is not a table the migrations in ${dir} create${caseOf(name, state.tables.keys()) ? `; ${caseOf(name, state.tables.keys())} differs only by case (an unquoted name is folded to lower case, a quoted one keeps its case)` : ''}`);
+    // A column the brief names that the table does not have, when one
+    // differs only by case: the brief compares names exactly.
+    for (const [name, e] of Object.entries(brief?.tables ?? {})) {
+      const t = state.tables.get(name);
+      if (!t?.columnsKnown) continue;
+      for (const c of [e.owner, e.tenant, e.via?.column].filter(Boolean)) {
+        const near = !t.columns.has(c) && caseOf(c, t.columns);
+        if (near) notes.push(`${briefFile}: ${name} has no column ${c}; ${near} differs only by case (an unquoted name is folded to lower case, a quoted one keeps its case), and the brief compares names exactly`);
+      }
+    }
     let count = 0;
     for (const t of state.tables.values()) perFile(gaps, t.created.file, () => {
       const id = qualified(t);

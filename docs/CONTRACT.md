@@ -20,7 +20,7 @@ node bin/kerckhoffs.js --version
 - **A directory, and nothing else.** KERCKHOFFS reads code and build output only. It needs no URL, no test logins, no seed data or seed size, no credentials and no environment variables.
 - **Optional, inside the directory:**
   - `kerckhoffs.config.json`: paths to leave out of the scan (`{ "exclude": ["fixtures/", "dist/"] }`, relative to `<dir>`; `schema/config.schema.json`). If it can't be read, the scan is refused.
-  - `kerckhoffs.brief.json`: who may reach each Supabase table and Firebase path, whether Firebase anonymous sign-in is on, and where Supabase migrations are when they are not in `supabase/migrations` (`schema/brief.schema.json`). Beside a project or in a directory above it. Without a brief, only what is open whatever the intent is judged, and each table or path the client can reach gets a `brief-missing` warning.
+  - `kerckhoffs.brief.json`: who may reach each Supabase table and Firebase path, whether Firebase anonymous sign-in is on, and where Supabase migrations are when they are not in `supabase/migrations` (`schema/brief.schema.json`). Table and column names are written as Postgres stores them: an unquoted name in lower case, a quoted one with its case (`public.Post`, `authorId` for Prisma's `"Post"` and `"authorId"`), and compared exactly. Beside a project or in a directory above it. Without a brief, only what is open whatever the intent is judged, and each table or path the client can reach gets a `brief-missing` warning.
 - **What it reads:**
   - Supabase migrations and `config.toml`;
   - `firebase.json` and the rules files it deploys;

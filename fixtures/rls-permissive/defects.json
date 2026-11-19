@@ -137,6 +137,27 @@
       }
     },
     {
+      "id": "k02f",
+      "check": "rls-permissive",
+      "title": "A Prisma table, quoted camelCase names declared as Postgres stores them (Post, authorId): every signed-in user reads every post",
+      "severity": "error",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 39
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.Post",
+        "method": "select",
+        "as": "stranger",
+        "seed": {
+          "authorId": "alice",
+          "title": "Draft"
+        }
+      }
+    },
+    {
       "id": "k03a",
       "check": "rls-permissive",
       "title": "Items may be added to any order: the check finds the parent order but not its owner",
@@ -511,11 +532,34 @@
       }
     },
     {
+      "id": "x02-15",
+      "title": "The quoted camelCase owner column, compared with the caller: judged against the brief's authorId, case kept",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 40
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.Post",
+        "method": "update",
+        "as": "stranger",
+        "seed": {
+          "authorId": "alice",
+          "title": "Draft"
+        },
+        "data": {
+          "title": "Defaced"
+        },
+        "expect": "deny"
+      }
+    },
+    {
       "id": "x02-12",
       "title": "A server-only table with row-level security on and no policies",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 38
+        "line": 41
       },
       "probe": {
         "project": ".",
