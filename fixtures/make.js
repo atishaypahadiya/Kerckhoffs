@@ -2648,6 +2648,66 @@ const SSRF_APPS = [{
   },
 }];
 
+// csrf (k19, HDR-13): a cookie-session app with no forgery check. k19a its
+// signed-in POST, PUT and DELETE routes (one finding for the file); k19b a
+// GET that unsubscribes. The clean twin checks Sec-Fetch-Site and the
+// Origin before every route, and the unsubscribe is a POST. Decoys: an
+// open sign-in and a signed webhook in the same app, a read, and a second
+// app that authenticates by bearer token only.
+const CSRF_GUARD = [
+  SERVER_HEADER,
+  "// Refuses state-changing requests from other sites: Sec-Fetch-Site where the browser sends it, else the Origin.",
+  "export const sameOrigin = async (req, res, next) => {",
+  "  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();",
+  "  const site = req.headers['sec-fetch-site'];",
+  "  const ok = site ? site === 'same-origin' : req.headers.origin === 'http://127.0.0.1:3000';",
+  "  if (!ok) return res.json(403, { error: 'cross-site request refused' });",
+  '  await next();',
+  '};',
+].join('\n') + '\n';
+const CSRF_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k19'),
+    'server/csrf.js': CSRF_GUARD,
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS.slice(0, 3),
+      "import { sameOrigin } from './server/csrf.js';",
+      '',
+      'const app = createApp();',
+      { v: '// Sessions are cookies; nothing checks where a request came from.', c: 'app.use(sameOrigin);', fixes: 'k19a' },
+      '',
+      { line: "app.post('/api/login', async (req, res) => res.json(200, { ok: true }));", decoy: 'x19-01', title: 'Sign-in, open by design: no session to ride on' },
+      { line: "app.post('/api/account/email', requireUser, async (req, res) => { await db.query('update profiles set email = $1 where id = $2', [req.body.email, req.user.id]); res.json(200, { ok: true }); });", planted: 'k19a', title: 'Cookie-authenticated POST, PUT and DELETE routes with no forgery check: a form on any site changes the email' },
+      "app.put('/api/account/password', requireUser, async (req, res) => { await db.query('update profiles set password_hash = $1 where id = $2', [req.body.hash, req.user.id]); res.json(200, { ok: true }); });",
+      "app.delete('/api/account', requireUser, async (req, res) => { await db.query('delete from profiles where id = $1', [req.user.id]); res.json(200, { ok: true }); });",
+      { v: "app.get('/api/newsletter/unsubscribe', requireUser, async (req, res) => { await db.query('update profiles set newsletter = false where id = $1', [req.user.id]); res.json(200, { ok: true }); });", c: "app.post('/api/newsletter/unsubscribe', requireUser, async (req, res) => { await db.query('update profiles set newsletter = false where id = $1', [req.user.id]); res.json(200, { ok: true }); });", planted: 'k19b', title: 'A GET that changes state: a link or an image tag on any page unsubscribes the user' },
+      { line: "app.get('/api/account', requireUser, async (req, res) => res.json(200, (await db.query('select email from profiles where id = $1', [req.user.id])).rows[0]));", decoy: 'x19-02', title: 'A GET that only reads' },
+      { line: "app.post('/api/webhooks/mail', async (req, res) => { if (req.headers['x-signature'] !== process.env.MAIL_WEBHOOK_TOKEN) return res.json(401, {}); await db.query('insert into bounces (email) values ($1)', [req.body.email]); res.json(200, {}); });", decoy: 'x19-03', title: 'A signed webhook: no user session involved' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'api',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k19-api'),
+    'server/router.js': ROUTER,
+    'server/db.js': DB_STUB,
+    'server/bearer.js': [SERVER_HEADER, '// Tokens in the Authorization header only: the browser never adds them by itself.', "export const requireToken = async (req, res, next) => { const t = (req.headers.authorization ?? '').replace(/^Bearer /, ''); if (!t) return res.json(401, {}); req.user = { id: t }; await next(); };"],
+    'server.js': [
+      SERVER_HEADER,
+      "import { createApp } from './server/router.js';",
+      "import { db } from './server/db.js';",
+      "import { requireToken } from './server/bearer.js';",
+      'const app = createApp();',
+      { line: "app.post('/v1/notes', requireToken, async (req, res) => { await db.query('insert into notes (user_id, body) values ($1, $2)', [req.user.id, req.body.text]); res.json(201, {}); });", decoy: 'x19-04', title: 'An API authenticated by bearer token only: a forged cross-site request carries no credential' },
+      "app.listen(3001, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2672,6 +2732,7 @@ export const CHECKS = [
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },
   { check: 'flow-order', checks: ['flow-order'], plan: 'k45', make: () => buildRowsCheck({ check: 'flow-order', apps: FLOW_APPS }) },
   { check: 'ssrf', checks: ['ssrf'], plan: 'k18', make: () => buildRowsCheck({ check: 'ssrf', apps: SSRF_APPS }) },
+  { check: 'csrf', checks: ['csrf'], plan: 'k19', make: () => buildRowsCheck({ check: 'csrf', apps: CSRF_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

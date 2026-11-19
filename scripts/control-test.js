@@ -551,6 +551,19 @@ for (const signup of [true, false]) {
   ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(scan(h, { only: [SS] })).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(scan(h, { only: [SS] }).findings[0]?.message ?? ''), fps(scan(h, { only: [SS] })).join(', '));
 }
 
+// ---- csrf (k19) ----
+{
+  const CS = 'csrf';
+  const d = copy(CS, 'cookie-api', { twin: 'clean' });
+  const f = join(d, 'api', 'server', 'bearer.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("const t = (req.headers.authorization ?? '').replace(/^Bearer /, '');", "const t = (req.headers.authorization ?? '').replace(/^Bearer /, '') || req.cookies?.token;"));
+  ok('csrf: the bearer API that also takes its token from a cookie is exposed, and its POST is reported', fps(scan(d, { only: [CS] })).join() === `${CS}|api/server.js|unguarded`, fps(scan(d, { only: [CS] })).join(', '));
+  const m = copy(CS, 'late-guard', { twin: 'clean' });
+  const g = join(m, 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace('app.use(sameOrigin);\n', '').replace("app.listen(3000", "app.use(sameOrigin);\napp.listen(3000"));
+  ok('csrf: the same-origin check registered after the routes guards none of them, and they are reported', fps(scan(m, { only: [CS] })).join() === `${CS}|server.js|unguarded`, fps(scan(m, { only: [CS] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
