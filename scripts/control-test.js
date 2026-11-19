@@ -575,7 +575,7 @@ for (const signup of [true, false]) {
   const y = copy(HS, 'hsts-short', { twin: 'clean' });
   const g = join(y, 'firebase', 'firebase.json');
   writeFileSync(g, readFileSync(g, 'utf8').replace('max-age=63072000', 'max-age=31535999'));
-  ok('security-headers: HSTS one second under a year is reported', fps(scan(y, { only: ALL })).join() === 'hsts|firebase|firebase/firebase.json:9', fps(scan(y, { only: ALL })).join(', '));
+  ok('security-headers: HSTS one second under a year is reported', fps(scan(y, { only: ALL })).join() === 'hsts|firebase|firebase/firebase.json#**', fps(scan(y, { only: ALL })).join(', '));
   const n = copy(HS, 'plain-table', { twin: 'clean' });
   writeFileSync(join(n, 'plain', 'vercel.json'), '{ "cleanUrls": true }\n');
   ok('security-headers: a static site whose vercel.json sets no headers stays unjudged (no table to anchor a fix)', fps(scan(n, { only: ALL })).join() === '', fps(scan(n, { only: ALL })).join(', '));
@@ -869,8 +869,10 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
   apply(d, [bad]);
   ok('fix test: a fix with the outer column bare leaves k02e reported, so the fix test would fail it', fps(scan(d, { only: PCHECKS })).includes(f.fingerprint));
   const refused = (fix) => { try { apply(d, [fix]); return null; } catch (e) { return e.message; } };
-  const overlap = refused({ kind: 'auto', edits: [{ file: 'kerckhoffs.brief.json', line: 1, column: 1, length: 5, replace: '' }, { file: 'kerckhoffs.brief.json', line: 1, column: 3, length: 1, replace: '' }] });
+  const overlap = refused({ kind: 'auto', edits: [{ file: 'kerckhoffs.brief.json', line: 2, column: 1, length: 5, replace: '' }, { file: 'kerckhoffs.brief.json', line: 2, column: 3, length: 1, replace: '' }] });
   ok('fix test: overlapping edits are refused, not applied in some order', /overlapping/.test(overlap ?? ''), overlap ?? 'applied');
+  const past = refused({ kind: 'auto', edits: [{ file: 'kerckhoffs.brief.json', line: 1, column: 3, length: 1, replace: '' }] });
+  ok('fix test: an edit whose column is past the end of its line is refused', /outside the file/.test(past ?? ''), past ?? 'applied');
   const guided = refused({ kind: 'guided', locations: [{ file: 'kerckhoffs.brief.json' }], note: 'x' });
   ok('fix test: a guided fix is never applied', /guided/.test(guided ?? ''), guided ?? 'applied');
   const output = refused({ kind: 'auto', edits: [{ file: 'dist/assets/app.js', line: 1, column: 1, length: 0, replace: '' }] });

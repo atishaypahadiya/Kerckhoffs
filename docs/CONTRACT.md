@@ -50,7 +50,7 @@ node bin/kerckhoffs.js --version
 - `detection`: `static` or `config`.
 - `rules`: ids from `reference/`.
 - `where`: file locations, and the table or path a finding is about.
-- `fingerprint`: stable across runs of the same subject.
+- `fingerprint`: stable across runs of the same subject. Built only from what the subject declares (file paths, routes, table, path, variable and cookie names, rule scopes, ordinals of repeats), never from a value measured at run time, nor from a line number, which moves when the file is edited.
 - `measured`: always `[]`.
 - **No secret values.** A finding never contains a secret's value: a key is described by issuer, kind, prefix and length only, and a finding holding any value the check read is refused when it is built.
 
@@ -95,8 +95,10 @@ Every finding carries one, under `kerckhoffs.fix`, except `brief-missing` warnin
 
 - **`auto`:** complete, safe edits to the source of truth (source, config, migrations), never to build output. Each edit is one of:
   - a replacement (`file`, `line`, `column`, `length`, `replace`);
-  - a new file (`create`, `text`), such as a new migration that sorts after the existing ones;
-  - a removal (`remove`).
+  - a new file (`create`, `content`), such as a new migration that sorts after the existing ones; the file must not exist;
+  - a removal (`remove`), which deletes the file.
+
+  This is the shared edit unit of ITTEN's contract, adopted exactly: `line` and `column` are 1-based; `column` and `length` count UTF-16 code units; `file`, `create` and `remove` are relative to the project root (the scanned directory), with `/` separators. Two readings KERCKHOFFS adds where that definition is silent: lines end at `\n` (a `\r` before it belongs to the line), and a byte order mark is not counted, as editors do not show it. A replacement may run on over later lines. `lib/fix.js` applies edits this way, refusing a path that is absolute or climbs out of the root, a position outside the file, and a create over an existing file; `scripts/unit-test.js` tests each case. (Releases up to 0.2.0 put a new file's text under `text`; it is `content` from the next.)
 
   `rebuild: true` means the finding was read in build output, so it clears after the next build. A `note` may explain.
 - **`guided`:** no edits. A `note` and every location a person must change, for fixes that need judgement, such as moving code to the server or rotating a key that has shipped.

@@ -46,8 +46,14 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const projects = headersOf(root, gaps, perFile);
+  // Fingerprints name the file and the rule's scope (its source pattern),
+  // never a line, with an ordinal for repeats: stable while the file is edited.
+  const seen = new Map();
   const push = (check, p, key, loc, message, note) => {
     const m = META[check];
+    const n = (seen.get(`${check}|${p.project}|${key}`) ?? 0) + 1;
+    seen.set(`${check}|${p.project}|${key}`, n);
+    if (n > 1) key = `${key}#${n}`;
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
     findings.push(finding({
       specialist: 'kerckhoffs', check, severity: m.severity,
@@ -71,7 +77,7 @@ export function run(root) {
         const d = csp(h.value);
         const objectNone = (d['object-src'] ?? (d['default-src'] ?? [])).includes("'none'");
         const baseNone = (d['base-uri'] ?? []).includes("'none'");
-        if (!objectNone || !baseNone) push('csp-missing', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} sets a Content-Security-Policy without ${[!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean).join(' or ')}, the minimum ASVS 3.4.3 asks for: plugins, or a <base> tag an injection adds, can still load script from elsewhere.`, `Add ${[!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean).join(' and ')} to the policy.`);
+        if (!objectNone || !baseNone) push('csp-missing', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets a Content-Security-Policy without ${[!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean).join(' or ')}, the minimum ASVS 3.4.3 asks for: plugins, or a <base> tag an injection adds, can still load script from elsewhere.`, `Add ${[!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean).join(' and ')} to the policy.`);
       }
     }
     // csp-unsafe
@@ -80,7 +86,7 @@ export function run(root) {
       const d = csp(h.value);
       const scripts = d['script-src'] ?? d['default-src'] ?? [];
       const bad = scripts.filter((v) => ["'unsafe-inline'", "'unsafe-eval'"].includes(v.toLowerCase()));
-      if (bad.length) push('csp-unsafe', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} allows ${bad.join(' and ')} for scripts${h.via === 'meta' ? ' (a meta tag in this page)' : ''}: an injected <script> or event handler runs, so the policy stops little of what it is for. Use a fresh nonce per response (script-src 'nonce-...' 'strict-dynamic') or hashes of the inline scripts, and move inline handlers into script files.`, "Replace 'unsafe-inline' with a per-response nonce or the hashes of the inline scripts, add 'strict-dynamic', and drop 'unsafe-eval' (rewrite the code that needs eval or new Function).");
+      if (bad.length) push('csp-unsafe', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} allows ${bad.join(' and ')} for scripts${h.via === 'meta' ? ' (a meta tag in this page)' : ''}: an injected <script> or event handler runs, so the policy stops little of what it is for. Use a fresh nonce per response (script-src 'nonce-...' 'strict-dynamic') or hashes of the inline scripts, and move inline handlers into script files.`, "Replace 'unsafe-inline' with a per-response nonce or the hashes of the inline scripts, add 'strict-dynamic', and drop 'unsafe-eval' (rewrite the code that needs eval or new Function).");
     }
     // frame-ancestors: header policies only.
     if (p.html && fromHeaders.length && !fromHeaders.some((h) => h.value === null || csp(h.value)['frame-ancestors'])) {
@@ -91,24 +97,24 @@ export function run(root) {
     for (const h of valuesOf(p, 'strict-transport-security')) {
       if (h.value === null) continue;
       const age = Number(h.value.match(/max-age\s*=\s*"?(\d+)/i)?.[1] ?? NaN);
-      if (Number.isNaN(age) || age < YEAR) push('hsts', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} sends Strict-Transport-Security with ${Number.isNaN(age) ? 'no max-age' : `max-age=${age} (${Math.round(age / 86400)} days)`}: under the year ASVS 3.4.1 asks for, so a user who has not visited for a while can be downgraded to plain HTTP. Use max-age=63072000 (two years), with includeSubDomains where every subdomain serves HTTPS.`, 'Set max-age to at least 31536000 (two years, 63072000, is the cheat sheet\'s value), with includeSubDomains once every subdomain serves HTTPS.');
+      if (Number.isNaN(age) || age < YEAR) push('hsts', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sends Strict-Transport-Security with ${Number.isNaN(age) ? 'no max-age' : `max-age=${age} (${Math.round(age / 86400)} days)`}: under the year ASVS 3.4.1 asks for, so a user who has not visited for a while can be downgraded to plain HTTP. Use max-age=63072000 (two years), with includeSubDomains where every subdomain serves HTTPS.`, 'Set max-age to at least 31536000 (two years, 63072000, is the cheat sheet\'s value), with includeSubDomains once every subdomain serves HTTPS.');
     }
     // nosniff
     const sniff = valuesOf(p, 'x-content-type-options');
     if (!sniff.length) push('nosniff', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} sets no X-Content-Type-Options (looked in ${where} and the rest of the project), so a browser may run an uploaded or mis-typed response as a script or a page. Send X-Content-Type-Options: nosniff on every response.`, 'Add X-Content-Type-Options: nosniff to the catch-all rule (or the server\'s headers for every response).');
-    else for (const h of sniff) if (h.value !== null && h.value.trim().toLowerCase() !== 'nosniff') push('nosniff', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} sets X-Content-Type-Options to something other than nosniff, which browsers ignore.`, 'Set the value to nosniff.');
+    else for (const h of sniff) if (h.value !== null && h.value.trim().toLowerCase() !== 'nosniff') push('nosniff', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets X-Content-Type-Options to something other than nosniff, which browsers ignore.`, 'Set the value to nosniff.');
     // referrer-policy
     const refs = valuesOf(p, 'referrer-policy');
     if (!refs.length) push('referrer-policy', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} sets no Referrer-Policy (looked in ${where} and the rest of the project). Browsers default to strict-origin-when-cross-origin today, but older ones send full URLs, paths and query strings included, to every site a page links to. Send Referrer-Policy: strict-origin-when-cross-origin or stricter.`, 'Add Referrer-Policy: strict-origin-when-cross-origin (or no-referrer, same-origin, strict-origin).');
     else for (const h of refs) {
       if (h.value === null) continue;
       const last = h.value.split(',').map((v) => v.trim().toLowerCase()).filter(Boolean).at(-1);
-      if (!STRONG_REFERRER.has(last)) push('referrer-policy', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} sets Referrer-Policy: ${last}, which sends full URLs, paths and query strings included, to other sites. Use strict-origin-when-cross-origin or stricter.`, 'Set Referrer-Policy to strict-origin-when-cross-origin, or no-referrer, same-origin or strict-origin.');
+      if (!STRONG_REFERRER.has(last)) push('referrer-policy', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets Referrer-Policy: ${last}, which sends full URLs, paths and query strings included, to other sites. Use strict-origin-when-cross-origin or stricter.`, 'Set Referrer-Policy to strict-origin-when-cross-origin, or no-referrer, same-origin or strict-origin.');
     }
     // stack-headers
-    for (const h of valuesOf(p, 'x-powered-by')) push('stack-headers', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} sends X-Powered-By${h.value ? `: ${h.value}` : ''}, telling every visitor which stack to look up advisories for. Remove it.`, 'Remove the header.');
+    for (const h of valuesOf(p, 'x-powered-by')) push('stack-headers', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sends X-Powered-By${h.value ? `: ${h.value}` : ''}, telling every visitor which stack to look up advisories for. Remove it.`, 'Remove the header.');
     if (p.express && !p.poweredByOff) push('stack-headers', p, 'express', p.express, `${p.express.file}:${p.express.line} creates an Express app that sends X-Powered-By: Express on every response, since nothing turns it off. Call app.disable('x-powered-by'), or use helmet().`, "Add app.disable('x-powered-by') after creating the app (helmet() does it too).");
-    for (const h of valuesOf(p, 'server')) if (h.value && /\d/.test(h.value)) push('stack-headers', p, `${h.file}:${h.line}`, h, `${h.file}:${h.line} sends a Server header with a version (${h.value}), telling every visitor which advisories apply. Remove it or drop the version.`, 'Remove the Server header, or set it to a value without a product version.');
+    for (const h of valuesOf(p, 'server')) if (h.value && /\d/.test(h.value)) push('stack-headers', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sends a Server header with a version (${h.value}), telling every visitor which advisories apply. Remove it or drop the version.`, 'Remove the Server header, or set it to a value without a product version.');
   }
   return { findings, run: { projects: projects.length, notes }, incomplete: gaps };
 }

@@ -56,7 +56,7 @@
               "items": {
                 "oneOf": [
                   { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } },
-                  { "type": "object", "required": ["create", "text"], "additionalProperties": false, "properties": { "create": { "type": "string", "minLength": 1 }, "text": { "type": "string" } } },
+                  { "type": "object", "required": ["create", "content"], "additionalProperties": false, "properties": { "create": { "type": "string", "minLength": 1 }, "content": { "type": "string" } } },
                   { "type": "object", "required": ["remove"], "additionalProperties": false, "properties": { "remove": { "type": "string", "minLength": 1 } } }
                 ]
               }

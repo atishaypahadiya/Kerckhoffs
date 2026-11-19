@@ -24,6 +24,7 @@ import { tokenize } from '../lib/js.js';
 import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
 import { ignoredBy, tracked } from '../lib/git.js';
 import { bodyIn } from '../lib/body.js';
+import { apply } from '../lib/fix.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -446,6 +447,33 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   ok('git: the index lists what was added, an ignored file forced in included, and nothing else', t.paths && [...t.paths].sort().join() === '.env,a-name-long-enough-to-need-more-padding.txt,server/.gitignore,src.js', t.paths ? [...t.paths].join(',') : t.reason);
   run('update-index', '--index-version', '4');
   ok('git: an index in version 4 is not read, and says so', tracked(dir).paths === null && /version 4/.test(tracked(dir).reason));
+}
+
+// ---- The shared edit unit (lib/fix.js apply) ----
+{
+  const dir = join(UNIT, 'edits');
+  mkdirSync(dir, { recursive: true });
+  const at = (name, text, edits) => { writeFileSync(join(dir, name), text); apply(dir, [{ kind: 'auto', edits }]); return readFileSync(join(dir, name), 'utf8'); };
+  // \u{1F512} is two UTF-16 code units: the column after it is 4, not 3.
+  ok('edits: column and length count UTF-16 code units', at('a.js', 'x\n\u{1F512}=true;\n', [{ file: 'a.js', line: 2, column: 4, length: 4, replace: 'false' }]) === 'x\n\u{1F512}=false;\n');
+  ok('edits: a replacement may remove an astral character by its two code units', at('b.js', '\u{1F512}ab\n', [{ file: 'b.js', line: 1, column: 1, length: 2, replace: '' }]) === 'ab\n');
+  ok('edits: columns count after a byte order mark, which is kept', at('c.js', '\uFEFFconst x = 1;\n', [{ file: 'c.js', line: 1, column: 11, length: 1, replace: '2' }]) === '\uFEFFconst x = 2;\n');
+  ok('edits: lines end at \\n, so a CRLF file keeps its \\r', at('d.js', 'a\r\nb = 1;\r\n', [{ file: 'd.js', line: 2, column: 5, length: 1, replace: '2' }]) === 'a\r\nb = 2;\r\n');
+  apply(dir, [{ kind: 'auto', edits: [{ create: 'sub/new.sql', content: 'select 1;\n' }] }]);
+  ok('edits: create makes a new file, directories included', readFileSync(join(dir, 'sub', 'new.sql'), 'utf8') === 'select 1;\n');
+  let refused = null;
+  try { apply(dir, [{ kind: 'auto', edits: [{ create: 'sub/new.sql', content: 'select 2;\n' }] }]); } catch (e) { refused = e.message; }
+  ok('edits: create refuses a file that exists, and leaves it as it was', /already exists/.test(refused ?? '') && readFileSync(join(dir, 'sub', 'new.sql'), 'utf8') === 'select 1;\n', refused);
+  apply(dir, [{ kind: 'auto', edits: [{ remove: 'sub/new.sql' }] }]);
+  ok('edits: remove deletes the file', !readdirSync(join(dir, 'sub')).includes('new.sql'));
+  for (const bad of ['/etc/x', '../x', 'a/../../x', 'C:/x', 'a\\b', './a']) {
+    let msg = null;
+    try { apply(dir, [{ kind: 'auto', edits: [{ create: bad, content: '' }] }]); } catch (e) { msg = e.message; }
+    ok(`edits: ${JSON.stringify(bad)} is refused, not relative to the project root`, /not a path relative/.test(msg ?? ''), msg);
+  }
+  let outside = null;
+  try { at('e.js', 'ab\n', [{ file: 'e.js', line: 1, column: 5, length: 1, replace: 'x' }]); } catch (e) { outside = e.message; }
+  ok('edits: a column past its line is refused', /outside the file/.test(outside ?? ''), outside);
 }
 
 rmSync(UNIT, { recursive: true, force: true });

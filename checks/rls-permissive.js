@@ -417,7 +417,7 @@ function publicBucket(p, dir, id, b, entry) {
       policies: [],
       fix: {
         kind: 'auto',
-        edits: [{ create: nextMigration(p, `fix_storage_bucket_${id}_private`.replace(/[^A-Za-z0-9_]/g, '_')), text: `update storage.buckets set public = false where id = ${quoted};\n` }],
+        edits: [{ create: nextMigration(p, `fix_storage_bucket_${id}_private`.replace(/[^A-Za-z0-9_]/g, '_')), content: `update storage.buckets set public = false where id = ${quoted};\n` }],
         note: 'Public URLs to its files stop working: serve them through signed URLs (createSignedUrl), which the policies on storage.objects govern.',
       },
     }, id),
