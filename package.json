@@ -1,6 +1,6 @@
 {
   "name": "kerckhoffs",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "The security specialist: checks the owner's own code and deployments.",
   "type": "module",
