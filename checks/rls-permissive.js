@@ -259,6 +259,14 @@ function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, no
   const policies = [...objects.policies.values()].map((x) => {
     const u = bucketOf(x.using);
     const c = bucketOf(x.check);
+    // A using and a with check that test different buckets (or one tests
+    // none) let an update move a file from one bucket into another: not
+    // judged as either bucket's alone, a gap, and the policy is taken to
+    // cover every bucket.
+    if (x.using && x.check && u.bucket !== c.bucket) {
+      gaps.push(`${x.at.file}:${x.at.line}: policy "${x.name}" on storage.objects tests ${u.bucket === null ? 'no bucket' : `bucket ${u.bucket}`} in using and ${c.bucket === null ? 'no bucket' : `bucket ${c.bucket}`} in with check, so an update can move a file between buckets; not judged bucket by bucket`);
+      return { ...x, bucket: null, bucketed: false };
+    }
     return { ...x, using: u.rest, check: c.rest, bucket: u.bucket ?? c.bucket, bucketed: (u.bucket ?? c.bucket) !== null };
   });
   const ids = new Map();

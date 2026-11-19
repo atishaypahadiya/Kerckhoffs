@@ -848,6 +848,10 @@ const P = 'secret-public-prefix';
     r = media(name, (d) => writeFileSync(join(d, MIGS, '20260302000000_more.sql'), text));
     ok(`buckets: ${text.trim().slice(0, 60)}... cannot be read, so the report is partial`, r.status === 'partial' && /storage\.buckets/.test(r.reason ?? ''), `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
   }
+  // An update whose using and with check test different buckets can move
+  // a file between them: a gap, never one bucket's verdict alone.
+  r = media('bucket-move', (d) => writeFileSync(join(d, MIGS, '20260302000000_move.sql'), "create policy \"avatars: move\" on storage.objects for update to authenticated using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text) with check (bucket_id = 'exports');\n"));
+  ok('buckets: an update whose using and with check test different buckets is a gap, the report partial', r.status === 'partial' && /policy "avatars: move" on storage\.objects tests bucket avatars in using and bucket exports in with check/.test(r.reason ?? ''), `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
   // No brief: a brief-missing warning per bucket, and the report complete.
   r = media('bucket-no-brief', (d) => unlinkSync(join(d, M, 'kerckhoffs.brief.json')));
   const missing = ofMedia(r).filter((f) => f.check === 'brief-missing').map((f) => f.kerckhoffs.bucket).sort();
