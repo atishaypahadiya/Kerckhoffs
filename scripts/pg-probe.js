@@ -12,20 +12,33 @@
 //   - an auth schema with auth.users and auth.uid(), auth.role(),
 //     auth.jwt() and auth.email() reading the claims the request carries,
 //     as PostgREST sets them (request.jwt.claims);
-//   - extensions in an extensions schema; a storage schema with buckets,
-//     objects and storage.foldername();
+//   - extensions in an extensions schema;
+//   - Supabase Storage's tables, as far as policies reach them, and no
+//     further: storage.buckets (id, name, owner, public, ...) and
+//     storage.objects (id, bucket_id referencing a bucket, name, owner,
+//     owner_id, metadata, ...), each with row-level security on and no
+//     policies of Supabase's own, every privilege granted to anon,
+//     authenticated and service_role, and storage.foldername() and
+//     storage.filename() as Supabase defines them. Not modelled: the
+//     Storage server itself (serving a public bucket's files by URL with
+//     no policy, signed URLs, size and type limits, setting owner_id from
+//     the token on upload: a probe's row names its owner_id itself);
 //   - migrations applied as Supabase's CLI applies them: the files in
 //     supabase/migrations named <digits>_<name>.sql, in byte order; or, when
 //     the probe names a directory (migrations), every .sql file in it, in
 //     byte order, as another tool would apply them.
 // A request runs as anon (no sign-in) or authenticated (signed in as alice,
-// the owner, or mallory, a stranger) in a transaction that is rolled back.
+// the owner, or mallory, a stranger) in a transaction that is rolled back;
+// or as service_role (service), which bypasses row-level security, to read
+// what the migrations stored, as a public bucket's flag the Storage server
+// reads.
 // select: allowed when it sees the matching row; insert: when the row goes
 // in; update and delete: when they touch the matching row. Refused by a
 // policy, a missing grant, or a table that does not exist: denied.
 //
 // probe: { service: 'postgrest', project, path: 'public.orders', method:
-//   select | insert | update | delete, as: anonymous | stranger | owner,
+//   select | insert | update | delete, as: anonymous | stranger | owner |
+//   service,
 //   seed?: row for path, or [{ table, row }], match?: { column: value },
 //   data?: { column: value }, claims?: extra JWT claims, migrations?: a
 //   directory relative to project, expect? }
@@ -36,7 +49,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const USERS = { alice: 'a11ce000-0000-4000-8000-000000000001', mallory: '3a110a00-0000-4000-8000-000000000002' };
-const CALLERS = { anonymous: { role: 'anon' }, owner: { role: 'authenticated', user: 'alice' }, stranger: { role: 'authenticated', user: 'mallory' } };
+const CALLERS = { anonymous: { role: 'anon' }, owner: { role: 'authenticated', user: 'alice' }, stranger: { role: 'authenticated', user: 'mallory' }, service: { role: 'service_role' } };
 
 // Roles belong to the whole server, not to one database: made once.
 const ROLES = `

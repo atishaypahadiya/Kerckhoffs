@@ -30,14 +30,14 @@
 import { readFileSync } from 'node:fs';
 import { projects } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
-import { evaluate, failsClosed, COMMANDS } from '../lib/policy.js';
+import { evaluate, failsClosed, COMMANDS, bucketOf } from '../lib/policy.js';
 import { briefFor, BRIEF, halfFor, isSplit, declaredHalves } from '../lib/brief.js';
 import { render } from '../lib/sql.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { who } from './rls-disabled.js';
 import { checked } from '../lib/extension.js';
-import { scoped, policyFix } from '../lib/fix.js';
+import { scoped, policyFix, nextMigration } from '../lib/fix.js';
 
 export const CHECK = 'rls-permissive';
 export const MISSING = 'brief-missing';
@@ -146,7 +146,8 @@ export function run(root) {
         }
       }
     });
-    judged.push({ supabase: dir, brief: briefFile, tables: count });
+    const bucketCount = buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, notes, gaps });
+    judged.push({ supabase: dir, brief: briefFile, tables: count, buckets: bucketCount });
   });
   return { findings, run: { judged, notes }, incomplete: gaps };
 }
@@ -183,38 +184,49 @@ export function verdict(t, entry, role, cmd, ctx) {
   return { hit: null, gap: null };
 }
 
-function permissive(p, t, entry, cmd, hit, brief = null) {
+// A Supabase Storage bucket (bucket: its id) is judged as storage.objects
+// restricted to it: its files, not rows.
+const BUCKET_ACTION = { select: 'read', insert: 'upload', update: 'change', delete: 'delete' };
+function permissive(p, t, entry, cmd, hit, brief = null, bucket = null) {
   const id = qualified(t);
   const dir = p.dir || '.';
+  const label = bucket === null ? id : `storage bucket ${bucket}`;
+  const rows = bucket === null ? 'rows' : 'files';
   const roles = hit.map((h) => h.role);
   const policies = [];
   for (const h of hit) for (const x of h.r.policies) if (!policies.includes(x)) policies.push(x);
   const first = hit[0].r;
   const half = halfFor(entry, cmd === 'select');
   const access = half?.access ?? 'undeclared';
-  const action = ACTION[cmd];
+  const action = (bucket === null ? ACTION : BUCKET_ACTION)[cmd];
   const by = policies.length ? `policy ${quoteList(policies)}` : 'no policy';
   const what = first.gate === 'check'
-    ? `${who(p, roles)} can ${cmd === 'update' ? 'change a row so that it belongs to someone else' : 'insert rows that belong to someone else'}: ${by} lets the new row through because ${first.why}`
-    : first.state === 'ok' ? `${who(p, roles)} can ${action} rows through ${by}`
-      : `${who(p, roles)} can ${action} rows that are not theirs: ${by} lets them through because ${first.why}`;
-  const intent = entry ? ` The brief says ${declaredText(entry)}.` : '';
+    ? `${who(p, roles)} can ${cmd === 'update' ? `change a ${rows.slice(0, -1)} so that it belongs to someone else` : `${action} ${rows} that belong to someone else`}: ${by} lets the new ${rows.slice(0, -1)} through because ${first.why}`
+    : first.state === 'ok' ? `${who(p, roles)} can ${action} ${rows} through ${by}`
+      : `${who(p, roles)} can ${action} ${rows} that are not theirs: ${by} lets them through because ${first.why}`;
+  const said = entry ? declaredText(entry) : '';
+  const intent = entry ? ` The brief says ${bucket === null ? said : said.replaceAll('the row\'s', 'the file\'s')}.` : '';
   // A write half of server beside a read some client may make reads as
   // public-read does: only the writes go.
   const fixKey = isSplit(entry) && access === 'server' && cmd !== 'select' && entry.read.access !== 'server' ? 'public-read' : access;
-  const fix = entry ? ` To fix it, ${FIX[fixKey](half, brief, t)}${first.gate === 'check' ? ' in its with check' : ''}.` : ' Scope it to the caller, and add the table to the brief.';
+  const fix = entry ? ` To fix it, ${FIX[fixKey](half, brief, t)}${first.gate === 'check' ? ' in its with check' : ''}${bucket !== null && fixKey !== 'server' && fixKey !== 'public-read' ? `, after bucket_id = '${bucket}'` : ''}.` : ` Scope it to the caller, and add the ${bucket === null ? 'table' : 'bucket'} to the brief.`;
   const tenant = access === 'tenant';
-  const fixOf = policyFix(p, t, entry, brief, cmd, policies);
+  // A storage.objects policy that tests no bucket covers every bucket: no
+  // one rewrite of it is right for all of them.
+  const everyBucket = bucket !== null && policies.some((x) => !x.bucketed);
+  const fixOf = everyBucket
+    ? { kind: 'guided', locations: policies.map(placeOf), note: `${policies.filter((x) => !x.bucketed).length === 1 ? 'This policy tests' : 'These policies test'} no bucket_id, so ${policies.filter((x) => !x.bucketed).length === 1 ? 'it covers' : 'they cover'} every bucket: give each bucket its own policies, each starting with bucket_id = '<id>' and scoped as the brief declares for that bucket.` }
+    : policyFix(p, t, entry, brief, cmd, policies, bucket);
   return finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
-    fingerprint: fingerprint(CHECK, dir, id, cmd),
-    message: `${id}, ${cmd} (as ${roles.join(' and ')}): ${what}.${intent}${fix}`,
+    fingerprint: fingerprint(CHECK, dir, bucket === null ? id : `${id}:${bucket}`, cmd),
+    message: `${label}, ${cmd} (as ${roles.join(' and ')}): ${what}.${intent}${fix}`,
     floor: 'security',
     detection: ['static'],
     rules: ['AUZ-06'],
-    where: { locations: policies.length ? policies.map(placeOf) : [placeOf({ at: t.created })], resources: [{ kind: 'table', name: id }] },
+    where: { locations: policies.length ? policies.map(placeOf) : [placeOf({ at: t.created })], resources: [bucket === null ? { kind: 'table', name: id } : { kind: 'bucket', name: bucket }] },
     extension: checked({
       strength: 'MUST',
       cwe: tenant ? ['CWE-863'] : ['CWE-639', 'CWE-863'],
@@ -222,12 +234,104 @@ function permissive(p, t, entry, cmd, hit, brief = null) {
       top10: ['A01:2025'],
       supabase: dir,
       table: id,
+      ...(bucket === null ? {} : { bucket }),
       access,
       ...declaredHalves(entry),
       roles,
       commands: [cmd],
       policies: names(policies),
       ...(fixOf ? { fix: fixOf } : {}),
+    }, id),
+  });
+}
+
+// ---- Supabase Storage buckets ----
+
+// Every bucket the migrations create (insert into storage.buckets) or a
+// storage.objects policy names (bucket_id = '<id>'), judged against the
+// brief's supabase.buckets: the policies that test this bucket, and those
+// that test none, with the bucket test taken out. A bucket the brief does
+// not declare is a brief-missing warning; a public bucket whose read half
+// is not public is an error, since its files are served by URL to anyone
+// whatever the policies say.
+function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, notes, gaps }) {
+  const objects = state.storage.objects;
+  const policies = [...objects.policies.values()].map((x) => {
+    const u = bucketOf(x.using);
+    const c = bucketOf(x.check);
+    return { ...x, using: u.rest, check: c.rest, bucket: u.bucket ?? c.bucket, bucketed: (u.bucket ?? c.bucket) !== null };
+  });
+  const ids = new Map();
+  for (const b of state.storage.buckets.values()) ids.set(b.id, { at: b.at, public: b.public });
+  for (const x of policies) if (x.bucket !== null && !ids.has(x.bucket)) ids.set(x.bucket, { at: x.at, public: false, named: true });
+  const declared = brief?.supabase?.buckets ?? {};
+  for (const id of Object.keys(declared)) if (!ids.has(id)) notes.push(`${briefFile}: bucket ${id} is not one the migrations in ${dir} create or a storage.objects policy names`);
+  if (!p.exposed.includes('storage')) return 0;
+  let count = 0;
+  for (const [id, b] of [...ids].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) perFile(gaps, b.at.file, () => {
+    const entry = declared[id] ?? null;
+    const t = { ...objects, created: b.at, policies: new Map(policies.filter((x) => x.bucket === null || x.bucket === id).map((x) => [x.name, x])) };
+    if (!entry && !briefGaps.length) {
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: MISSING,
+        severity: 'warning',
+        fingerprint: fingerprint(MISSING, dir, `storage.objects:${id}`),
+        message: `storage bucket ${id} is reachable through the Storage API by anon and authenticated${b.public ? ', and is public, so its files are served by URL to anyone' : ''}, and ${briefFile ?? BRIEF} does not say who may reach it, so its policies cannot be judged against an intent. Add it to ${briefFile ?? `${BRIEF} (beside ${dir})`} under supabase.buckets as owner (by a folder or a column), public-read, public or server.`,
+        floor: 'security',
+        detection: ['static'],
+        rules: ['AUZ-10'],
+        where: { locations: [placeOf({ at: b.at })], resources: [{ kind: 'bucket', name: id }] },
+        extension: checked({ strength: 'MUST', cwe: [], top10: ['A06:2025'], asvs: ['v5.0.0-8.1.1'], supabase: dir, table: 'storage.objects', bucket: id, access: 'undeclared', roles: ROLES }, id),
+      }));
+    }
+    count++;
+    if (b.public && entry && halfFor(entry, true).access !== 'public') findings.push(publicBucket(p, dir, id, b, entry));
+    for (const cmd of COMMANDS) {
+      const hit = [];
+      for (const role of ROLES) {
+        const v = verdict(t, halfFor(entry, cmd === 'select'), role, cmd, ctx);
+        if (v.gap) gaps.push(v.gap.replace(/^storage\.objects:/, `storage bucket ${id}:`));
+        if (v.hit) hit.push({ role, r: v.hit });
+      }
+      if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief, id));
+    }
+  });
+  return count;
+}
+
+// A bucket created public whose brief does not make its reads public.
+function publicBucket(p, dir, id, b, entry) {
+  const quoted = `'${id.replaceAll("'", "''")}'`;
+  const said = declaredText(entry).replaceAll('the row\'s', 'the file\'s');
+  return finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: 'error',
+    fingerprint: fingerprint(CHECK, dir, `storage.objects:${id}`, 'public'),
+    message: `storage bucket ${id} is public (${b.at.file}:${b.at.line}): every file in it is served by URL to anyone who has or guesses the path, whatever the policies on storage.objects say. The brief says ${said}. To fix it, make the bucket private and hand out signed URLs: update storage.buckets set public = false where id = ${quoted}.`,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['AUZ-06'],
+    where: { locations: [placeOf({ at: b.at })], resources: [{ kind: 'bucket', name: id }] },
+    extension: checked({
+      strength: 'MUST',
+      cwe: ['CWE-639', 'CWE-863'],
+      asvs: ['v5.0.0-8.2.2'],
+      top10: ['A01:2025'],
+      supabase: dir,
+      table: 'storage.objects',
+      bucket: id,
+      access: halfFor(entry, true).access,
+      ...declaredHalves(entry),
+      roles: ROLES,
+      commands: ['select'],
+      policies: [],
+      fix: {
+        kind: 'auto',
+        edits: [{ create: nextMigration(p, `fix_storage_bucket_${id}_private`.replace(/[^A-Za-z0-9_]/g, '_')), text: `update storage.buckets set public = false where id = ${quoted};\n` }],
+        note: 'Public URLs to its files stop working: serve them through signed URLs (createSignedUrl), which the policies on storage.objects govern.',
+      },
     }, id),
   });
 }

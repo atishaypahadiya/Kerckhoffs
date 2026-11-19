@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/brief.schema.json",
   "title": "KERCKHOFFS brief",
-  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth, separate read and write access and publicWhen were added without changing it, and every section is optional.",
+  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth, separate read and write access, publicWhen and Supabase Storage buckets were added without changing it, and every section is optional.",
   "type": "object",
   "required": ["brief"],
   "additionalProperties": false,
@@ -12,12 +12,18 @@
     "supabase": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Supabase: where the project's migrations are, when they are not in supabase/migrations.",
+      "description": "Supabase: where the project's migrations are, when they are not in supabase/migrations, and who may reach each Storage bucket.",
       "properties": {
         "migrations": {
           "type": "string",
           "pattern": "^(?!\\.\\.?(?:/|$))[A-Za-z0-9_.-]+(?:/(?!\\.\\.?(?:/|$))[A-Za-z0-9_.-]+)*$",
           "description": "A directory, relative to this brief, holding the SQL migrations a tool other than the Supabase CLI applies to the Supabase database (as migrations/ or db/migrations). Every .sql file directly in it is read, in byte order of names; the Supabase defaults are assumed for exposed schemas and sign-ups. No . or .. segments: the directory is at or below the brief."
+        },
+        "buckets": {
+          "type": "object",
+          "description": "Supabase Storage: keyed by bucket id, as a migration inserts it into storage.buckets. The policies on storage.objects that test bucket_id = '<id>', and those that test no bucket, are judged against it; a bucket created public serves every file by URL to anyone, whatever the policies say.",
+          "propertyNames": { "pattern": "^[A-Za-z0-9_.-]+$" },
+          "additionalProperties": { "$ref": "#/$defs/bucket" }
         }
       }
     },
@@ -336,6 +342,123 @@
         "field": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
         "equals": { "type": ["boolean", "string", "number"] }
       }
+    },
+    "bucketOwnerFolder": {
+      "title": "owner, by a folder",
+      "type": "object",
+      "required": ["access", "folder"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"], "description": "Only the signed-in user whose id is the folder may read or write a file." },
+        "folder": { "type": "integer", "minimum": 1, "description": "Which folder of the file's path holds the owner's user id: 1 for <user id>/avatar.png, compared as (storage.foldername(name))[1] = auth.uid()::text." },
+        "note": { "type": "string" }
+      }
+    },
+    "bucketOwnerColumn": {
+      "title": "owner, by a column",
+      "type": "object",
+      "required": ["access", "owner"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"] },
+        "owner": { "enum": ["owner_id", "owner"], "description": "The storage.objects column holding the uploader: owner_id (text), or the older owner (uuid)." },
+        "note": { "type": "string" }
+      }
+    },
+    "bucketRead": {
+      "oneOf": [
+        { "title": "owner, by a folder", "$ref": "#/$defs/bucketOwnerFolder" },
+        { "title": "owner, by a column", "$ref": "#/$defs/bucketOwnerColumn" },
+        {
+          "title": "public",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may read every file." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client may read a file." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "bucketWrite": {
+      "oneOf": [
+        { "title": "owner, by a folder", "$ref": "#/$defs/bucketOwnerFolder" },
+        { "title": "owner, by a column", "$ref": "#/$defs/bucketOwnerColumn" },
+        {
+          "title": "public, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may upload, change and delete every file. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client may write a file; the server writes with the secret key." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "bucket": {
+      "oneOf": [
+        { "title": "owner, by a folder", "$ref": "#/$defs/bucketOwnerFolder" },
+        { "title": "owner, by a column", "$ref": "#/$defs/bucketOwnerColumn" },
+        {
+          "title": "public-read",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public-read"], "description": "Anyone may read every file; no client may write one." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "public/server, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "server"], "description": "public: anyone may read and write every file. server: no client may reach it. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "read and write declared separately",
+          "type": "object",
+          "required": ["read", "write"],
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/bucketRead" },
+            "write": { "$ref": "#/$defs/bucketWrite" },
+            "note": { "type": "string" }
+          }
+        }
+      ]
     }
   }
 }

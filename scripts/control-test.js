@@ -262,8 +262,10 @@ const PCHECKS = [RP, 'brief-missing'];
   const d = copy(RP, 'no-brief');
   unlinkSync(join(d, 'kerckhoffs.brief.json'));
   const r = scan(d, { only: PCHECKS });
-  const missing = r.findings.filter((f) => f.check === 'brief-missing').length;
-  const open = fps(r).filter((f) => f.startsWith(`${RP}|`)).sort();
+  // The root project only: apps/media keeps its own brief.
+  const root = (f) => f.kerckhoffs?.supabase === 'supabase';
+  const missing = r.findings.filter((f) => f.check === 'brief-missing' && root(f)).length;
+  const open = r.findings.filter(root).map((f) => f.fingerprint).filter((f) => f.startsWith(`${RP}|`)).sort();
   ok('no brief: the report stays complete, with a brief-missing warning for each of the 18 reachable tables', r.status === 'complete' && missing === 18, `status ${r.status}, ${missing} warnings`);
   ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, k02g\'s writes, and the guestbook nothing now declares public), and only those',
     open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`, `${RP}|supabase|public.posts|delete`, `${RP}|supabase|public.posts|insert`, `${RP}|supabase|public.posts|update`].join(), open.join(', '));
@@ -308,7 +310,7 @@ const PCHECKS = [RP, 'brief-missing'];
   const d = copy(RP, 'bad-brief');
   writeFileSync(join(d, 'kerckhoffs.brief.json'), '{ "brief": 1, "tables": { "public.orders": { "access": "public" } } }\n');
   const r = scan(d, { only: PCHECKS });
-  ok('gap: a brief that does not match its schema (public without a reason) makes the report partial, with no brief-missing noise', r.status === 'partial' && /brief\.schema\.json/.test(r.reason ?? '') && !r.findings.some((f) => f.check === 'brief-missing'), `status ${r.status}`);
+  ok('gap: a brief that does not match its schema (public without a reason) makes the report partial, with no brief-missing noise', r.status === 'partial' && /brief\.schema\.json/.test(r.reason ?? '') && !r.findings.some((f) => f.check === 'brief-missing' && f.kerckhoffs?.supabase === 'supabase'), `status ${r.status}`);
 }
 {
   const d = copy(RP, 'server-read');
@@ -798,6 +800,41 @@ const P = 'secret-public-prefix';
   let msg = '';
   try { finding({ specialist: 'kerckhoffs', check: 't', severity: 'error', fingerprint: 't|x', message: `key ${jwt}`, floor: 'security', detection: ['static'], where: { locations: [{ file: 'a.js' }] } }, { forbidden: [jwt] }); } catch (e) { msg = e.message; }
   ok('leak guard: a finding carrying a JWT it read is refused, without echoing it', /secret material/.test(msg) && !msg.includes('eyJ'));
+}
+
+// ---- Supabase Storage buckets (apps/media) ----
+{
+  const M = join('apps', 'media');
+  const MIGS = join(M, 'supabase', 'migrations');
+  const media = (name, edit) => {
+    const d = copy(RP, name);
+    edit(d);
+    return scan(d, { only: PCHECKS });
+  };
+  const ofMedia = (r) => r.findings.filter((f) => f.kerckhoffs?.supabase === 'apps/media/supabase');
+  const sql = (d) => join(d, MIGS, '20260301000000_storage.sql');
+  const swap = (d, from, to) => { const t = readFileSync(sql(d), 'utf8'); if (!t.includes(from)) throw new Error(`control: ${from} not found`); writeFileSync(sql(d), t.replace(from, to)); };
+  // A policy that tests no bucket covers every bucket: found on each owner
+  // bucket, with a guided fix, never an auto one.
+  let r = media('bucket-every', (d) => swap(d, "using (bucket_id = 'avatars');", 'using (auth.uid() is not null);'));
+  const every = ofMedia(r).filter((f) => f.check === RP && f.kerckhoffs.policies?.includes('avatars: read'));
+  ok('buckets: a storage.objects policy that tests no bucket is judged for every bucket, with a guided fix', r.status === 'complete' && ['avatars', 'invoices'].every((b) => every.some((f) => f.kerckhoffs.bucket === b)) && every.every((f) => f.kerckhoffs.fix?.kind === 'guided'), every.map((f) => `${f.kerckhoffs.bucket}:${f.kerckhoffs.fix?.kind}`).join(', '));
+  // A later migration that makes a bucket public is followed.
+  r = media('bucket-made-public', (d) => writeFileSync(join(d, MIGS, '20260302000000_public.sql'), "update storage.buckets set public = true where id = 'avatars';\n"));
+  ok('buckets: update storage.buckets set public = true makes the bucket public', ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:avatars|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // Reads and writes declared separately: anyone reads avatars, so the
+  // bucket-only select is what the brief allows; the upload stays judged.
+  r = media('bucket-halves', (d) => {
+    const f = join(d, M, 'kerckhoffs.brief.json');
+    const b = JSON.parse(readFileSync(f, 'utf8'));
+    b.supabase.buckets.avatars = { read: { access: 'public', reason: 'Profile pictures.' }, write: { access: 'owner', folder: 1 } };
+    writeFileSync(f, JSON.stringify(b, null, 2));
+  });
+  ok('buckets: with avatars read public and write owner, the bucket-only select is not reported', r.status === 'complete' && !ofMedia(r).some((f) => f.kerckhoffs.bucket === 'avatars' && f.check === RP), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // No brief: a brief-missing warning per bucket, and the report complete.
+  r = media('bucket-no-brief', (d) => unlinkSync(join(d, M, 'kerckhoffs.brief.json')));
+  const missing = ofMedia(r).filter((f) => f.check === 'brief-missing').map((f) => f.kerckhoffs.bucket).sort();
+  ok('buckets: with no brief, a brief-missing warning for each of the three buckets', r.status === 'complete' && missing.join() === 'avatars,exports,invoices', missing.join());
 }
 
 // ---- publicWhen: every value of the flag is tried ----

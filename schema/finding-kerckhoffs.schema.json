@@ -20,6 +20,7 @@
     "token": { "type": "string", "minLength": 1, "description": "For basis name: the secret token in the name." },
     "supabase": { "type": "string", "minLength": 1, "description": "The Supabase project's directory (supabase/, or a path ending in it), relative to the subject; . for none." },
     "table": { "type": "string", "pattern": "^[^.]+\\.[^.]+$", "description": "The table, schema-qualified." },
+    "bucket": { "type": "string", "minLength": 1, "description": "The Supabase Storage bucket, by id, when the finding is about one (table is then storage.objects)." },
     "access": { "enum": ["owner", "tenant", "public-read", "signed-in-read", "signed-in", "public", "server", "undeclared"], "description": "What the brief (kerckhoffs.brief.json) declares for the table or Firebase path, for the commands or methods judged: when reads and writes are declared separately, the half they fall under; undeclared when it names no access for it." },
     "declared": {
       "type": "object",

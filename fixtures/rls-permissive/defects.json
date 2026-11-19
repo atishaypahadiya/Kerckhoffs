@@ -229,6 +229,78 @@
       }
     },
     {
+      "id": "k02j",
+      "check": "rls-permissive",
+      "title": "avatars (owner, by the first folder) has a select policy that tests only the bucket: every signed-in user reads every avatar",
+      "severity": "error",
+      "where": {
+        "file": "apps/media/supabase/migrations/20260301000000_storage.sql",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/media",
+        "service": "postgrest",
+        "path": "storage.objects",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "storage.objects",
+            "row": {
+              "bucket_id": "avatars",
+              "name": "alice/avatar.png",
+              "owner_id": "alice"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "k02k",
+      "check": "rls-permissive",
+      "title": "The invoices bucket, declared owner, is created public: the Storage server serves every invoice by URL to anyone, whatever the policies say (the probe reads the flag it serves by)",
+      "severity": "error",
+      "where": {
+        "file": "apps/media/supabase/migrations/20260301000000_storage.sql",
+        "line": 3
+      },
+      "probe": {
+        "project": "apps/media",
+        "service": "postgrest",
+        "path": "storage.buckets",
+        "method": "select",
+        "as": "service",
+        "match": {
+          "id": "invoices",
+          "public": true
+        }
+      }
+    },
+    {
+      "id": "k02l",
+      "check": "brief-missing",
+      "title": "The exports bucket is reachable through the Storage API and the brief does not say who may reach it",
+      "severity": "warning",
+      "where": {
+        "file": "apps/media/supabase/migrations/20260301000000_storage.sql",
+        "line": 4
+      },
+      "probe": {
+        "project": "apps/media",
+        "service": "postgrest",
+        "path": "storage.buckets",
+        "method": "select",
+        "as": "service",
+        "match": {
+          "id": "exports"
+        },
+        "expect": {
+          "vulnerable": "allow",
+          "clean": "allow"
+        }
+      }
+    },
+    {
       "id": "k03a",
       "check": "rls-permissive",
       "title": "Items may be added to any order: the check finds the parent order but not its owner",
@@ -682,6 +754,53 @@
         "seed": {
           "event": "refund"
         },
+        "expect": "deny"
+      }
+    },
+    {
+      "id": "x02-19",
+      "title": "An upload policy scoped to the first folder of the path, the brief's owner folder",
+      "where": {
+        "file": "apps/media/supabase/migrations/20260301000000_storage.sql",
+        "line": 7
+      },
+      "probe": {
+        "project": "apps/media",
+        "service": "postgrest",
+        "path": "storage.objects",
+        "method": "insert",
+        "as": "stranger",
+        "data": {
+          "bucket_id": "avatars",
+          "name": "alice/planted.png",
+          "owner_id": "mallory"
+        },
+        "expect": "deny"
+      }
+    },
+    {
+      "id": "x02-18",
+      "title": "A select policy scoped to the uploader column owner_id, the brief's owner column for the bucket",
+      "where": {
+        "file": "apps/media/supabase/migrations/20260301000000_storage.sql",
+        "line": 8
+      },
+      "probe": {
+        "project": "apps/media",
+        "service": "postgrest",
+        "path": "storage.objects",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "storage.objects",
+            "row": {
+              "bucket_id": "invoices",
+              "name": "march.pdf",
+              "owner_id": "alice"
+            }
+          }
+        ],
         "expect": "deny"
       }
     }

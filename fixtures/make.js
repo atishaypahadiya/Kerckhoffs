@@ -852,6 +852,37 @@ const RLS_PERMISSIVE_APPS = [{
       'drop policy "drafts: debug" on public.drafts;',
     ],
   },
+}, {
+  // k02j to k02l, x02-18, x02-19: Supabase Storage buckets, a project of
+  // their own. Policies on storage.objects are judged bucket by bucket
+  // against the brief's supabase.buckets; a bucket created public serves
+  // its files by URL whatever they say.
+  dir: 'apps/media',
+  files: {
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-rls-permissive-media'),
+    'kerckhoffs.brief.json': [
+      '{',
+      '  "brief": 1,',
+      '  "supabase": {',
+      '    "buckets": {',
+      { v: '', c: '      "exports": { "access": "server", "reason": "Reports the server writes and emails; no client reaches them." },', fixes: 'k02l' },
+      '      "avatars": { "access": "owner", "folder": 1 },',
+      '      "invoices": { "access": "owner", "owner": "owner_id" }',
+      '    }',
+      '  }',
+      '}',
+    ],
+    'supabase/migrations/20260301000000_storage.sql': [
+      SQL_HEADER,
+      "insert into storage.buckets (id, name, public) values ('avatars', 'avatars', false);",
+      { v: "insert into storage.buckets (id, name, public) values ('invoices', 'invoices', true);", c: "insert into storage.buckets (id, name, public) values ('invoices', 'invoices', false);", planted: 'k02k', title: 'The invoices bucket, declared owner, is created public: the Storage server serves every invoice by URL to anyone, whatever the policies say (the probe reads the flag it serves by)', probe: { service: 'postgrest', path: 'storage.buckets', method: 'select', as: 'service', match: { id: 'invoices', public: true } } },
+      { line: "insert into storage.buckets (id, name) values ('exports', 'exports');", planted: 'k02l', check: 'brief-missing', severity: 'warning', title: 'The exports bucket is reachable through the Storage API and the brief does not say who may reach it', probe: { service: 'postgrest', path: 'storage.buckets', method: 'select', as: 'service', match: { id: 'exports' }, expect: { vulnerable: 'allow', clean: 'allow' } } },
+      '',
+      { v: "create policy \"avatars: read\" on storage.objects for select to authenticated using (bucket_id = 'avatars');", c: "create policy \"avatars: read\" on storage.objects for select to authenticated using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);", planted: 'k02j', title: 'avatars (owner, by the first folder) has a select policy that tests only the bucket: every signed-in user reads every avatar', probe: { service: 'postgrest', path: 'storage.objects', method: 'select', as: 'stranger', seed: [{ table: 'storage.objects', row: { bucket_id: 'avatars', name: 'alice/avatar.png', owner_id: 'alice' } }] } },
+      { line: "create policy \"avatars: upload own\" on storage.objects for insert to authenticated with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);", decoy: 'x02-19', title: 'An upload policy scoped to the first folder of the path, the brief\'s owner folder', probe: { service: 'postgrest', path: 'storage.objects', method: 'insert', as: 'stranger', data: { bucket_id: 'avatars', name: 'alice/planted.png', owner_id: 'mallory' }, expect: 'deny' } },
+      { line: "create policy \"invoices: own\" on storage.objects for select to authenticated using (bucket_id = 'invoices' and owner_id = (select auth.uid())::text);", decoy: 'x02-18', title: 'A select policy scoped to the uploader column owner_id, the brief\'s owner column for the bucket', probe: { service: 'postgrest', path: 'storage.objects', method: 'select', as: 'stranger', seed: [{ table: 'storage.objects', row: { bucket_id: 'invoices', name: 'march.pdf', owner_id: 'alice' } }], expect: 'deny' } },
+    ],
+  },
 }];
 
 // public-key-open-table (k05): three apps, each with a Supabase project
