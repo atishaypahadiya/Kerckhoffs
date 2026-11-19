@@ -176,7 +176,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k34 | `unsafe-url-scheme` | INJ-04 | S | **Built** (one pair, `injection/`, for k31–k35). k34a: a profile's website is rendered as `href` without a scheme check, so `javascript:` runs. Judged for values named for a user's URL (website, url, link, redirect, next...); a redirect to a request value with no same-site check is reported too. | `https:` and `http:` only. |
 | k35 | `dynamic-eval` | INJ-05 | S | **Built** (one pair, `injection/`, for k31–k35). k35a: a discount rule from the request is evaluated with `new Function`. Also eval, string timers and vm. | Rules are a fixed table. |
 | k36 | `known-vuln-dependency` | DEP-01 | S | The lockfile pins `lodash` 4.17.20, which has published advisories, among them GHSA-35jh-r3h4-6jhm (CVE-2021-23337). | No third-party dependencies. |
-| k37 | `missing-package` | DEP-02 | S | The manifest names `@atishaypahadiya/kerckhoffs-fixture-missing-package`, under the owner's own npm scope. Nothing is ever published under that name; the fixture is analysed statically only, never installed. | Not present. |
+| k37 | `missing-package` | DEP-02 | S | **Offline half built** (one pair, `dependencies/`, for k37, k48 and k49; the registry lookup waits on [the decisions](../docs/decisions.md) D3). A declared dependency the committed lockfile never resolved is a warning. k37a: the manifest names `@atishaypahadiya/kerckhoffs-fixture-missing-package`, under the owner's own npm scope. Nothing is ever published under that name; the fixture is analysed statically only, never installed. | Not present. |
 | k38 | `cors-origin` | HDR-08, HDR-09 | C, L | `/api/*` reflects any `Origin` with `Access-Control-Allow-Credentials: true`. | An exact-match allow-list of the fixture's own origin, with `Vary: Origin`. |
 | k39 | `error-detail` | ERR-01 | S, L | Malformed JSON returns `err.stack`; an unknown order returns the SQL error text. | A generic message and a reference id. |
 | k40 | `debug-mode` | ERR-02 | C | The start script sets `NODE_ENV=development`, and the source map is served. | `NODE_ENV=production`; the source map is not served. |
@@ -187,8 +187,8 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k45 | `flow-order` | INP-04 | S | **Built.** k45a `GET /checkout/success` sets the order's status to `paid`; k45b `POST /api/orders/:id/confirm` sets `paid: true`. A write of a payment's done state (in SQL or an object) on a non-admin route with no confirmation in the handler: a verified webhook event (`constructEvent`, signature middleware) or a lookup of the payment on a payment receiver (`sessions.retrieve`); a `jwt.verify` is not one. The fix is guided. | The success page retrieves the checkout session and checks it is paid; the confirm endpoint only reads the order. |
 | k46 | `costly-unlimited` | LIM-04 | S | **Static half built** (one pair, `rate-limits/`, for k28–k30 and k46). k46a: an endpoint that sends email with no limit; k46b: one that calls a paid model. Authentication and admin routes aside. | Limited per account and address. |
 | k47 | `secret-in-log` | ERR-03 | S | A request logger that writes the `Authorization` header. | The header masked. |
-| k48 | `lockfile-missing` | DEP-03 | S | An application with a manifest and no lockfile. | The lockfile committed. |
-| k49 | `sri-missing` | DEP-04 | S | A CDN script tag with no `integrity`. | `integrity` and `crossorigin` set. |
+| k48 | `lockfile-missing` | DEP-03 | S | **Built** (`dependencies/`). k48a: `admin/`, an application with a manifest and no lockfile. A lockfile in a workspace root that takes the package in counts; one `.gitignore` keeps out is reported. Libraries (publishing main, exports, bin or files) are not judged. | The lockfile committed. |
+| k49 | `sri-missing` | DEP-04 | S | **Built** (`dependencies/`). k49a: a CDN script tag with no `integrity`. Info, as DEP-04 is a MAY; only package CDNs are judged, not versionless hosts such as Stripe.js or Google Fonts. | `integrity` and `crossorigin` set. |
 
 ## Must not be reported
 
@@ -262,6 +262,8 @@ For k27, 4 decoys are in both twins (`cookie-flags/defects.json`): `Secure` from
 For k28–k30 and k46, 5 decoys are in both twins (`rate-limits/defects.json`): sign-out; a sign-in through Supabase auth, which the service limits; an admin-only announcement; an OTP limiter keyed on the socket address; and a forwarded-for header that is logged, not used as a key.
 
 For k31–k35, 10 decoys are in both twins (`injection/defects.json`): a tagged `sql` template; a sort column from an allow-list; placeholders built for a list of ids; `exec` with a fixed command; clearing a list's `innerHTML`; HTML passed through DOMPurify; nav links from a fixed list; a path template on the site; a redirect checked to stay on the site; and `setTimeout` with a function.
+
+For k37, k48 and k49, 8 decoys are in both twins (`dependencies/defects.json`): a scoped package the lockfile resolved; a `workspace:` dependency; a `file:` dependency; a package the lockfile has only nested under another; Stripe.js; a same-site script; a Google Fonts stylesheet; and a library with no lockfile.
 
 ## Tests that will read this
 

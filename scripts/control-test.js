@@ -646,6 +646,27 @@ for (const signup of [true, false]) {
   ok('injection: a sort column straight from the query string is reported', got === 'sql-concat|server.js|1', got);
 }
 
+// ---- Dependencies (k37, k48, k49) ----
+{
+  const DP = 'dependencies';
+  const ALL = ['missing-package', 'lockfile-missing', 'sri-missing'];
+  const d = copy(DP, 'ignored-lock', { twin: 'clean' });
+  writeFileSync(join(d, '.gitignore'), 'admin/package-lock.json\n');
+  ok('dependencies: a lockfile .gitignore keeps out of git is reported missing', fps(scan(d, { only: ALL })).join() === 'lockfile-missing|admin', fps(scan(d, { only: ALL })).join(', '));
+  const y = copy(DP, 'yarn', { twin: 'clean' });
+  rmSync(join(y, 'package-lock.json'));
+  const yarn = (names) => '# yarn lockfile v1\n\n' + names.map((n) => `"${n}@^1.0.0":\n  version "1.0.0"\n`).join('\n');
+  writeFileSync(join(y, 'yarn.lock'), yarn(['@supabase/supabase-js', 'chart.js', 'debug']));
+  ok('dependencies: a yarn.lock that resolved every name gives nothing', fps(scan(y, { only: ALL })).join() === '', fps(scan(y, { only: ALL })).join(', '));
+  writeFileSync(join(y, 'yarn.lock'), yarn(['@supabase/supabase-js', 'debug']));
+  ok('dependencies: a name yarn.lock never resolved is reported', fps(scan(y, { only: ALL })).join() === 'missing-package|package.json|chart.js', fps(scan(y, { only: ALL })).join(', '));
+  const b = copy(DP, 'bun', { twin: 'clean' });
+  rmSync(join(b, 'package-lock.json'));
+  writeFileSync(join(b, 'bun.lockb'), Buffer.from([0x23, 0x21, 0x2f, 0x75, 0x00, 0xff]));
+  const r = scan(b, { only: ALL });
+  ok('dependencies: a binary bun.lockb counts as a lockfile, is not compared, and says so', fps(r).join() === '' && r.kerckhoffs.checks[ALL.join('+')].notes.some((n) => n.startsWith('bun.lockb: binary')), fps(r).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

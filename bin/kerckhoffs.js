@@ -56,12 +56,13 @@ import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
 import * as injection from '../checks/injection.js';
+import * as dependencies from '../checks/dependencies.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretFallback, secretInUrl, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretFallback, secretInUrl, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

@@ -11,7 +11,7 @@
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
@@ -36,6 +36,16 @@ writeFileSync(join(partial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 
 // k11's clean twin is clean for k11; a clean project also keeps its .env
 // files out of git (secret-in-repo).
 for (const d of [clean, partial]) writeFileSync(join(d, '.gitignore'), '.env*\n');
+// It also commits a lockfile that resolved what each manifest declares
+// (lockfile-missing, missing-package).
+for (const d of [clean, partial]) {
+  for (const e of readdirSync(d, { recursive: true, withFileTypes: true }).filter((x) => x.isFile() && x.name === 'package.json')) {
+    const pkg = JSON.parse(readFileSync(join(e.parentPath, e.name), 'utf8'));
+    const deps = { ...(pkg.devDependencies ?? {}), ...(pkg.dependencies ?? {}) };
+    const lock = { name: pkg.name, version: pkg.version, lockfileVersion: 3, requires: true, packages: { '': { name: pkg.name, version: pkg.version }, ...Object.fromEntries(Object.keys(deps).map((n) => [`node_modules/${n}`, { version: '0.0.0' }])) } };
+    writeFileSync(join(e.parentPath, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
+  }
+}
 
 {
   const at = join(ROOT, 'dist', 'reports', 'cli-clean', 'report.json');

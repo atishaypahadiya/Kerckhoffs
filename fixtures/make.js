@@ -559,6 +559,10 @@ function placeOf(text, find, what) {
   return { line: before.split('\n').length, column: i - (before.lastIndexOf('\n') + 1) + 1 };
 }
 
+// The name a stored fixture file has once the pair is materialized:
+// package.fixture.json is package.json in the tree a check reads.
+const realPath = (path) => { const i = path.lastIndexOf('/') + 1; return path.slice(0, i) + (REAL_NAMES[path.slice(i)] ?? path.slice(i)); };
+
 function buildRowsCheck({ check, apps }) {
   const files = { vulnerable: {}, clean: {} };
   const defects = [];
@@ -571,7 +575,8 @@ function buildRowsCheck({ check, apps }) {
     if (app.deps) for (const twin of ['vulnerable', 'clean']) files[twin][at('package.fixture.json')] = manifest(app.name, app.deps);
     for (const [f, spec] of Object.entries(app.files)) {
       if (!Array.isArray(spec)) {
-        for (const twin of ['vulnerable', 'clean']) files[twin][stored(at(f))] = twinOf(spec, twin);
+        // { vulnerable, clean } with null for a file one twin does not have.
+        for (const twin of ['vulnerable', 'clean']) if (twinOf(spec, twin) !== null) files[twin][stored(at(f))] = twinOf(spec, twin);
         continue;
       }
       const lines = { vulnerable: [], clean: [] };
@@ -581,10 +586,10 @@ function buildRowsCheck({ check, apps }) {
         if (row.expected) {
           if (row.severity !== 'info') throw new Error(`make.js: ${f}:${line}: expected row ${row.expected} must be info; a finding that fails a run is a planted defect`);
           lines.vulnerable.push(row.line); lines.clean.push(row.line);
-          expected.push({ id: row.expected, check: row.check ?? check, title: row.title, severity: row.severity, where: { file: at(f), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
+          expected.push({ id: row.expected, check: row.check ?? check, title: row.title, severity: row.severity, where: { file: realPath(at(f)), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
           return;
         }
-        if (row.decoy) { lines.vulnerable.push(row.line); lines.clean.push(row.line); decoys.push({ id: row.decoy, title: row.title, where: { file: at(f), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) }); return; }
+        if (row.decoy) { lines.vulnerable.push(row.line); lines.clean.push(row.line); decoys.push({ id: row.decoy, title: row.title, where: { file: realPath(at(f)), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) }); return; }
         if (row.fixes) {
           if (row.v === row.c) throw new Error(`make.js: ${f}:${line} fixes ${row.fixes} but does not differ`);
           lines.vulnerable.push(row.v); lines.clean.push(row.c); fixed.add(row.fixes); return;
@@ -595,7 +600,7 @@ function buildRowsCheck({ check, apps }) {
           if (row.v === row.c) throw new Error(`make.js: ${f}:${line}: a planted row with v and c the same`);
           lines.vulnerable.push(row.v); lines.clean.push(row.c); fixed.add(row.planted);
         }
-        pending.push({ row, place: { file: at(f), line }, at, app });
+        pending.push({ row, place: { file: realPath(at(f)), line }, at, app });
       });
       for (const twin of ['vulnerable', 'clean']) files[twin][stored(at(f))] = lines[twin].join('\n') + '\n';
     }
@@ -603,7 +608,7 @@ function buildRowsCheck({ check, apps }) {
   for (const { row } of pending) if (!fixed.has(row.planted)) throw new Error(`make.js: ${row.planted} has no line that differs between the twins`);
   for (const id of fixed) if (!pending.some((x) => x.row.planted === id)) throw new Error(`make.js: a fix for ${id}, which is not planted`);
   for (const { row, place, at, app } of pending) {
-    const where = (row.with ?? []).map((w) => ({ file: at(w.file), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
+    const where = (row.with ?? []).map((w) => ({ file: realPath(at(w.file)), ...placeOf(files.vulnerable[stored(at(w.file))], w.find, at(w.file)) }));
     where.push(place);
     defects.push({ id: row.planted, check: row.check ?? check, title: row.title, severity: row.severity ?? 'error', where: where.length > 1 ? where : where[0], ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
   }
@@ -3108,6 +3113,76 @@ const INJECTION_APPS = [{
   },
 }];
 
+// Dependencies (k37 offline half, k48, k49; DEP-02 to DEP-04): one pair.
+// Root: the manifest names a package under the owner's own npm scope that
+// the lockfile never resolved (k37a; nothing is ever published under that
+// name, and the fixture is never installed), and index.html loads Chart.js
+// from jsDelivr with no integrity (k49a). admin/: an application with
+// dependencies and no lockfile (k48a). Decoys: a workspace dependency, a
+// file: dependency, a scoped package the lockfile resolved, a package only
+// nested deeper in the lockfile, Stripe.js (versionless, cannot be
+// pinned), a same-site script, a Google Fonts stylesheet, and a library
+// (it publishes main) with no lockfile.
+const LOCK = (name, deps) => JSON.stringify({ name, version: '0.0.0', lockfileVersion: 3, requires: true, packages: { '': { name, version: '0.0.0', dependencies: Object.fromEntries(Object.entries(deps).filter(([k]) => !k.includes('/node_modules/')).map(([k, v]) => [k, `^${v}`])) }, ...Object.fromEntries(Object.entries(deps).map(([k, v]) => [`node_modules/${k}`, { version: v, license: 'MIT' }])) } }, null, 2) + '\n';
+const D = (check, severity) => ({ check, severity });
+const DEPENDENCY_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': [
+      '{',
+      '  "name": "kerckhoffs-fixture-k37",',
+      '  "version": "0.0.0",',
+      '  "private": true,',
+      '  "description": "KERCKHOFFS fixture. Never installed, never published.",',
+      '  "workspaces": ["packages/*"],',
+      '  "dependencies": {',
+      { line: '    "@supabase/supabase-js": "2.49.4",', decoy: 'x37-03', title: 'A scoped package the lockfile resolved' },
+      { line: '    "@kerckhoffs-fixture/ui": "workspace:*",', decoy: 'x37-01', title: 'A workspace dependency: never on the registry' },
+      { line: '    "local-utils": "file:./packages/utils",', decoy: 'x37-02', title: 'A file: dependency' },
+      { v: '    "@atishaypahadiya/kerckhoffs-fixture-missing-package": "^1.0.0",', c: '    "chart.js": "4.4.1",', planted: 'k37a', ...D('missing-package', 'warning'), title: 'The manifest names a package the lockfile never resolved' },
+      { line: '    "debug": "4.4.0"', decoy: 'x37-04', title: 'A package the lockfile has only nested under another' },
+      '  }',
+      '}',
+    ],
+    'package-lock.fixture.json': LOCK('kerckhoffs-fixture-k37', { '@supabase/supabase-js': '2.49.4', 'chart.js': '4.4.1', '@supabase/supabase-js/node_modules/debug': '4.4.0' }),
+    'packages/utils/package.fixture.json': JSON.stringify({ name: 'local-utils', version: '0.0.0', private: true }, null, 2) + '\n',
+    'index.html': [
+      '<!doctype html>',
+      '<title>Shop</title>',
+      { v: '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>', c: '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" integrity="sha384-KERCKHOFFSFIXTUREPLACEHOLDERNOTAREALHASHxxxxxxxxxxxxxxxxxxxxxxxxxxxx" crossorigin="anonymous"></script>', planted: 'k49a', ...D('sri-missing', 'info'), title: 'A CDN script tag with no integrity' },
+      { line: '<script src="https://js.stripe.com/v3/"></script>', decoy: 'x49-01', title: 'Stripe.js: versionless, cannot be pinned' },
+      { line: '<script type="module" src="/src/main.js"></script>', decoy: 'x49-02', title: 'A same-site script' },
+      { line: '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">', decoy: 'x49-03', title: 'A Google Fonts stylesheet: generated per browser' },
+    ],
+  },
+}, {
+  dir: 'admin',
+  files: {
+    'package.fixture.json': [
+      { line: '{', planted: 'k48a', ...D('lockfile-missing', 'warning'), title: 'An application with a manifest and no lockfile' },
+      '  "name": "kerckhoffs-fixture-k48-admin",',
+      '  "version": "0.0.0",',
+      '  "private": true,',
+      { v: '  "description": "KERCKHOFFS fixture. Never installed, never published. No lockfile committed.",', c: '  "description": "KERCKHOFFS fixture. Never installed, never published. Lockfile committed.",', fixes: 'k48a' },
+      '  "dependencies": { "express": "5.1.0" }',
+      '}',
+    ],
+    'package-lock.fixture.json': { vulnerable: null, clean: LOCK('kerckhoffs-fixture-k48-admin', { express: '5.1.0' }) },
+  },
+}, {
+  dir: 'lib',
+  files: {
+    'package.fixture.json': [
+      { line: '{', decoy: 'x48-01', title: 'A library (it publishes main): no lockfile expected' },
+      '  "name": "kerckhoffs-fixture-k48-lib",',
+      '  "version": "0.0.0",',
+      '  "main": "index.js",',
+      '  "dependencies": { "ms": "2.1.3" }',
+      '}',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -3136,6 +3211,7 @@ export const CHECKS = [
   { check: 'security-headers', checks: ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'], plan: 'k20–k26', make: () => buildRowsCheck({ check: 'security-headers', apps: HEADER_APPS }) },
   { check: 'rate-limits', checks: ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'], plan: 'k28–k30, k46', make: () => buildRowsCheck({ check: 'rate-limits', apps: LIMIT_APPS }) },
   { check: 'injection', checks: ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'], plan: 'k31–k35', make: () => buildRowsCheck({ check: 'injection', apps: INJECTION_APPS }) },
+  { check: 'dependencies', checks: ['missing-package', 'lockfile-missing', 'sri-missing'], plan: 'k37, k48, k49', make: () => buildRowsCheck({ check: 'dependencies', apps: DEPENDENCY_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 
