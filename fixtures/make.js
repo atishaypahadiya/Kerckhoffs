@@ -2934,6 +2934,102 @@ const COOKIE_APPS = [{
   },
 }];
 
+// Rate limits (k28 to k30, k46; LIM-01 to LIM-04), static half: one pair.
+// Root: sign-up with no limiter (k28a), invites that send email (k46a) and
+// a summary that calls a paid model (k46b), both unlimited. login/: a login
+// limiter defined and never applied (k29a). reset/: a reset limiter keyed
+// on X-Forwarded-For (k30a). The mailer and model clients are stubs that
+// send nothing. Decoys: sign-out, a Supabase auth sign-in (the service
+// limits it), an admin announcement, an OTP limiter keyed on the socket
+// address, and a forwarded-for header logged, not used as a key.
+const MAIL_STUB = [SERVER_HEADER, '// Sends nothing: records the message.', 'export const sent = [];', 'export const transporter = { sendMail: async (m) => { sent.push(m); return { accepted: [m.to] }; } };'].join('\n') + '\n';
+const AI_STUB = [SERVER_HEADER, '// Calls nothing: answers with a fixed summary.', "export const openai = { chat: { completions: { create: async () => ({ choices: [{ message: { content: 'summary' } }] }) } } };"].join('\n') + '\n';
+const SUPABASE_AUTH_STUB = [SERVER_HEADER, '// The shape of a Supabase client: no network.', 'export const supabase = { auth: { signInWithPassword: async () => ({ data: { session: null }, error: null }) } };'].join('\n') + '\n';
+const R = (check, severity) => ({ check, severity });
+const LIMIT_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k28'),
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k28', { 'express-rate-limit': '7.5.0' }),
+    'server/mail.js': MAIL_STUB,
+    'server/ai.js': AI_STUB,
+    'server/supabase.js': SUPABASE_AUTH_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import rateLimit from 'express-rate-limit';",
+      "import { transporter } from './server/mail.js';",
+      "import { openai } from './server/ai.js';",
+      "import { supabase } from './server/supabase.js';",
+      ...SERVER_IMPORTS,
+      { v: '// Sign-up: no limit yet.', c: 'const signupByAddress = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 });', fixes: 'k28a' },
+      { v: '// Invites: no limit yet.', c: "const signupByEmail = rateLimit({ windowMs: 60 * 60 * 1000, limit: 3, keyGenerator: (req) => String(req.body?.email ?? '').toLowerCase() });", fixes: 'k28a' },
+      { v: '// Summaries: no limit yet.', c: 'const perAccount = rateLimit({ windowMs: 24 * 60 * 60 * 1000, limit: 20, keyGenerator: (req) => req.user.id });', fixes: 'k46a' },
+      '',
+      { v: "app.post('/api/signup', async (req, res) => { await db.query('insert into profiles (email) values ($1)', [req.body.email]); res.json(201, { ok: true }); });", c: "app.post('/api/signup', signupByAddress, signupByEmail, async (req, res) => { await db.query('insert into profiles (email) values ($1)', [req.body.email]); res.json(201, { ok: true }); });", planted: 'k28a', ...R('auth-rate-limit', 'error'), title: 'POST /api/signup has no limit' },
+      { line: "app.post('/api/logout', requireUser, async (req, res) => res.json(200, { ok: true }));", decoy: 'x28-01', title: 'Sign-out: not an authentication attempt' },
+      { line: "app.post('/api/auth/login', async (req, res) => { const { error } = await supabase.auth.signInWithPassword({ email: req.body.email, password: req.body.password }); res.json(error ? 401 : 200, {}); });", decoy: 'x28-02', title: 'Sign-in through Supabase auth, which limits attempts itself: noted' },
+      { v: "app.post('/api/invites', requireUser, async (req, res) => {", c: "app.post('/api/invites', requireUser, perAccount, async (req, res) => {", fixes: 'k46a' },
+      { line: "  await transporter.sendMail({ to: req.body.email, subject: 'You are invited', text: 'Join the shop.' });", planted: 'k46a', ...R('costly-unlimited', 'warning'), title: 'An endpoint that sends email with no limit' },
+      '  res.json(202, { ok: true });',
+      '});',
+      { v: "app.post('/api/summaries', requireUser, async (req, res) => {", c: "app.post('/api/summaries', requireUser, perAccount, async (req, res) => {", fixes: 'k46b' },
+      { line: "  const out = await openai.chat.completions.create({ model: 'any', messages: [{ role: 'user', content: String(req.body.text).slice(0, 4000) }] });", planted: 'k46b', ...R('costly-unlimited', 'warning'), title: 'An endpoint that calls a paid model with no limit' },
+      '  res.json(200, { summary: out.choices[0].message.content });',
+      '});',
+      { line: "app.post('/api/admin/announce', requireAdmin, async (req, res) => { await transporter.sendMail({ to: 'all@shop.test', subject: req.body.subject, text: req.body.text }); res.json(202, {}); });", decoy: 'x46-01', title: 'An admin-only announcement' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'login',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k29', { 'express-rate-limit': '7.5.0' }),
+    'server/router.js': ROUTER,
+    'server/db.js': DB_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import rateLimit from 'express-rate-limit';",
+      "import { createApp } from './server/router.js';",
+      "import { db } from './server/db.js';",
+      'const app = createApp();',
+      { line: 'const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5 });', planted: 'k29a', ...R('limiter-unmounted', 'error'), title: 'A login limiter defined and never applied to POST /api/login' },
+      { v: "app.post('/api/login', async (req, res) => { const r = await db.query('select id from profiles where email = $1', [req.body.email]); res.json(r.rows.length ? 200 : 401, {}); });", c: "app.post('/api/login', loginLimiter, async (req, res) => { const r = await db.query('select id from profiles where email = $1', [req.body.email]); res.json(r.rows.length ? 200 : 401, {}); });", fixes: 'k29a' },
+      "app.listen(3001, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'reset',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k30', { 'express-rate-limit': '7.5.0', 'rate-limiter-flexible': '7.1.1' }),
+    'server/router.js': ROUTER,
+    'server/mail.js': MAIL_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import rateLimit from 'express-rate-limit';",
+      "import { RateLimiterMemory } from 'rate-limiter-flexible';",
+      "import { createApp } from './server/router.js';",
+      "import { transporter } from './server/mail.js';",
+      'const app = createApp();',
+      'const resetLimiter = new RateLimiterMemory({ points: 5, duration: 3600 });',
+      { line: 'const otpLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 5, keyGenerator: (req) => req.socket.remoteAddress });', decoy: 'x30-01', title: 'An OTP limiter keyed on the socket address' },
+      '',
+      "app.post('/api/password/forgot', async (req, res) => {",
+      { v: "  const ip = req.headers['x-forwarded-for'] ?? req.socket.remoteAddress;", c: '  const ip = req.socket.remoteAddress;', planted: 'k30a', ...R('limiter-spoofable-key', 'error'), title: 'The password-reset limiter keys on X-Forwarded-For' },
+      '  await resetLimiter.consume(ip);',
+      { v: '  // one key only', c: "  await resetLimiter.consume(String(req.body.email).toLowerCase());", fixes: 'k30a' },
+      "  await transporter.sendMail({ to: req.body.email, subject: 'Reset your password', text: 'A link would go here.' });",
+      '  res.json(202, { ok: true });',
+      '});',
+      "app.post('/api/otp/verify', otpLimiter, async (req, res) => {",
+      { line: "  console.log('otp attempt via', req.headers['x-forwarded-for'] ?? 'direct');", decoy: 'x30-02', title: 'A forwarded-for header logged, not used as a limit key' },
+      '  res.json(200, { ok: true });',
+      '});',
+      "app.listen(3002, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2960,6 +3056,7 @@ export const CHECKS = [
   { check: 'ssrf', checks: ['ssrf'], plan: 'k18', make: () => buildRowsCheck({ check: 'ssrf', apps: SSRF_APPS }) },
   { check: 'csrf', checks: ['csrf'], plan: 'k19', make: () => buildRowsCheck({ check: 'csrf', apps: CSRF_APPS }) },
   { check: 'security-headers', checks: ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'], plan: 'k20–k26', make: () => buildRowsCheck({ check: 'security-headers', apps: HEADER_APPS }) },
+  { check: 'rate-limits', checks: ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'], plan: 'k28–k30, k46', make: () => buildRowsCheck({ check: 'rate-limits', apps: LIMIT_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 

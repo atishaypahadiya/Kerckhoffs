@@ -599,6 +599,27 @@ for (const signup of [true, false]) {
   ok('cookie-flags: express-session options imported from another file are noted, not judged', !fps(r).some((x) => x.startsWith(`${CF}|session/`)) && r.kerckhoffs.checks[CF].notes.some((n) => n.startsWith('session/server.js')), fps(r).join(', '));
 }
 
+// ---- Rate limits (k28 to k30, k46) ----
+{
+  const RL = 'rate-limits';
+  const LIM = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'];
+  const d = copy(RL, 'unmounted', { twin: 'clean' });
+  const f = join(d, 'login', 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("app.post('/api/login', loginLimiter, ", "app.post('/api/login', "));
+  const r = scan(d, { only: LIM });
+  ok('rate-limits: the login limiter taken off its route is reported unmounted, naming POST /api/login, and the route is not reported twice', fps(r).join() === 'limiter-unmounted|login|login/server.js|loginLimiter' && r.findings[0].where.endpoints?.[0]?.route === '/api/login', fps(r).join(', '));
+  const k = copy(RL, 'header-key', { twin: 'clean' });
+  const g = join(k, 'reset', 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace('keyGenerator: (req) => req.socket.remoteAddress', "keyGenerator: (req) => req.get('X-Forwarded-For') ?? req.socket.remoteAddress"));
+  ok("rate-limits: an express-rate-limit keyGenerator reading X-Forwarded-For is reported", fps(scan(k, { only: LIM })).join() === 'limiter-spoofable-key|reset|reset/server.js|otpLimiter', fps(scan(k, { only: LIM })).join(', '));
+  const u = copy(RL, 'use-before', { twin: 'vulnerable' });
+  const h = join(u, 'server.js');
+  writeFileSync(h, readFileSync(h, 'utf8').replace("app.post('/api/signup',", "app.use('/api/signup', rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }));\napp.post('/api/signup',"));
+  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(scan(u, { only: LIM })).some((x) => x.startsWith('auth-rate-limit|')), fps(scan(u, { only: LIM })).join(', '));
+  const v = scan(copy(RL, 'notes', { twin: 'vulnerable' }), { only: LIM });
+  ok('rate-limits: the Supabase auth sign-in is noted as limited by the service', v.kerckhoffs.checks[LIM.join('+')].notes.some((n) => n.includes('POST /api/auth/login') && n.includes('managed auth service')), JSON.stringify(v.kerckhoffs.checks[LIM.join('+')].notes));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
