@@ -2289,6 +2289,69 @@ const FALLBACK_APPS = [{
   },
 }];
 
+// secret-in-url (k43, SEC-07): API keys and session tokens put in URLs.
+// Every host is under .example, reserved and never resolved; the fixture
+// is read, never run against anything. Decoys: a browser maps key under a
+// public prefix, a one-time reset link, ordinary parameters, a key sent in
+// a header, and a test.
+const SECRET_URL_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k43', { axios: '1.7.7' }),
+    'server/router.js': ROUTER,
+    'server/weather.js': [
+      SERVER_HEADER,
+      'export async function forecast(city) {',
+      { v: "  const r = await fetch(`https://api.weather.example/v1/forecast?city=${encodeURIComponent(city)}&api_key=${process.env.WEATHER_API_KEY}`);", c: "  const r = await fetch(`https://api.weather.example/v1/forecast?city=${encodeURIComponent(city)}`, { headers: { 'x-api-key': process.env.WEATHER_API_KEY } });", planted: 'k43a', title: 'A weather API key in the query string of an outbound request' },
+      '  return r.json();',
+      '}',
+      'export async function alerts(region, page) {',
+      { line: "  const r = await fetch(`https://api.weather.example/v1/alerts?region=${region}&page=${page}&limit=20`, { headers: { authorization: `Bearer ${process.env.WEATHER_API_KEY}` } });", decoy: 'x43-01', title: 'Ordinary query parameters, and the key in a header' },
+      '  return r.json();',
+      '}',
+    ],
+    'server/mail.js': [
+      SERVER_HEADER,
+      "import axios from 'axios';",
+      '',
+      'export async function send(to, subject, body) {',
+      { v: "  await axios.post('https://api.mail.example/v3/send', { to, subject, body }, { params: { key: process.env.MAIL_SECRET_KEY } });", c: "  await axios.post('https://api.mail.example/v3/send', { to, subject, body }, { headers: { authorization: `Bearer ${process.env.MAIL_SECRET_KEY}` } });", planted: 'k43b', title: "A mail API key in axios's params, which axios writes into the URL" },
+      '}',
+      '',
+      'export async function sendReset(to, resetToken) {',
+      { line: '  const link = `${process.env.APP_ORIGIN}/reset-password?token=${resetToken}`;', decoy: 'x43-02', title: 'A one-time reset token in an emailed link: the flow needs it in the URL' },
+      "  await send(to, 'Reset your password', link);",
+      '}',
+    ],
+    'server/session.js': [
+      SERVER_HEADER,
+      "import { createApp } from './router.js';",
+      'const app = createApp();',
+      "app.post('/api/login', async (req, res) => {",
+      '  const session = await signIn(req.body.email, req.body.password);',
+      { v: "  res.writeHead(302, { location: `/dashboard?session_id=${session.sessionId}` });", c: "  res.writeHead(302, { location: '/dashboard', 'set-cookie': `session=${session.sessionId}; HttpOnly; Secure; SameSite=Lax; Path=/` });", planted: 'k43c', title: 'A session id in the redirect URL after sign-in' },
+      '  res.end();',
+      '});',
+      'async function signIn() { return { sessionId: null }; }',
+      'export function tracker(url) {',
+      { v: "  url.searchParams.set('access_token', process.env.ANALYTICS_ACCESS_TOKEN);", c: "  url.searchParams.set('site', process.env.ANALYTICS_SITE_ID);", planted: 'k43d', title: 'An access token set with searchParams.set' },
+      '  return url;',
+      '}',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'public/map.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      { line: "const script = Object.assign(document.createElement('script'), { src: `https://maps.example/js?key=${import.meta.env.VITE_MAPS_BROWSER_KEY}` });", decoy: 'x43-03', title: 'A browser maps key under VITE_: in the bundle already, restricted by referrer' },
+      'document.head.append(script);',
+    ],
+    'test/weather.test.js': [
+      SERVER_HEADER,
+      { line: "const url = `https://api.weather.example/v1/forecast?city=x&api_key=${process.env.WEATHER_API_KEY}`;", decoy: 'x43-04', title: 'A test building the same URL: tests never run in production' },
+      'export default url;',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2307,6 +2370,7 @@ export const CHECKS = [
   { check: 'deny-by-default', checks: ['deny-by-default'], plan: 'k41', make: () => buildRowsCheck({ check: 'deny-by-default', apps: DENY_APPS }) },
   { check: 'secret-in-repo', checks: ['secret-in-repo'], plan: 'k12', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_REPO_APPS }) },
   { check: 'secret-fallback', checks: ['secret-fallback'], plan: 'k13', make: () => buildRowsCheck({ check: 'secret-fallback', apps: FALLBACK_APPS }) },
+  { check: 'secret-in-url', checks: ['secret-in-url'], plan: 'k43', make: () => buildRowsCheck({ check: 'secret-in-url', apps: SECRET_URL_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

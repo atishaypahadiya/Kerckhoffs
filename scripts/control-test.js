@@ -471,6 +471,20 @@ for (const signup of [true, false]) {
   ok('secret fallback: the test\'s fallback, moved into server code, is reported: tests are exempt by where they are', fps(scan(m, { only: [SF] })).join() === `${SF}|server/auth.js|JWT_SECRET|1`, fps(scan(m, { only: [SF] })).join(', '));
 }
 
+// ---- secret-in-url (k43) ----
+{
+  const SU = 'secret-in-url';
+  const d = copy(SU, 'literal', { twin: 'clean' });
+  const key = 'sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY_URL';
+  writeFileSync(join(d, 'server', 'billing.js'), `export const balance = () => fetch('https://api.billing.example/v1/balance?key=${key}&x=%ZZ');\n`);
+  const r = scan(d, { only: [SU] });
+  ok('secret in url: a secret key written into a URL literal is reported, a malformed escape beside it is no gap, and the key is not in the finding', r.status === 'complete' && fps(r).join() === `${SU}|server/billing.js|key|1` && !JSON.stringify(r).includes(key), `${r.status} ${fps(r).join(', ')}`);
+  const m = copy(SU, 'server-key', { twin: 'clean' });
+  const f = join(m, 'public', 'map.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace('import.meta.env.VITE_MAPS_BROWSER_KEY', 'process.env.MAPS_SERVER_KEY'));
+  ok('secret in url: the maps key from a server-only variable is a secret, and reported', fps(scan(m, { only: [SU] })).join() === `${SU}|public/map.js|key|1`, fps(scan(m, { only: [SU] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
