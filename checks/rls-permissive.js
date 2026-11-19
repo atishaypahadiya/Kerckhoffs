@@ -31,7 +31,7 @@ import { readFileSync } from 'node:fs';
 import { projects } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
 import { evaluate, failsClosed, COMMANDS } from '../lib/policy.js';
-import { briefFor, BRIEF } from '../lib/brief.js';
+import { briefFor, BRIEF, halfFor, isSplit, declaredHalves } from '../lib/brief.js';
 import { render } from '../lib/sql.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -60,6 +60,10 @@ const DECLARED = {
   'public-read': 'anyone may read it and no client may write it',
   server: 'no client may reach it',
 };
+// Read and write declared separately: what each half lets through.
+const READ_SAID = { owner: 'only the row\'s owner may read it', tenant: 'only members of the row\'s tenant may read it', public: 'anyone may read it', server: 'no client may read it' };
+const WRITE_SAID = { owner: 'only the row\'s owner may write it', tenant: 'only members of the row\'s tenant may write it', public: 'anyone may write it', server: 'no client may write it' };
+const declaredText = (entry) => (isSplit(entry) ? `${READ_SAID[entry.read.access]} and ${WRITE_SAID[entry.write.access]}` : DECLARED[entry.access]);
 const FIX = {
   owner: (e, brief, t) => (e.via ? `scope it through ${e.via.parent}: ${scoped(e, brief, t)}` : `scope it to the owner: ${scoped(e, brief, t)}`),
   tenant: (e, brief, t) => `scope it to members: ${scoped(e, brief, t)}`,
@@ -94,7 +98,7 @@ export function run(root) {
     for (const [name, e] of Object.entries(brief?.tables ?? {})) {
       const t = state.tables.get(name);
       if (!t?.columnsKnown) continue;
-      for (const c of [e.owner, e.tenant, e.via?.column].filter(Boolean)) {
+      for (const c of [e, e.read, e.write].flatMap((x) => [x?.owner, x?.tenant, x?.via?.column]).filter(Boolean)) {
         const near = !t.columns.has(c) && caseOf(c, t.columns);
         if (near) notes.push(`${briefFile}: ${name} has no column ${c}; ${near} differs only by case (an unquoted name is folded to lower case, a quoted one keeps its case), and the brief compares names exactly`);
       }
@@ -126,7 +130,7 @@ export function run(root) {
         const closed = [];
         for (const role of roles) {
           if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
-          const v = verdict(t, entry, role, cmd, ctx);
+          const v = verdict(t, halfFor(entry, cmd === 'select'), role, cmd, ctx);
           if (v.gap) gaps.push(v.gap);
           if (v.hit) hit.push({ role, r: v.hit });
           if (v.closed) closed.push({ role, policies: v.closed });
@@ -144,7 +148,8 @@ export function run(root) {
 }
 
 // Whether role, doing cmd on a table with row-level security on, gets past
-// what the brief declares for it (entry, or null when it is undeclared):
+// what the brief declares for it (entry, or null when it is undeclared; for
+// an entry with reads and writes declared separately, cmd's half):
 // { hit: { state, why, policies, gate? } | null, gap: string | null,
 // closed?: the policies that make every such request error }.
 // Shared with public-key-open-table, which asks the same of the roles a
@@ -181,15 +186,19 @@ function permissive(p, t, entry, cmd, hit, brief = null) {
   const policies = [];
   for (const h of hit) for (const x of h.r.policies) if (!policies.includes(x)) policies.push(x);
   const first = hit[0].r;
-  const access = entry?.access ?? 'undeclared';
+  const half = halfFor(entry, cmd === 'select');
+  const access = half?.access ?? 'undeclared';
   const action = ACTION[cmd];
   const by = policies.length ? `policy ${quoteList(policies)}` : 'no policy';
   const what = first.gate === 'check'
     ? `${who(p, roles)} can ${cmd === 'update' ? 'change a row so that it belongs to someone else' : 'insert rows that belong to someone else'}: ${by} lets the new row through because ${first.why}`
     : first.state === 'ok' ? `${who(p, roles)} can ${action} rows through ${by}`
       : `${who(p, roles)} can ${action} rows that are not theirs: ${by} lets them through because ${first.why}`;
-  const intent = entry ? ` The brief says ${DECLARED[access]}.` : '';
-  const fix = entry ? ` To fix it, ${FIX[access](entry, brief, t)}${first.gate === 'check' ? ' in its with check' : ''}.` : ' Scope it to the caller, and add the table to the brief.';
+  const intent = entry ? ` The brief says ${declaredText(entry)}.` : '';
+  // A write half of server beside a read some client may make reads as
+  // public-read does: only the writes go.
+  const fixKey = isSplit(entry) && access === 'server' && cmd !== 'select' && entry.read.access !== 'server' ? 'public-read' : access;
+  const fix = entry ? ` To fix it, ${FIX[fixKey](half, brief, t)}${first.gate === 'check' ? ' in its with check' : ''}.` : ' Scope it to the caller, and add the table to the brief.';
   const tenant = access === 'tenant';
   const fixOf = policyFix(p, t, entry, brief, cmd, policies);
   return finding({
@@ -210,6 +219,7 @@ function permissive(p, t, entry, cmd, hit, brief = null) {
       supabase: dir,
       table: id,
       access,
+      ...declaredHalves(entry),
       roles,
       commands: [cmd],
       policies: names(policies),

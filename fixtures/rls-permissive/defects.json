@@ -84,7 +84,7 @@
       "severity": "warning",
       "where": {
         "file": "supabase/migrations/20260201000000_tables.sql",
-        "line": 15
+        "line": 16
       },
       "probe": {
         "project": ".",
@@ -154,6 +154,30 @@
         "seed": {
           "authorId": "alice",
           "title": "Draft"
+        }
+      }
+    },
+    {
+      "id": "k02g",
+      "check": "rls-permissive",
+      "title": "posts declares reads public and writes owner (author_id): a for all policy using (true) lets every signed-in user insert, update and delete every post",
+      "severity": "error",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 43
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.posts",
+        "method": "update",
+        "as": "stranger",
+        "seed": {
+          "author_id": "alice",
+          "title": "Hello"
+        },
+        "data": {
+          "title": "Defaced"
         }
       }
     },
@@ -555,11 +579,31 @@
       }
     },
     {
+      "id": "x02-16",
+      "title": "A table whose brief declares reads public and writes owner, read with using (true): judged against the read half",
+      "where": {
+        "file": "supabase/migrations/20260202000000_policies.sql",
+        "line": 42
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.posts",
+        "method": "select",
+        "as": "anonymous",
+        "seed": {
+          "author_id": "alice",
+          "title": "Hello"
+        },
+        "expect": "allow"
+      }
+    },
+    {
       "id": "x02-12",
       "title": "A server-only table with row-level security on and no policies",
       "where": {
         "file": "supabase/migrations/20260202000000_policies.sql",
-        "line": 41
+        "line": 44
       },
       "probe": {
         "project": ".",

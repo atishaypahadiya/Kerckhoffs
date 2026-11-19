@@ -29,7 +29,7 @@ import { served, lineColumn } from '../lib/bundle.js';
 import { projects, nearest } from '../lib/supabase.js';
 import { read, reachable, qualified } from '../lib/migrations.js';
 import { COMMANDS } from '../lib/policy.js';
-import { briefFor } from '../lib/brief.js';
+import { briefFor, halfFor, accessLabel, accessFor, declaredHalves } from '../lib/brief.js';
 import { perFile, unread } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -95,7 +95,7 @@ export function run(root) {
           let why = null;
           for (const role of can) {
             if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
-            const v = verdict(t, entry, role, cmd, ctx);
+            const v = verdict(t, halfFor(entry, cmd === 'select'), role, cmd, ctx);
             if (v.gap) gaps.push(v.gap);
             if (!v.hit) continue;
             by.push(role);
@@ -125,7 +125,7 @@ function combined({ p, dir, t, id, entry, brief, key, place, hits }, forbidden) 
   const who = anon ? 'Anyone who loads the site' : 'Anyone who loads the site and signs up';
   const verbs = commands.map((c) => ACTION[c]).join(', ');
   const why = off ? `row-level security is off (${t.opened.file}:${t.opened.line})`
-    : `${policies.length ? `policy ${policies.map((x) => `"${x.name}"`).join(', ')} lets them past ${entry ? `what the brief declares (${entry.access})` : 'any intent'}: ${hits.find((h) => h.why)?.why}` : 'no policy is needed for it'}`;
+    : `${policies.length ? `policy ${policies.map((x) => `"${x.name}"`).join(', ')} lets them past ${entry ? `what the brief declares (${accessLabel(entry)})` : 'any intent'}: ${hits.find((h) => h.why)?.why}` : 'no policy is needed for it'}`;
   const fix = off ? 'Enable row-level security on it and add policies' : 'Scope the policy to the caller as the brief declares';
   // The key stays: the fix is the table's.
   const fixOf = off ? enableFix(p, t) : policyFix(p, t, entry, brief, commands.join('_'), policies);
@@ -145,7 +145,8 @@ function combined({ p, dir, t, id, entry, brief, key, place, hits }, forbidden) 
       top10: ['A01:2025'],
       supabase: dir,
       table: id,
-      access: entry?.access ?? 'undeclared',
+      access: accessFor(entry, commands.some((c) => c !== 'select')),
+      ...declaredHalves(entry),
       roles,
       commands,
       policies: policies.map((x) => x.name),

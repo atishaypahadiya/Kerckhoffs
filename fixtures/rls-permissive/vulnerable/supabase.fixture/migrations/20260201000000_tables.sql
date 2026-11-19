@@ -12,6 +12,7 @@ create table public.products (id bigint generated always as identity primary key
 create table public.audit_log (id bigint generated always as identity primary key, event text not null);
 create table public.guestbook (id bigint generated always as identity primary key, message text not null);
 create table public.support_tickets (id bigint generated always as identity primary key, user_id uuid not null, subject text not null);
+create table public.posts (id bigint generated always as identity primary key, author_id uuid not null, title text not null);
 create table public.wishlists (id bigint generated always as identity primary key, user_id uuid not null, sku text not null);
 -- Prisma names a table and its columns as the schema writes them, quoted, so their case is kept.
 CREATE TABLE "public"."Post" ("id" TEXT NOT NULL DEFAULT gen_random_uuid()::text, "authorId" UUID NOT NULL, "title" TEXT NOT NULL, CONSTRAINT "Post_pkey" PRIMARY KEY ("id"));
@@ -31,3 +32,4 @@ alter table public.audit_log enable row level security;
 alter table public.guestbook enable row level security;
 alter table public.wishlists enable row level security;
 alter table public.support_tickets enable row level security;
+alter table public.posts enable row level security;

@@ -764,6 +764,7 @@ const RLS_PERMISSIVE_APPS = [{
       { v: '', c: '    "public.wishlists": { "access": "owner", "owner": "user_id" },', fixes: 'k02d' },
       '    "public.support_tickets": { "access": "owner", "owner": "user_id" },',
       '    "public.Post": { "access": "owner", "owner": "authorId" },',
+      '    "public.posts": { "read": { "access": "public", "reason": "Anyone reads the blog." }, "write": { "access": "owner", "owner": "author_id" } },',
       '    "public.guestbook": { "access": "public", "reason": "A public guestbook: anyone may sign it and read it." }',
       '  }',
       '}',
@@ -783,12 +784,13 @@ const RLS_PERMISSIVE_APPS = [{
       'create table public.audit_log (id bigint generated always as identity primary key, event text not null);',
       'create table public.guestbook (id bigint generated always as identity primary key, message text not null);',
       'create table public.support_tickets (id bigint generated always as identity primary key, user_id uuid not null, subject text not null);',
+      'create table public.posts (id bigint generated always as identity primary key, author_id uuid not null, title text not null);',
       { line: 'create table public.wishlists (id bigint generated always as identity primary key, user_id uuid not null, sku text not null);', planted: 'k02d', check: 'brief-missing', severity: 'warning', title: 'wishlists is reachable and the brief does not say who may reach it', probe: { service: 'postgrest', path: 'public.wishlists', method: 'select', as: 'owner', seed: { user_id: 'alice', sku: 'mug' }, expect: { vulnerable: 'allow', clean: 'allow' } } },
       '-- Prisma names a table and its columns as the schema writes them, quoted, so their case is kept.',
       'CREATE TABLE "public"."Post" ("id" TEXT NOT NULL DEFAULT gen_random_uuid()::text, "authorId" UUID NOT NULL, "title" TEXT NOT NULL, CONSTRAINT "Post_pkey" PRIMARY KEY ("id"));',
       'ALTER TABLE "public"."Post" ENABLE ROW LEVEL SECURITY;',
       '',
-      ...['profiles', 'orders', 'order_items', 'invoices', 'notes', 'drafts', 'memberships', 'org_notes', 'org_files', 'products', 'audit_log', 'guestbook', 'wishlists', 'support_tickets'].map((t) => `alter table public.${t} enable row level security;`),
+      ...['profiles', 'orders', 'order_items', 'invoices', 'notes', 'drafts', 'memberships', 'org_notes', 'org_files', 'products', 'audit_log', 'guestbook', 'wishlists', 'support_tickets', 'posts'].map((t) => `alter table public.${t} enable row level security;`),
     ],
     'supabase/migrations/20260202000000_policies.sql': [
       SQL_HEADER,
@@ -831,6 +833,9 @@ const RLS_PERMISSIVE_APPS = [{
       '',
       { v: 'create policy "Post: read" on public."Post" for select to authenticated using (auth.uid() is not null);', c: 'create policy "Post: read" on public."Post" for select to authenticated using ((select auth.uid()) = "authorId");', planted: 'k02f', title: 'A Prisma table, quoted camelCase names declared as Postgres stores them (Post, authorId): every signed-in user reads every post', probe: { service: 'postgrest', path: 'public.Post', method: 'select', as: 'stranger', seed: { authorId: 'alice', title: 'Draft' } } },
       { line: 'create policy "Post: author edits" on public."Post" for update to authenticated using ((select auth.uid()) = "authorId") with check ((select auth.uid()) = "authorId");', decoy: 'x02-15', title: 'The quoted camelCase owner column, compared with the caller: judged against the brief\'s authorId, case kept', probe: { service: 'postgrest', path: 'public.Post', method: 'update', as: 'stranger', seed: { authorId: 'alice', title: 'Draft' }, data: { title: 'Defaced' }, expect: 'deny' } },
+      '',
+      { line: 'create policy "posts: anyone reads" on public.posts for select to anon, authenticated using (true);', decoy: 'x02-16', title: 'A table whose brief declares reads public and writes owner, read with using (true): judged against the read half', probe: { service: 'postgrest', path: 'public.posts', method: 'select', as: 'anonymous', seed: { author_id: 'alice', title: 'Hello' }, expect: 'allow' } },
+      { v: 'create policy "posts: members edit" on public.posts for all to authenticated using (true) with check (true);', c: `create policy "posts: members edit" on public.posts for all to authenticated using ${OWN('author_id')} with check ${OWN('author_id')};`, planted: 'k02g', title: 'posts declares reads public and writes owner (author_id): a for all policy using (true) lets every signed-in user insert, update and delete every post', probe: { service: 'postgrest', path: 'public.posts', method: 'update', as: 'stranger', seed: { author_id: 'alice', title: 'Hello' }, data: { title: 'Defaced' } } },
       { line: '-- public.audit_log: no policies; the server writes it with the secret key.', decoy: 'x02-12', title: 'A server-only table with row-level security on and no policies', probe: { service: 'postgrest', path: 'public.audit_log', method: 'select', as: 'stranger', seed: { event: 'refund' }, expect: 'deny' } },
     ],
     'supabase/migrations/20260203000000_cleanup.sql': [
@@ -1231,6 +1236,54 @@ const FIREBASE_OPEN_APPS = [
       ],
     },
   },
+  // k04ab, k04ac: reads and writes declared separately. posts: anyone
+  // reads, only the author writes. An unconditional read is info with the
+  // read half's reason; an unconditional write is an error, the brief
+  // quoted half by half.
+  {
+    dir: 'apps/blog', name: 'kerckhoffs-fixture-k04-blog', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        'posts/{postId}': { read: { access: 'public', reason: 'Anyone reads the blog.' }, write: { access: 'owner', owner: 'author' } },
+      } }, null, 2) + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /posts/{postId} {',
+        { line: '      allow read: if true;', expected: 'k04ab', severity: 'info', title: 'allow read: if true on posts, whose brief declares reads public and writes owner: info with the read half\'s reason', probe: { service: 'firestore', path: 'posts/p1', method: 'get', as: 'anonymous', seed: { author: 'alice', title: 'Hello' }, expect: 'allow' } },
+        { v: '      allow write: if true;', c: '      allow create: if request.auth != null && request.resource.data.author == request.auth.uid; allow update: if request.auth != null && resource.data.author == request.auth.uid && request.resource.data.author == request.auth.uid; allow delete: if request.auth != null && resource.data.author == request.auth.uid;', planted: 'k04ac', title: 'allow write: if true on posts, whose brief declares writes owner: an error, the brief quoted half by half', probe: { service: 'firestore', path: 'posts/p2', method: 'create', as: 'anonymous', data: { author: 'alice', title: 'Spam' } } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  // x04-29: a read half of signed-in, with anonymous sign-in on: a read
+  // open to any signed-in user, so to anyone who signs in anonymously, is
+  // what the brief allows. Comments are written by the server.
+  {
+    dir: 'apps/forum', name: 'kerckhoffs-fixture-k04-forum', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, anonymousAuth: true, firestore: {
+        'comments/{commentId}': { read: { access: 'signed-in', reason: 'Comments are for members, guests included.' }, write: { access: 'server' } },
+      } }, null, 2) + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /comments/{commentId} {',
+        { line: '      allow read: if request.auth != null;', decoy: 'x04-29', title: 'A read open to any signed-in user, anonymous sign-in on, on a path whose read half is signed-in: what the brief allows', probe: { service: 'firestore', path: 'comments/c1', method: 'get', as: 'anonymous-sign-in', seed: { text: 'Nice post' }, expect: 'allow' } },
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
   // k04aa: a recursive catch-all whose condition KERCKHOFFS cannot decide
   // and which is no role check: an email-domain match on the sign-in token.
   // Anyone can sign up with an address at the domain they claim, verified
@@ -1548,6 +1601,33 @@ const FIREBASE_PERMISSIVE_APPS = [
         '          }',
         '        }',
         '      }',
+        '    }',
+        '  }',
+        '}',
+      ],
+    },
+  },
+  // k04ad, x04-30: reads and writes declared separately. articles: anyone
+  // reads, only the author (a field) writes. Updates are open to any
+  // signed-in user; the unconditional read is not judged here, its half
+  // being public.
+  {
+    dir: 'apps/magazine', name: 'kerckhoffs-fixture-k04-magazine', deps: FIREBASE_DEPS,
+    files: {
+      'firebase.json': FIREBASE_JSON(['firestore']),
+      'kerckhoffs.brief.json': JSON.stringify({ brief: 1, firestore: {
+        'articles/{articleId}': { read: { access: 'public', reason: 'Published articles are public.' }, write: { access: 'owner', owner: 'author' } },
+      } }, null, 2) + '\n',
+      'firestore.rules': [
+        RULES_HEADER,
+        "rules_version = '2';",
+        'service cloud.firestore {',
+        '  match /databases/{database}/documents {',
+        '    match /articles/{articleId} {',
+        { line: '      allow read: if true;', decoy: 'x04-30', title: 'An unconditional read on a path whose read half is public: not judged against the write half', probe: { service: 'firestore', path: 'articles/a1', method: 'get', as: 'anonymous', seed: { author: 'alice', title: 'Hello' }, expect: 'allow' } },
+        '      allow create: if request.auth != null && request.resource.data.author == request.auth.uid;',
+        { v: '      allow update: if request.auth != null;', c: '      allow update: if request.auth != null && resource.data.author == request.auth.uid && request.resource.data.author == request.auth.uid;', planted: 'k04ad', title: 'articles declares writes owner (author): any signed-in user updates any article', probe: { service: 'firestore', path: 'articles/a1', method: 'update', as: 'stranger', seed: { author: 'alice', title: 'Hello' }, data: { author: 'alice', title: 'Defaced' } } },
+        '      allow delete: if request.auth != null && resource.data.author == request.auth.uid;',
         '    }',
         '  }',
         '}',

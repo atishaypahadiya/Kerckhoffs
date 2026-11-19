@@ -40,7 +40,7 @@ import {
   selfProbe, relText, anonymousSentence, anonymousState, METHODS, READS,
 } from '../lib/firebase.js';
 import { decide, OWNER, CALLER, ANY } from '../lib/firebase-eval.js';
-import { briefFor, BRIEF } from '../lib/brief.js';
+import { briefFor, BRIEF, halfFor, isSplit, accessLabel, accessFor, declaredHalves } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -57,9 +57,18 @@ const DECLARED = {
   server: 'no client may reach it',
 };
 const isRead = (m) => READS.includes(m) || m === 'read';
+// Read and write declared separately: what each half lets through.
+const READ_SAID = { owner: 'only its owner may read it', public: 'anyone may read it', 'signed-in': 'any signed-in user may read it', server: 'no client may read it' };
+const WRITE_SAID = { owner: 'only its owner may write it', public: 'anyone may write it', 'signed-in': 'any signed-in user may write it', server: 'no client may write it' };
+const declaredText = (entry) => (isSplit(entry) ? `${READ_SAID[entry.read.access]} and ${WRITE_SAID[entry.write.access]}` : DECLARED[entry.access]);
+// The half a method is judged against (the entry itself unless reads and
+// writes are declared separately).
+const halfOf = (entry, method) => halfFor(entry, isRead(method));
 
-// Who may own a path: { variable } or { field }, from the brief entry.
+// Who may own a path: { variable } or { field }, from the brief entry (its
+// owner half, when reads and writes are declared separately).
 function ownerOf(entry) {
+  if (isSplit(entry)) entry = [entry.write, entry.read].find((h) => h.access === 'owner') ?? entry.write;
   if (entry.access !== 'owner') return {};
   const m = entry.owner.match(/^\{(.+)\}$/);
   if (m) return { variable: m[1] };
@@ -80,6 +89,7 @@ function invalid(rs, key, segs, entry) {
 // The requests that must not get through, per method:
 // [{ caller, existing, fixed, hand? }].
 function scenarios(rs, entry, method) {
+  entry = halfOf(entry, method);
   const { field } = ownerOf(entry);
   // Anyone first: a rule that lets in a caller with no sign-in is reported
   // as open to anyone, not only to signed-in users.
@@ -154,7 +164,7 @@ function judge(p, rs, key, segs, entry, isOpen, now, gaps) {
     }
     if (!hit && undecided) {
       const { sc, unknown } = undecided;
-      gaps.push(`${rs.file}: ${key} (${entry.access}): ${method} by ${sc.caller === 'anonymous' ? 'a caller with no sign-in' : 'a signed-in user who is not the owner'} could not be judged against the brief: ${unknown.st.text} at line ${unknown.st.line}: ${unknown.r.why}`);
+      gaps.push(`${rs.file}: ${key} (${accessLabel(entry)}): ${method} by ${sc.caller === 'anonymous' ? 'a caller with no sign-in' : 'a signed-in user who is not the owner'} could not be judged against the brief: ${unknown.st.text} at line ${unknown.st.line}: ${unknown.r.why}`);
     }
   }
   // One finding per set of rules responsible.
@@ -179,17 +189,17 @@ function permissive(p, rs, key, segs, entry, group, breaches) {
   const theirs = noun === 'data' ? 'other users\' data' : `${noun} that are not theirs`;
   const what = group.every((h) => h.sc.hand)
     ? `the owner can change ${noun === 'data' ? 'their data' : `a ${noun.slice(0, -1)}`} so that it belongs to someone else: ${by}`
-    : `${anon ? 'anyone, with no sign-in,' : 'any signed-in user'} can ${verbs(methods)} ${entry.access === 'owner' ? theirs : `${noun} here`}: ${by}`;
+    : `${anon ? 'anyone, with no sign-in,' : 'any signed-in user'} can ${verbs(methods)} ${methods.every((m) => halfOf(entry, m).access === 'owner') ? theirs : `${noun} here`}: ${by}`;
   const fix = fixOf(rs, segs, entry, culprits, breaches);
   const how = fix.kind === 'auto'
     ? `replace ${culprits.length === 1 ? 'it' : 'them'} with ${fix.edits.map((e) => `\`${e.replace}\``).join(' and ')}`
-    : fixSentence(rs, entry, culprits, segs);
+    : fixSentence(rs, entry, culprits, segs, methods);
   return finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, rs.file, key, methods.join(',')),
-    message: `${rs.file}: ${key} (${entry.access}): ${what}. The brief says ${DECLARED[entry.access]}. To fix it, ${how}.`,
+    message: `${rs.file}: ${key} (${accessLabel(entry)}): ${what}. The brief says ${declaredText(entry)}. To fix it, ${how}.`,
     floor: 'security',
     detection: ['static'],
     rules: ['AUZ-07'],
@@ -203,7 +213,8 @@ function permissive(p, rs, key, segs, entry, group, breaches) {
       service: rs.service,
       rulesFile: rs.file,
       path: key,
-      access: entry.access,
+      access: accessFor(entry, methods.some((m) => !isRead(m))),
+      ...declaredHalves(entry),
       methods,
       callers: [...new Set(group.map((h) => (h.sc.caller === 'anonymous' ? 'anyone' : 'signed-in')))],
       anonymousAuth: anonymousState(p.brief),
@@ -232,6 +243,7 @@ const ruleVariable = (rs, st, segs, entry) => ownerBinding(rs, st, segs, entry).
 // The condition the brief asks for, for one method, or null when it asks
 // for nothing (the method is not judged).
 function scopedCond(rs, entry, method, name) {
+  entry = halfOf(entry, method);
   const { field } = ownerOf(entry);
   const db = rs.service === 'database';
   if (entry.access === 'server' || ((entry.access === 'public-read' || entry.access === 'signed-in-read') && !isRead(method))) return 'false';
@@ -242,14 +254,17 @@ function scopedCond(rs, entry, method, name) {
   return `request.auth != null && resource.data.${field} == request.auth.uid`;
 }
 
-function fixSentence(rs, entry, culprits, segs) {
+function fixSentence(rs, entry, culprits, segs, methods) {
   const { field } = ownerOf(entry);
-  if (entry.access !== 'owner') return rs.service === 'database' ? 'set it to false; the server writes with the Admin SDK, which rules do not apply to' : 'make it if false; the server writes with the Admin SDK, which rules do not apply to';
+  // The method the owner's condition is written for: one judged against an
+  // owner half, when there is one.
+  const owned = methods.find((m) => halfOf(entry, m).access === 'owner');
+  if (!owned) return rs.service === 'database' ? 'set it to false; the server writes with the Admin SDK, which rules do not apply to' : 'make it if false; the server writes with the Admin SDK, which rules do not apply to';
   if (field) return rs.service === 'database'
     ? `compare data.child('${field}').val() and newData.child('${field}').val() with auth.uid`
     : `compare resource.data.${field} with request.auth.uid, and for create and update request.resource.data.${field} too`;
   const { name, here } = ownerBinding(rs, culprits[0], segs, entry);
-  const cond = scopedCond(rs, entry, 'get', name);
+  const cond = scopedCond(rs, entry, owned, name);
   if (here) return `scope it to the owner: ${cond}`;
   const at = relText(rs, segs.slice(0, segs.findIndex((s) => s.kind === 'var' && s.name === ownerOf(entry).variable) + 1)).replace(/^\//, '');
   return rs.service === 'database'

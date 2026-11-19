@@ -10,6 +10,31 @@
   "clean": "fixtures/firebase-rules-permissive/clean",
   "defects": [
     {
+      "id": "k04ad",
+      "check": "firebase-rules-permissive",
+      "title": "articles declares writes owner (author): any signed-in user updates any article",
+      "severity": "error",
+      "where": {
+        "file": "apps/magazine/firestore.rules",
+        "line": 8
+      },
+      "probe": {
+        "project": "apps/magazine",
+        "service": "firestore",
+        "path": "articles/a1",
+        "method": "update",
+        "as": "stranger",
+        "seed": {
+          "author": "alice",
+          "title": "Hello"
+        },
+        "data": {
+          "author": "alice",
+          "title": "Defaced"
+        }
+      }
+    },
+    {
       "id": "k04h",
       "check": "firebase-rules-permissive",
       "title": "Any signed-in user may create an order owned by someone else",
@@ -318,6 +343,26 @@
           "name": "Alice"
         },
         "expect": "deny"
+      }
+    },
+    {
+      "id": "x04-30",
+      "title": "An unconditional read on a path whose read half is public: not judged against the write half",
+      "where": {
+        "file": "apps/magazine/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/magazine",
+        "service": "firestore",
+        "path": "articles/a1",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "author": "alice",
+          "title": "Hello"
+        },
+        "expect": "allow"
       }
     }
   ]

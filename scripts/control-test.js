@@ -264,9 +264,9 @@ const PCHECKS = [RP, 'brief-missing'];
   const r = scan(d, { only: PCHECKS });
   const missing = r.findings.filter((f) => f.check === 'brief-missing').length;
   const open = fps(r).filter((f) => f.startsWith(`${RP}|`)).sort();
-  ok('no brief: the report stays complete, with a brief-missing warning for each of the 15 reachable tables', r.status === 'complete' && missing === 15, `status ${r.status}, ${missing} warnings`);
-  ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, and the guestbook nothing now declares public), and only those',
-    open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`].join(), open.join(', '));
+  ok('no brief: the report stays complete, with a brief-missing warning for each of the 16 reachable tables', r.status === 'complete' && missing === 16, `status ${r.status}, ${missing} warnings`);
+  ok('no brief: shapes open whatever the intent are still found (k02c, k03b, k03c, k02g\'s writes, and the guestbook nothing now declares public), and only those',
+    open.join() === [`${RP}|supabase|public.guestbook|insert`, `${RP}|supabase|public.invoices|select`, `${RP}|supabase|public.orders|insert`, `${RP}|supabase|public.orders|update`, `${RP}|supabase|public.posts|delete`, `${RP}|supabase|public.posts|insert`, `${RP}|supabase|public.posts|update`].join(), open.join(', '));
 }
 {
   // x02-14: a policy reading auth.users fails closed, a note; granting the
@@ -798,6 +798,41 @@ const P = 'secret-public-prefix';
   let msg = '';
   try { finding({ specialist: 'kerckhoffs', check: 't', severity: 'error', fingerprint: 't|x', message: `key ${jwt}`, floor: 'security', detection: ['static'], where: { locations: [{ file: 'a.js' }] } }, { forbidden: [jwt] }); } catch (e) { msg = e.message; }
   ok('leak guard: a finding carrying a JWT it read is refused, without echoing it', /secret material/.test(msg) && !msg.includes('eyJ'));
+}
+
+// ---- Briefs: read and write declared separately ----
+// An old brief and the same brief with each public-read entry written as
+// read public, write server (and signed-in-read as read signed-in, write
+// server) are the same intent, so every twin that has one must give the
+// same findings: same check, severity, fingerprint, places, rules and fix,
+// and the same status. Messages quote the brief as written, so only the
+// row-level security checks' messages, which do not, are compared too;
+// places inside the rewritten brief are not.
+{
+  const briefs = (dir) => readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('kerckhoffs.brief.json')).map((f) => join(dir, f));
+  const split = (e) => (e?.access === 'public-read' ? { read: { access: 'public', ...(e.reason ? { reason: e.reason } : {}) }, write: { access: 'server' }, ...(e.note ? { note: e.note } : {}) }
+    : e?.access === 'signed-in-read' ? { read: { access: 'signed-in', ...(e.reason ? { reason: e.reason } : {}) }, write: { access: 'server' }, ...(e.note ? { note: e.note } : {}) } : null);
+  // Places in the brief itself move when it is rewritten; they are left out.
+  const inBrief = (l) => l.file?.endsWith('kerckhoffs.brief.json');
+  const fixOf = (fx) => (fx?.locations ? { ...fx, locations: fx.locations.filter((l) => !inBrief(l)) } : fx ?? null);
+  const shape = (r, messages) => ({ status: r.status, findings: r.findings.map((f) => ({ check: f.check, severity: f.severity, fingerprint: f.fingerprint, where: { ...f.where, locations: f.where.locations.filter((l) => !inBrief(l)) }, rules: f.rules, fix: fixOf(f.kerckhoffs?.fix), ...(messages ? { message: f.message } : {}) })).sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1)) });
+  for (const check of ['rls-permissive', 'public-key-open-table', 'firebase-open-rules', 'firebase-rules-permissive']) {
+    for (const twin of ['vulnerable', 'clean']) {
+      const before = copy(check, `brief-whole-${twin}`, { twin });
+      const after = copy(check, `brief-split-${twin}`, { twin });
+      let converted = 0;
+      for (const f of briefs(after)) {
+        const b = JSON.parse(readFileSync(f, 'utf8'));
+        for (const section of ['tables', 'firestore', 'storage', 'database']) for (const [k, e] of Object.entries(b[section] ?? {})) { const s2 = split(e); if (s2) { b[section][k] = s2; converted++; } }
+        writeFileSync(f, JSON.stringify(b, null, 2) + '\n');
+      }
+      if (!converted) continue;
+      const messages = check.startsWith('rls-') || check === 'public-key-open-table';
+      const x = shape(scan(before, { only: spec(check).checks }), messages);
+      const y = shape(scan(after, { only: spec(check).checks }), messages);
+      ok(`${check} (${twin}): ${converted} public-read or signed-in-read entr${converted === 1 ? 'y' : 'ies'} written as read and write halves give the same report`, JSON.stringify(x) === JSON.stringify(y), `${x.findings.length} vs ${y.findings.length} findings, status ${x.status} vs ${y.status}`);
+    }
+  }
 }
 
 rmSync(OUT, { recursive: true, force: true });

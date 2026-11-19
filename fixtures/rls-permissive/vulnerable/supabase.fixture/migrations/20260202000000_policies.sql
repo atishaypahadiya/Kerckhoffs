@@ -38,4 +38,7 @@ create policy "support_tickets: enterprise plan reads all" on public.support_tic
 
 create policy "Post: read" on public."Post" for select to authenticated using (auth.uid() is not null);
 create policy "Post: author edits" on public."Post" for update to authenticated using ((select auth.uid()) = "authorId") with check ((select auth.uid()) = "authorId");
+
+create policy "posts: anyone reads" on public.posts for select to anon, authenticated using (true);
+create policy "posts: members edit" on public.posts for all to authenticated using (true) with check (true);
 -- public.audit_log: no policies; the server writes it with the secret key.

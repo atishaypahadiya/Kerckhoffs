@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/brief.schema.json",
   "title": "KERCKHOFFS brief",
-  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections and anonymousAuth were added without changing it, and every section is optional.",
+  "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth and separate read and write access were added without changing it, and every section is optional.",
   "type": "object",
   "required": ["brief"],
   "additionalProperties": false,
@@ -53,17 +53,7 @@
   "$defs": {
     "firebasePath": {
       "oneOf": [
-        {
-          "title": "owner",
-          "type": "object",
-          "required": ["access", "owner"],
-          "additionalProperties": false,
-          "properties": {
-            "access": { "enum": ["owner"], "description": "Only the signed-in user who owns it may read or write it." },
-            "owner": { "type": "string", "pattern": "^(?:\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)$", "description": "Who owns it: a wildcard of the key holding the owner's user id ({userId}, or $uid in the Realtime Database), or a field of the document (Firestore) or child of the node (Realtime Database) holding it, compared with request.auth.uid or auth.uid." },
-            "note": { "type": "string" }
-          }
-        },
+        { "title": "owner", "$ref": "#/$defs/firebaseOwner" },
         {
           "title": "public-read or signed-in-read",
           "type": "object",
@@ -85,66 +75,27 @@
             "reason": { "type": "string", "minLength": 1, "description": "Why, in the owner's words. Required, because each is easy to choose by mistake." },
             "note": { "type": "string" }
           }
+        },
+        {
+          "title": "read and write declared separately",
+          "description": "Reads (get, list; read in the Realtime Database) and writes (create, update, delete; write) declared separately, as anyone reads and only the owner writes. Each half takes the access a whole path takes; public-read is the same as read public, write server, and signed-in-read as read signed-in, write server.",
+          "type": "object",
+          "required": ["read", "write"],
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/firebaseRead", "description": "Who may read it." },
+            "write": { "$ref": "#/$defs/firebaseWrite", "description": "Who may write it." },
+            "note": { "type": "string" }
+          }
         }
       ]
     },
     "column": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*$", "description": "A column as Postgres stores its name: an unquoted identifier folded to lower case (user_id), or a quoted one with its case kept (userId, for \"userId\", as Prisma generates). Compared exactly." },
     "table": {
       "oneOf": [
-        {
-          "title": "owner, by a column",
-          "type": "object",
-          "required": ["access", "owner"],
-          "additionalProperties": false,
-          "properties": {
-            "access": { "enum": ["owner"], "description": "Only the user whose id is in the owner column may read or write a row." },
-            "owner": { "$ref": "#/$defs/column", "description": "The column holding the owning user's id, compared with auth.uid()." },
-            "note": { "type": "string" }
-          }
-        },
-        {
-          "title": "owner, through a parent row",
-          "type": "object",
-          "required": ["access", "via"],
-          "additionalProperties": false,
-          "properties": {
-            "access": { "enum": ["owner"] },
-            "via": {
-              "type": "object",
-              "required": ["column", "parent"],
-              "additionalProperties": false,
-              "description": "The row belongs to whoever owns the parent row it points to; the parent must be briefed as owner by a column.",
-              "properties": {
-                "column": { "$ref": "#/$defs/column", "description": "The column pointing at the parent row." },
-                "parent": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
-                "key": { "$ref": "#/$defs/column", "description": "The parent's key that column points at; default id." }
-              }
-            },
-            "note": { "type": "string" }
-          }
-        },
-        {
-          "title": "tenant",
-          "type": "object",
-          "required": ["access", "tenant", "members"],
-          "additionalProperties": false,
-          "properties": {
-            "access": { "enum": ["tenant"], "description": "Only members of the row's tenant may read or write it." },
-            "tenant": { "$ref": "#/$defs/column", "description": "The column holding the row's tenant id." },
-            "members": {
-              "type": "object",
-              "required": ["table", "tenant", "user"],
-              "additionalProperties": false,
-              "description": "The membership table: one row per (tenant, user).",
-              "properties": {
-                "table": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
-                "tenant": { "$ref": "#/$defs/column" },
-                "user": { "$ref": "#/$defs/column" }
-              }
-            },
-            "note": { "type": "string" }
-          }
-        },
+        { "title": "owner, by a column", "$ref": "#/$defs/tableOwner" },
+        { "title": "owner, through a parent row", "$ref": "#/$defs/tableVia" },
+        { "title": "tenant", "$ref": "#/$defs/tableTenant" },
         {
           "title": "public-read",
           "type": "object",
@@ -164,6 +115,199 @@
           "properties": {
             "access": { "enum": ["public", "server"], "description": "public: anyone may read and write every row. server: no client may reach it at all." },
             "reason": { "type": "string", "minLength": 1, "description": "Why, in the owner's words. Required, because both are easy to choose by mistake." },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "read and write declared separately",
+          "description": "Reads (select) and writes (insert, update, delete) declared separately, as anyone reads and only the owner writes. Each half takes the access a whole table takes; public-read is the same as read public, write server.",
+          "type": "object",
+          "required": ["read", "write"],
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/tableRead", "description": "Who may read (select) a row." },
+            "write": { "$ref": "#/$defs/tableWrite", "description": "Who may insert, update and delete a row." },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "tableOwner": {
+      "title": "owner, by a column",
+      "type": "object",
+      "required": ["access", "owner"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"], "description": "Only the user whose id is in the owner column may read or write a row." },
+        "owner": { "$ref": "#/$defs/column", "description": "The column holding the owning user's id, compared with auth.uid()." },
+        "note": { "type": "string" }
+      }
+    },
+    "tableVia": {
+      "title": "owner, through a parent row",
+      "type": "object",
+      "required": ["access", "via"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"] },
+        "via": {
+          "type": "object",
+          "required": ["column", "parent"],
+          "additionalProperties": false,
+          "description": "The row belongs to whoever owns the parent row it points to; the parent must be briefed as owner by a column.",
+          "properties": {
+            "column": { "$ref": "#/$defs/column", "description": "The column pointing at the parent row." },
+            "parent": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+            "key": { "$ref": "#/$defs/column", "description": "The parent's key that column points at; default id." }
+          }
+        },
+        "note": { "type": "string" }
+      }
+    },
+    "tableTenant": {
+      "title": "tenant",
+      "type": "object",
+      "required": ["access", "tenant", "members"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["tenant"], "description": "Only members of the row's tenant may read or write it." },
+        "tenant": { "$ref": "#/$defs/column", "description": "The column holding the row's tenant id." },
+        "members": {
+          "type": "object",
+          "required": ["table", "tenant", "user"],
+          "additionalProperties": false,
+          "description": "The membership table: one row per (tenant, user).",
+          "properties": {
+            "table": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]*\\.[A-Za-z_][A-Za-z0-9_$]*$" },
+            "tenant": { "$ref": "#/$defs/column" },
+            "user": { "$ref": "#/$defs/column" }
+          }
+        },
+        "note": { "type": "string" }
+      }
+    },
+    "tableRead": {
+      "oneOf": [
+        { "title": "owner, by a column", "$ref": "#/$defs/tableOwner" },
+        { "title": "owner, through a parent row", "$ref": "#/$defs/tableVia" },
+        { "title": "tenant", "$ref": "#/$defs/tableTenant" },
+        {
+          "title": "public",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may read every row." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client may read it." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "tableWrite": {
+      "oneOf": [
+        { "title": "owner, by a column", "$ref": "#/$defs/tableOwner" },
+        { "title": "owner, through a parent row", "$ref": "#/$defs/tableVia" },
+        { "title": "tenant", "$ref": "#/$defs/tableTenant" },
+        {
+          "title": "public, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public"], "description": "Anyone may insert, update and delete every row. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client may write it; the server writes with the secret key." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "firebaseOwner": {
+      "title": "owner",
+      "type": "object",
+      "required": ["access", "owner"],
+      "additionalProperties": false,
+      "properties": {
+        "access": { "enum": ["owner"], "description": "Only the signed-in user who owns it may read or write it." },
+        "owner": {
+          "type": "string",
+          "pattern": "^(?:\\{[A-Za-z_][A-Za-z0-9_]*\\}|\\$[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)$",
+          "description": "Who owns it: a wildcard of the key holding the owner's user id ({userId}, or $uid in the Realtime Database), or a field of the document (Firestore) or child of the node (Realtime Database) holding it, compared with request.auth.uid or auth.uid."
+        },
+        "note": { "type": "string" }
+      }
+    },
+    "firebaseRead": {
+      "oneOf": [
+        { "title": "owner", "$ref": "#/$defs/firebaseOwner" },
+        {
+          "title": "public/signed-in",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "signed-in"], "description": "public: anyone may read it. signed-in: any signed-in user may read it." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client may read it." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "firebaseWrite": {
+      "oneOf": [
+        { "title": "owner", "$ref": "#/$defs/firebaseOwner" },
+        {
+          "title": "public/signed-in, with a reason",
+          "type": "object",
+          "required": ["access", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["public", "signed-in"], "description": "public: anyone may create, update and delete it. signed-in: any signed-in user may. A reason is required." },
+            "reason": { "type": "string", "minLength": 1 },
+            "note": { "type": "string" }
+          }
+        },
+        {
+          "title": "server",
+          "type": "object",
+          "required": ["access"],
+          "additionalProperties": false,
+          "properties": {
+            "access": { "enum": ["server"], "description": "No client may write it; the server writes with the Admin SDK, which rules do not apply to." },
+            "reason": { "type": "string", "minLength": 1 },
             "note": { "type": "string" }
           }
         }

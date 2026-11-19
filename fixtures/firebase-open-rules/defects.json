@@ -49,6 +49,27 @@
       }
     },
     {
+      "id": "k04ac",
+      "check": "firebase-open-rules",
+      "title": "allow write: if true on posts, whose brief declares writes owner: an error, the brief quoted half by half",
+      "severity": "error",
+      "where": {
+        "file": "apps/blog/firestore.rules",
+        "line": 7
+      },
+      "probe": {
+        "project": "apps/blog",
+        "service": "firestore",
+        "path": "posts/p2",
+        "method": "create",
+        "as": "anonymous",
+        "data": {
+          "author": "alice",
+          "title": "Spam"
+        }
+      }
+    },
+    {
       "id": "k04b",
       "check": "firebase-open-rules",
       "title": "orders (owner) is open to anyone: allow read, write: if true",
@@ -457,6 +478,25 @@
       }
     },
     {
+      "id": "x04-29",
+      "title": "A read open to any signed-in user, anonymous sign-in on, on a path whose read half is signed-in: what the brief allows",
+      "where": {
+        "file": "apps/forum/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/forum",
+        "service": "firestore",
+        "path": "comments/c1",
+        "method": "get",
+        "as": "anonymous-sign-in",
+        "seed": {
+          "text": "Nice post"
+        },
+        "expect": "allow"
+      }
+    },
+    {
       "id": "x04-12",
       "title": "An allow directly in match /databases/{database}/documents: the root is not a document, so it grants nothing",
       "where": {
@@ -494,6 +534,28 @@
     }
   ],
   "expected": [
+    {
+      "id": "k04ab",
+      "check": "firebase-open-rules",
+      "title": "allow read: if true on posts, whose brief declares reads public and writes owner: info with the read half's reason",
+      "severity": "info",
+      "where": {
+        "file": "apps/blog/firestore.rules",
+        "line": 6
+      },
+      "probe": {
+        "project": "apps/blog",
+        "service": "firestore",
+        "path": "posts/p1",
+        "method": "get",
+        "as": "anonymous",
+        "seed": {
+          "author": "alice",
+          "title": "Hello"
+        },
+        "expect": "allow"
+      }
+    },
     {
       "id": "k04q",
       "check": "firebase-open-rules",

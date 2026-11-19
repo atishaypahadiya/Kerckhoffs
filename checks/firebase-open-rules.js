@@ -47,8 +47,8 @@
 // the app reads and writes.
 
 import { posix } from 'node:path';
-import { readProjects, openGrants, catchAllGrants, relText, anonymousSentence, anonymousState, keySegments, unconditional } from '../lib/firebase.js';
-import { briefFor } from '../lib/brief.js';
+import { readProjects, openGrants, catchAllGrants, relText, anonymousSentence, anonymousState, keySegments, unconditional, READS } from '../lib/firebase.js';
+import { briefFor, halfFor, isSplit, accessFor, declaredHalves } from '../lib/brief.js';
 import { perFile } from '../lib/isolate.js';
 import { references, projectOf, uniqueLines } from '../lib/refs.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -94,9 +94,14 @@ export function run(root, { started = new Date() } = {}) {
 }
 
 // The brief's word for a path, its reason quoted, as a sentence; no second
-// full stop after a reason that ends in one.
+// full stop after a reason that ends in one. Reads and writes declared
+// separately are each given, with their reasons in brackets.
 export function declaration(entry, briefFile) {
   if (!entry) return `The brief${briefFile ? '' : ', which this project does not have,'} does not declare it.`;
+  if (isSplit(entry)) {
+    const half = (e) => `${e.access}${e.reason ? ` ("${e.reason}")` : ''}`;
+    return `The brief declares its reads ${half(entry.read)} and its writes ${half(entry.write)}${entry.note ? ` (${entry.note})` : ''}.`;
+  }
   const said = `${entry.reason ? `: "${entry.reason}"` : ''}${entry.note ? ` (${entry.note})` : ''}`;
   return `The brief declares it ${entry.access}${said}${!entry.note && /[.!?]$/.test(entry.reason ?? '') ? '' : '.'}`;
 }
@@ -109,8 +114,8 @@ function openFinding(root, p, rs, o) {
   // A brief explains an unconditional grant and never erases it (AUZ-07):
   // its word for the path is quoted. A write the brief declares public is
   // still open: nothing checks who writes or what.
-  const publicWrite = !explained && entry?.access === 'public' && unconditional(st);
-  if (entry?.reason && unconditional(st)) parts.push(declaration(entry, p.briefFile));
+  const publicWrite = !explained && halfFor(entry, false)?.access === 'public' && unconditional(st);
+  if ((entry?.reason || entry?.read?.reason || entry?.write?.reason) && unconditional(st)) parts.push(declaration(entry, p.briefFile));
   if (explained) parts.push(`Reported as information, not a defect: the brief says anyone may read it. Every ${rs.service === 'storage' ? 'file' : rs.service === 'database' ? 'child' : 'document'} added here later is readable by anyone too.`);
   if (publicWrite) parts.push('A brief explains a grant but does not excuse a write with no condition: nothing checks who writes or what they write.');
   if (testMode) parts.push(`It is Firebase's test-mode rule, open until ${testMode}; after that it denies every client and the app stops working.`);
@@ -155,7 +160,8 @@ function openFinding(root, p, rs, o) {
       service: rs.service,
       rulesFile: rs.file,
       path,
-      access: entry?.access ?? 'undeclared',
+      access: accessFor(entry, methods.some((m) => !READS.includes(m) && m !== 'read')),
+      ...declaredHalves(entry),
       methods,
       callers: [who],
       ...(testMode ? { testMode: { until: testMode } } : {}),
@@ -219,7 +225,8 @@ function catchAllFinding(root, p, rs, g) {
       service: rs.service,
       rulesFile: rs.file,
       path,
-      access: entry?.access ?? 'undeclared',
+      access: accessFor(entry, write),
+      ...declaredHalves(entry),
       methods,
       callers,
       anonymousAuth: anonymousState(p.brief),
