@@ -47,6 +47,7 @@ const WRITES = ['insert', 'update', 'delete'];
 const METADATA = /user_metadata|raw_user_meta_data/;
 
 // What the declared access lets through, for a command's state.
+const serverOnly = (access, cmd) => access === 'server' || (access === 'public-read' && cmd !== 'select');
 function breaks(access, cmd, state) {
   if (access === 'public') return false;
   if (access === 'server') return state !== 'denied';
@@ -139,7 +140,7 @@ export function run(root) {
           if (v.hit) hit.push({ role, r: v.hit });
           if (v.closed) closed.push({ role, policies: v.closed });
         }
-        if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief));
+        if (hit.length) findings.push(report(p, t, entry, cmd, hit, brief));
         if (closed.length) {
           const ps = [...new Set(closed.flatMap((c) => c.policies))];
           notes.push(`${id}, ${cmd} (as ${closed.map((c) => c.role).join(' and ')}): policy ${quoteList(ps)} at ${ps.map((x) => `${x.at.file}:${x.at.line}`).join(', ')} reads auth.users and fails closed: no client role can read auth.users, so every request this policy guards errors`);
@@ -168,8 +169,16 @@ export function verdict(t, entry, role, cmd, ctx) {
   if (entry) {
     if (entry.access === 'public') return { hit: null, gap: null };
     const r = evaluate(t, entry, role, cmd, ctx);
-    if (r.state === 'unknown' && (entry.access === 'owner' || entry.access === 'tenant')) {
-      return { hit: null, gap: `${id}: ${cmd} for ${role} could not be judged against the brief (${entry.access}): policy ${quoteList(r.policies)} at ${r.policies.map((x) => `${x.at.file}:${x.at.line}`).join(', ')}: ${r.why}` };
+    // A condition that cannot be evaluated: can't verify. Where the brief
+    // says no client may do this (server, or a public-read table's
+    // writes), a policy admitting clients at all contradicts it: unverified
+    // 'server', a warning. On an owner or tenant table it may be scoped
+    // right: unverified 'scope', info. Elsewhere it is no more than the
+    // brief allows.
+    if (r.state === 'unknown') {
+      if (serverOnly(entry.access, cmd)) return { hit: { ...r, unverified: 'server' }, gap: null };
+      if (entry.access === 'owner' || entry.access === 'tenant') return { hit: { ...r, unverified: 'scope' }, gap: null };
+      return { hit: null, gap: null };
     }
     return { hit: breaks(entry.access, cmd, r.state) ? r : null, gap: null };
   }
@@ -182,6 +191,77 @@ export function verdict(t, entry, role, cmd, ctx) {
   const alwaysTrue = WRITES.includes(cmd) ? applying.filter((x) => { const e = x.check ?? x.using; return e && render(e) === 'true'; }) : [];
   if (alwaysTrue.length) return { hit: { state: 'open', why: 'its check is always true', policies: alwaysTrue, gate: 'check' }, gap: null };
   return { hit: null, gap: null };
+}
+
+// One finding for a command: an error when any role's verdict was
+// evaluated; else, every hit being a condition that cannot be evaluated,
+// can't verify. Either way the same fingerprint, so a condition that a
+// later version can evaluate and finds open is the same finding, worse.
+function report(p, t, entry, cmd, hit, brief, bucket = null) {
+  const firm = hit.filter((h) => !h.r.unverified);
+  return firm.length ? permissive(p, t, entry, cmd, firm, brief, bucket) : unverified(p, t, entry, cmd, hit, bucket);
+}
+
+const clip = (s, n = 120) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
+
+// Can't verify (unverified: why). A server-only table or write half that a
+// policy opens to clients under a condition KERCKHOFFS cannot evaluate is a
+// warning: whatever the condition means, the brief says no client, so the
+// brief or the policy is wrong. On an owner or tenant table the condition
+// may scope it right: info, never failing the run. Either way a guided
+// fix: nothing shows the policy is wrong, only that it was not checked.
+function unverified(p, t, entry, cmd, hit, bucket = null) {
+  const id = qualified(t);
+  const dir = p.dir || '.';
+  const label = bucket === null ? id : `storage bucket ${bucket}`;
+  const rows = bucket === null ? 'rows' : 'files';
+  const roles = hit.map((h) => h.role);
+  const policies = [];
+  for (const h of hit) for (const x of h.r.policies) if (!policies.includes(x)) policies.push(x);
+  const first = hit[0].r;
+  const server = hit.some((h) => h.r.unverified === 'server');
+  const half = halfFor(entry, cmd === 'select');
+  const access = half?.access ?? 'undeclared';
+  const cond = clip(first.cond ?? '');
+  const said = bucket === null ? declaredText(entry) : declaredText(entry).replaceAll('the row\'s', 'the file\'s');
+  const serverSaid = !isSplit(entry) && entry.access === 'server' ? 'server-only' : cmd === 'select' ? 'reads are server-only' : 'writes are server-only';
+  const message = server
+    ? `${label}, ${cmd} (as ${roles.join(' and ')}): the brief says ${serverSaid}, but policy ${quoteList(policies)} admits clients when ${cond}; KERCKHOFFS can't evaluate the condition; either the brief or the policy is wrong.`
+    : `Can't verify: ${label}, ${cmd} (as ${roles.join(' and ')}): policy ${quoteList(policies)} lets ${rows} through when ${cond}, and KERCKHOFFS can't evaluate that against the brief, which says ${said}: ${first.why}. Check it by hand, or write it in a shape the brief can be compared with.`;
+  const tenant = access === 'tenant';
+  return finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: server ? 'warning' : 'info',
+    fingerprint: fingerprint(CHECK, dir, bucket === null ? id : `${id}:${bucket}`, cmd),
+    message,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['AUZ-06', 'AUZ-10'],
+    where: { locations: policies.map(placeOf), resources: [bucket === null ? { kind: 'table', name: id } : { kind: 'bucket', name: bucket }] },
+    extension: checked({
+      strength: 'MUST',
+      cwe: tenant ? ['CWE-863'] : ['CWE-639', 'CWE-863'],
+      asvs: tenant ? ['v5.0.0-8.2.2', 'v5.0.0-8.4.1'] : ['v5.0.0-8.2.2'],
+      top10: ['A01:2025'],
+      supabase: dir,
+      table: id,
+      ...(bucket === null ? {} : { bucket }),
+      access,
+      ...declaredHalves(entry),
+      roles,
+      commands: [cmd],
+      policies: names(policies),
+      unverified: first.why,
+      fix: {
+        kind: 'guided',
+        locations: policies.map(placeOf),
+        note: server
+          ? `The brief says no client may ${cmd === 'select' ? 'read' : 'write'} ${bucket === null ? 'this table' : 'this bucket'}. If that is so, drop the ${policies.length === 1 ? 'policy' : 'policies'} and do this on the server, with the secret key; if clients should, change the brief and declare who.`
+          : 'Check by hand that the condition admits only what the brief declares, or rewrite it in a shape the brief can be compared with (the owner column, the parent row\'s owner, or tenant membership).',
+      },
+    }, id),
+  });
 }
 
 // A Supabase Storage bucket (bucket: its id) is judged as storage.objects
@@ -302,7 +382,7 @@ function buckets({ p, dir, state, brief, briefFile, briefGaps, ctx, findings, no
         if (v.gap) gaps.push(v.gap.replace(/^storage\.objects:/, `storage bucket ${id}:`));
         if (v.hit) hit.push({ role, r: v.hit });
       }
-      if (hit.length) findings.push(permissive(p, t, entry, cmd, hit, brief, id));
+      if (hit.length) findings.push(report(p, t, entry, cmd, hit, brief, id));
     }
   });
   return count;

@@ -97,7 +97,9 @@ export function run(root) {
             if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
             const v = verdict(t, halfFor(entry, cmd === 'select'), role, cmd, ctx);
             if (v.gap) gaps.push(v.gap);
-            if (!v.hit) continue;
+            // A condition that cannot be evaluated does not show the table
+            // open to the key: rls-permissive reports it as can't verify.
+            if (!v.hit || v.hit.unverified) continue;
             by.push(role);
             why ??= v.hit.why;
             for (const x of v.hit.policies) if (!policies.includes(x)) policies.push(x);

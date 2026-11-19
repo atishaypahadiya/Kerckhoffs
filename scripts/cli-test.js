@@ -114,6 +114,30 @@ const emailCatchAll = catchAll('cli-catch-all-email', "request.auth.token.email.
   const rep = json(at);
   ok('<dir>: info beside an error exits 1', r.status === 1 && rep?.findings.some((f) => f.severity === 'info') && rep.findings.some((f) => f.severity === 'error'), `exit ${r.status}`);
 }
+// Can't verify: a Supabase policy condition KERCKHOFFS cannot evaluate.
+// On an owner table, info: exit 0, counted in the summary. On a server
+// table, a warning that the brief or the policy is wrong: exit 1.
+const unverifiable = (name, access) => {
+  const d = join(OUT, name);
+  rmSync(d, { recursive: true, force: true });
+  mkdirSync(join(d, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(d, 'supabase', 'config.toml'), 'project_id = "kerckhoffs-cli"\n\n[api]\nenabled = true\nschemas = ["public"]\n');
+  writeFileSync(join(d, 'kerckhoffs.brief.json'), `{ "brief": 1, "tables": { "public.notes": ${access} } }\n`);
+  writeFileSync(join(d, 'supabase', 'migrations', '20260101000000_notes.sql'), 'create table public.notes (id bigint primary key, user_id uuid not null);\nalter table public.notes enable row level security;\ncreate policy "notes: read" on public.notes for select to authenticated using (public.can_read(id));\n');
+  return d;
+};
+{
+  const at = join(OUT, 'unverified-owner.json');
+  const r = cli(unverifiable('cli-unverified-owner', '{ "access": "owner", "owner": "user_id" }'), '--out', at);
+  const rep = json(at);
+  ok('<dir>: a condition that cannot be evaluated on an owner table is info, complete, exits 0, and the summary counts it', r.status === 0 && rep?.status === 'complete' && rep.findings.length === 1 && rep.findings[0].severity === 'info' && /1 can't be verified/.test(r.stdout), `exit ${r.status}, ${rep?.status}: ${r.stdout.trim().split('\n').pop()}`);
+}
+{
+  const at = join(OUT, 'unverified-server.json');
+  const r = cli(unverifiable('cli-unverified-server', '{ "access": "server", "reason": "Only the server reads notes." }'), '--out', at);
+  const rep = json(at);
+  ok('<dir>: the same condition on a server table is a warning that the brief or the policy is wrong, and exits 1', r.status === 1 && rep?.findings.length === 1 && rep.findings[0].severity === 'warning' && /either the brief or the policy is wrong/.test(rep.findings[0].message) && /1 can't be verified/.test(r.stdout), `exit ${r.status}: ${rep?.findings[0]?.message?.slice(0, 120)}`);
+}
 {
   const at = join(OUT, 'refused.json');
   const r = cli(join(OUT, 'no-such-dir'), '--out', at);

@@ -285,7 +285,10 @@ const PCHECKS = [RP, 'brief-missing'];
   const d = copy(RP, 'unjudgeable');
   writeFileSync(join(d, MIG, '20260204000000_shares.sql'), 'create policy "memberships: shared" on public.memberships for select to authenticated using (user_id in (select owner_id from public.shares));\n');
   const r = scan(d, { only: PCHECKS });
-  ok('gap: an expression that cannot be judged on a briefed table makes the report partial', r.status === 'partial' && /could not be judged/.test(r.reason ?? ''), `status ${r.status}`);
+  // Can't verify: read, but not evaluated. Info on an owner table, the run
+  // complete, the fingerprint an error would have, a guided fix.
+  const f = r.findings.find((x) => x.fingerprint === `${RP}|supabase|public.memberships|select`);
+  ok('can\'t verify: a condition that cannot be evaluated on an owner table is info, the report complete, with the reason and a guided fix', r.status === 'complete' && f?.severity === 'info' && /^Can't verify: /.test(f.message) && /user_id in \(select owner_id from public\.shares\)/.test(f.message) && !!f.kerckhoffs.unverified && f.kerckhoffs.fix?.kind === 'guided', `${r.status}; ${f?.severity}: ${(f?.message ?? '').slice(0, 140)}`);
 }
 {
   const d = copy(RP, 'unjudgeable-undeclared');
@@ -353,6 +356,38 @@ for (const signup of [true, false]) {
   if (!signup) { const p = join(d, 'supabase/config.toml'); writeFileSync(p, readFileSync(p, 'utf8').replace('enable_signup = true', 'enable_signup = false')); }
   const hit = fps(scan(d, { only: [K5] })).includes(`${K5}|supabase|public.profiles`);
   ok(`roles: a policy open to authenticated only is reached with the key ${signup ? 'when sign-ups are on' : 'not at all when sign-ups are off'}`, hit === signup);
+}
+
+// ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
+{
+  // A split entry whose write half is server: an update admitting clients
+  // under such a condition is the server warning, naming the writes.
+  const d = copy(RP, 'unverified-split');
+  const B = join(d, 'apps', 'backoffice');
+  const f = join(B, 'kerckhoffs.brief.json');
+  const b = JSON.parse(readFileSync(f, 'utf8'));
+  b.tables['public.notes'] = { read: { access: 'owner', owner: 'user_id' }, write: { access: 'server', reason: 'Notes are written by the import job.' } };
+  writeFileSync(f, JSON.stringify(b, null, 2));
+  writeFileSync(join(B, 'supabase', 'migrations', '20260402000000_edit.sql'), 'create policy "notes: edit" on public.notes for update to authenticated using (private.is_staff());\n');
+  const r = scan(d, { only: PCHECKS });
+  const w = r.findings.find((x) => x.fingerprint === `${RP}|apps/backoffice/supabase|public.notes|update`);
+  ok('can\'t verify: on a write half declared server, an update admitting clients under such a condition is a warning naming the writes', r.status === 'complete' && w?.severity === 'warning' && /the brief says writes are server-only, but policy "notes: edit" admits clients when private\.is_staff\(\); KERCKHOFFS can't evaluate the condition; either the brief or the policy is wrong\./.test(w.message), `${w?.severity}: ${w?.message}`);
+}
+{
+  // Buckets: info on an owner bucket, a warning on a server one.
+  const d = copy(RP, 'unverified-buckets', { twin: 'clean' });
+  writeFileSync(join(d, 'apps', 'media', 'supabase', 'migrations', '20260302000000_crew.sql'), "create policy \"avatars: crew\" on storage.objects for select to authenticated using (bucket_id = 'avatars' and private.crew(name));\ncreate policy \"exports: crew\" on storage.objects for select to authenticated using (bucket_id = 'exports' and private.crew(name));\n");
+  const r = scan(d, { only: PCHECKS });
+  const at = (b) => r.findings.find((x) => x.fingerprint === `${RP}|apps/media/supabase|storage.objects:${b}|select`);
+  ok('can\'t verify: on an owner bucket the condition is info; on a server bucket, a warning', r.status === 'complete' && at('avatars')?.severity === 'info' && at('exports')?.severity === 'warning' && at('avatars').kerckhoffs.bucket === 'avatars', `avatars ${at('avatars')?.severity}, exports ${at('exports')?.severity}`);
+}
+{
+  // public-key-open-table joins a key only with what is shown open: a
+  // condition that cannot be evaluated is rls-permissive's to report.
+  const d = copy('public-key-open-table', 'unverified-key', { tracked: true, twin: 'clean' });
+  writeFileSync(join(d, 'supabase/migrations/20260302000000_editors.sql'), 'create policy "products: editors add" on public.products for insert to authenticated with check (public.is_editor());\n');
+  const r = scan(d, { only: ['public-key-open-table', RP] });
+  ok('can\'t verify: public-key-open-table does not join a key with a table it cannot show open; rls-permissive warns (a public-read table\'s writes)', !fps(r).includes('public-key-open-table|supabase|public.products') && r.findings.some((x) => x.fingerprint === `${RP}|supabase|public.products|insert` && x.severity === 'warning'), fps(r).filter((x) => x.includes('products')).join(', '));
 }
 
 // ---- firebase-open-rules and firebase-rules-permissive (k04) ----

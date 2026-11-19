@@ -22,6 +22,7 @@
     "table": { "type": "string", "pattern": "^[^.]+\\.[^.]+$", "description": "The table, schema-qualified." },
     "bucket": { "type": "string", "minLength": 1, "description": "The Supabase Storage bucket, by id, when the finding is about one (table is then storage.objects)." },
     "access": { "enum": ["owner", "tenant", "public-read", "signed-in-read", "signed-in", "public", "server", "undeclared"], "description": "What the brief (kerckhoffs.brief.json) declares for the table or Firebase path, for the commands or methods judged: when reads and writes are declared separately, the half they fall under; undeclared when it names no access for it." },
+    "unverified": { "type": "string", "minLength": 1, "description": "Can't verify: a policy condition KERCKHOFFS could not evaluate against the brief, and why. A warning when the brief says no client may do this (server, or a public-read table's writes), so the brief or the policy is wrong; info on an owner or tenant table, where the condition may scope it right. The fix is guided, never auto." },
     "declared": {
       "type": "object",
       "required": ["read", "write"],

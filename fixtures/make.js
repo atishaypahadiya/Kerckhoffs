@@ -883,6 +883,71 @@ const RLS_PERMISSIVE_APPS = [{
       { line: "create policy \"invoices: own\" on storage.objects for select to authenticated using (bucket_id = 'invoices' and owner_id = (select auth.uid())::text);", decoy: 'x02-18', title: 'A select policy scoped to the uploader column owner_id, the brief\'s owner column for the bucket', probe: { service: 'postgrest', path: 'storage.objects', method: 'select', as: 'stranger', seed: [{ table: 'storage.objects', row: { bucket_id: 'invoices', name: 'march.pdf', owner_id: 'alice' } }], expect: 'deny' } },
     ],
   },
+}, {
+  // k02m to k02r, x02-20: conditions KERCKHOFFS cannot evaluate (a function
+  // call, a restrictive policy it cannot judge), a project of their own.
+  // Can't verify: a warning where the brief says no client may (server, a
+  // public-read table's writes), info on an owner table, where the
+  // condition may scope it right; an open branch beside one is still open.
+  // private.staff, read through a security definer function, holds alice:
+  // the probes show what the condition really admits.
+  dir: 'apps/backoffice',
+  files: {
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-rls-permissive-backoffice'),
+    'kerckhoffs.brief.json': [
+      '{',
+      '  "brief": 1,',
+      '  "tables": {',
+      '    "public.payouts": { "access": "server", "reason": "Payout runs are made by the payments job with the secret key." },',
+      '    "public.ledger": { "access": "server", "reason": "Entries are written and reconciled by the server only." },',
+      '    "public.announcements": { "access": "public-read", "reason": "Shown on the public status page." },',
+      '    "public.notes": { "access": "owner", "owner": "user_id" },',
+      '    "public.memos": { "access": "owner", "owner": "user_id" },',
+      '    "public.tickets": { "access": "owner", "owner": "user_id" },',
+      '    "public.profiles": { "access": "owner", "owner": "user_id" }',
+      '  }',
+      '}',
+    ],
+    'supabase/migrations/20260401000000_backoffice.sql': [
+      SQL_HEADER,
+      'create schema private;',
+      'grant usage on schema private to anon, authenticated;',
+      'create table private.staff (user_id uuid primary key);',
+      "create function private.is_staff() returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from private.staff where user_id = auth.uid()) $$;",
+      'create function private.can_see(owner uuid) returns boolean language sql stable as $$ select owner = auth.uid() $$;',
+      'create function private.anyone() returns boolean language sql stable as $$ select true $$;',
+      '',
+      'create table public.payouts (id bigint primary key, user_id uuid not null, amount_cents bigint not null);',
+      'alter table public.payouts enable row level security;',
+      { v: 'create policy "payouts: staff" on public.payouts for select to authenticated using (private.is_staff());', c: '-- payouts: read by the payments job only.', planted: 'k02m', check: 'rls-permissive', severity: 'warning', title: 'payouts is declared server, and a select policy admits clients when private.is_staff(), a condition KERCKHOFFS cannot evaluate: the brief or the policy is wrong (staff are clients)', probe: { service: 'postgrest', path: 'public.payouts', method: 'select', as: 'owner', seed: [{ table: 'private.staff', row: { user_id: 'alice' } }, { table: 'public.payouts', row: { id: 1, user_id: 'mallory', amount_cents: 5000 } }] } },
+      '',
+      'create table public.ledger (id bigint primary key, memo text);',
+      'alter table public.ledger enable row level security;',
+      { v: 'create policy "ledger: staff" on public.ledger for select to authenticated using (private.is_staff() or true);', c: '-- ledger: read by the server only.', planted: 'k02o', title: 'ledger is declared server, and its select policy is private.is_staff() or true: the open branch admits every signed-in user, whatever the function says', probe: { service: 'postgrest', path: 'public.ledger', method: 'select', as: 'stranger', seed: [{ table: 'public.ledger', row: { id: 1, memo: 'q3 close' } }] } },
+      '',
+      'create table public.announcements (id bigint primary key, body text not null);',
+      'alter table public.announcements enable row level security;',
+      'create policy "announcements: read" on public.announcements for select to anon, authenticated using (true);',
+      { v: 'create policy "announcements: post" on public.announcements for insert to authenticated with check (private.is_staff());', c: '-- announcements: posted by the server only.', planted: 'k02n', check: 'rls-permissive', severity: 'warning', title: 'announcements is declared public-read (no client writes), and an insert policy admits clients when private.is_staff(), a condition KERCKHOFFS cannot evaluate: the brief or the policy is wrong', probe: { service: 'postgrest', path: 'public.announcements', method: 'insert', as: 'owner', seed: [{ table: 'private.staff', row: { user_id: 'alice' } }], data: { id: 7, body: 'maintenance tonight' } } },
+      '',
+      'create table public.notes (id bigint primary key, user_id uuid not null, body text);',
+      'alter table public.notes enable row level security;',
+      { line: 'create policy "notes: own" on public.notes for select to authenticated using (private.can_see(user_id));', expected: 'k02p', severity: 'info', title: 'Can\'t verify: a select policy on an owner table that calls private.can_see(user_id), which is owner-scoped: info on both twins, and Postgres denies the stranger', probe: { service: 'postgrest', path: 'public.notes', method: 'select', as: 'stranger', seed: [{ table: 'public.notes', row: { id: 1, user_id: 'alice', body: 'mine' } }], expect: 'deny' } },
+      '',
+      'create table public.memos (id bigint primary key, user_id uuid not null, body text);',
+      'alter table public.memos enable row level security;',
+      { line: 'create policy "memos: own" on public.memos for select to authenticated using (private.anyone());', expected: 'k02q', severity: 'info', title: 'Can\'t verify: a select policy on an owner table that calls private.anyone(), which returns true: info, not an error, the cost written down (Postgres lets the stranger read)', probe: { service: 'postgrest', path: 'public.memos', method: 'select', as: 'stranger', seed: [{ table: 'public.memos', row: { id: 1, user_id: 'alice', body: 'mine' } }], expect: 'allow' } },
+      '',
+      'create table public.tickets (id bigint primary key, user_id uuid not null, subject text);',
+      'alter table public.tickets enable row level security;',
+      'create policy "tickets: read" on public.tickets for select to authenticated using (true);',
+      { line: 'create policy "tickets: staff only" on public.tickets as restrictive for select to authenticated using (private.is_staff());', expected: 'k02r', severity: 'info', title: 'Can\'t verify: an open select policy on an owner table narrowed by a restrictive one KERCKHOFFS cannot evaluate, which Postgres ands in: info, not an error (Postgres denies the stranger)', probe: { service: 'postgrest', path: 'public.tickets', method: 'select', as: 'stranger', seed: [{ table: 'public.tickets', row: { id: 1, user_id: 'alice', subject: 'refund' } }], expect: 'deny' } },
+      '',
+      'create table public.profiles (id bigint primary key, user_id uuid not null, name text);',
+      'alter table public.profiles enable row level security;',
+      { line: 'create policy "profiles: own" on public.profiles for select to authenticated using ((select auth.uid()) = user_id);', decoy: 'x02-20', title: 'An owner-scoped select policy in a project whose other tables have conditions KERCKHOFFS cannot evaluate: nothing on this table', probe: { service: 'postgrest', path: 'public.profiles', method: 'select', as: 'stranger', seed: [{ table: 'public.profiles', row: { id: 1, user_id: 'alice', name: 'Alice' } }], expect: 'deny' } },
+    ],
+  },
 }];
 
 // public-key-open-table (k05): three apps, each with a Supabase project

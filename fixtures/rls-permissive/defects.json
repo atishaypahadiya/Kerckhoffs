@@ -301,6 +301,94 @@
       }
     },
     {
+      "id": "k02m",
+      "check": "rls-permissive",
+      "title": "payouts is declared server, and a select policy admits clients when private.is_staff(), a condition KERCKHOFFS cannot evaluate: the brief or the policy is wrong (staff are clients)",
+      "severity": "warning",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 11
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.payouts",
+        "method": "select",
+        "as": "owner",
+        "seed": [
+          {
+            "table": "private.staff",
+            "row": {
+              "user_id": "alice"
+            }
+          },
+          {
+            "table": "public.payouts",
+            "row": {
+              "id": 1,
+              "user_id": "mallory",
+              "amount_cents": 5000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "k02n",
+      "check": "rls-permissive",
+      "title": "announcements is declared public-read (no client writes), and an insert policy admits clients when private.is_staff(), a condition KERCKHOFFS cannot evaluate: the brief or the policy is wrong",
+      "severity": "warning",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 20
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.announcements",
+        "method": "insert",
+        "as": "owner",
+        "seed": [
+          {
+            "table": "private.staff",
+            "row": {
+              "user_id": "alice"
+            }
+          }
+        ],
+        "data": {
+          "id": 7,
+          "body": "maintenance tonight"
+        }
+      }
+    },
+    {
+      "id": "k02o",
+      "check": "rls-permissive",
+      "title": "ledger is declared server, and its select policy is private.is_staff() or true: the open branch admits every signed-in user, whatever the function says",
+      "severity": "error",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 15
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.ledger",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.ledger",
+            "row": {
+              "id": 1,
+              "memo": "q3 close"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "k03a",
       "check": "rls-permissive",
       "title": "Items may be added to any order: the check finds the parent order but not its owner",
@@ -798,6 +886,118 @@
               "bucket_id": "invoices",
               "name": "march.pdf",
               "owner_id": "alice"
+            }
+          }
+        ],
+        "expect": "deny"
+      }
+    },
+    {
+      "id": "x02-20",
+      "title": "An owner-scoped select policy in a project whose other tables have conditions KERCKHOFFS cannot evaluate: nothing on this table",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 37
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.profiles",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.profiles",
+            "row": {
+              "id": 1,
+              "user_id": "alice",
+              "name": "Alice"
+            }
+          }
+        ],
+        "expect": "deny"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "k02p",
+      "check": "rls-permissive",
+      "title": "Can't verify: a select policy on an owner table that calls private.can_see(user_id), which is owner-scoped: info on both twins, and Postgres denies the stranger",
+      "severity": "info",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 24
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.notes",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.notes",
+            "row": {
+              "id": 1,
+              "user_id": "alice",
+              "body": "mine"
+            }
+          }
+        ],
+        "expect": "deny"
+      }
+    },
+    {
+      "id": "k02q",
+      "check": "rls-permissive",
+      "title": "Can't verify: a select policy on an owner table that calls private.anyone(), which returns true: info, not an error, the cost written down (Postgres lets the stranger read)",
+      "severity": "info",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 28
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.memos",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.memos",
+            "row": {
+              "id": 1,
+              "user_id": "alice",
+              "body": "mine"
+            }
+          }
+        ],
+        "expect": "allow"
+      }
+    },
+    {
+      "id": "k02r",
+      "check": "rls-permissive",
+      "title": "Can't verify: an open select policy on an owner table narrowed by a restrictive one KERCKHOFFS cannot evaluate, which Postgres ands in: info, not an error (Postgres denies the stranger)",
+      "severity": "info",
+      "where": {
+        "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
+        "line": 33
+      },
+      "probe": {
+        "project": "apps/backoffice",
+        "service": "postgrest",
+        "path": "public.tickets",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.tickets",
+            "row": {
+              "id": 1,
+              "user_id": "alice",
+              "subject": "refund"
             }
           }
         ],

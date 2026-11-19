@@ -19,6 +19,7 @@ import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { scan } from '../bin/kerckhoffs.js';
+import { lex, pretty } from '../lib/sql.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -328,6 +329,17 @@ ok('exit 64: no directory given', cli() === 64, `got ${cli()}`);
 ok('exit 64: --out without a file', cli(join(UNIT, 'empty'), '--out') === 64);
 ok('exit 2: a directory that does not exist is refused', cli(join(UNIT, 'missing'), '--out', join(UNIT, 'missing.json')) === 2);
 ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 0);
+// pretty: SQL as written, for messages; strings untouched.
+{
+  const cases = [
+    ['user_id in(select owner_id from public.shares)', 'user_id in (select owner_id from public.shares)'],
+    ['private.is_staff()or true', 'private.is_staff() or true'],
+    ["(storage.foldername(name))[1]=(select auth.uid())::text", '(storage.foldername(name))[1] = (select auth.uid())::text'],
+    ["metadata->>'a=b' = 'x,y'", "metadata ->> 'a=b' = 'x,y'"],
+    ['exists(select 1 from m where m.org_id = t.org_id)', 'exists (select 1 from m where m.org_id = t.org_id)'],
+  ];
+  for (const [sql, want] of cases) ok(`pretty: ${sql}`, pretty(lex(sql)) === want, pretty(lex(sql)));
+}
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

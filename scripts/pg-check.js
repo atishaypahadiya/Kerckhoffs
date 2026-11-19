@@ -40,11 +40,11 @@ for (const check of CHECKS) {
   console.log(`\n${check}`);
   const twins = {};
   for (const twin of ['vulnerable', 'clean']) { twins[twin] = join(OUT, check, twin); copyTwin(check, twin, twins[twin]); }
-  const rows = [...spec.defects.map((d) => ({ ...d, kind: 'planted' })), ...spec.decoys.map((d) => ({ ...d, kind: 'decoy' }))];
+  const rows = [...spec.defects.map((d) => ({ ...d, kind: 'planted' })), ...spec.decoys.map((d) => ({ ...d, kind: 'decoy' })), ...(spec.expected ?? []).map((d) => ({ ...d, kind: 'expected' }))];
   for (const row of rows) {
-    if (!row.probe) { ok(`${row.id}: has a probe`, false, 'every planted row and decoy is checked against Postgres'); continue; }
+    if (!row.probe) { ok(`${row.id}: has a probe`, false, 'every planted, decoy and expected row is checked against Postgres'); continue; }
     const p = row.probe;
-    const want = (twin) => (row.kind === 'decoy'
+    const want = (twin) => (row.kind !== 'planted'
       ? (typeof p.expect === 'string' ? p.expect : p.expect?.[twin])
       : (p.expect?.[twin] ?? (twin === 'vulnerable' ? 'allow' : 'deny')));
     for (const twin of ['vulnerable', 'clean']) {
