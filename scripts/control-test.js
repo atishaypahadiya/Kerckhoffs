@@ -460,6 +460,17 @@ for (const signup of [true, false]) {
   ok('secret in repo: a deeper .gitignore that re-includes .env lets its key into the repository, and it is reported', fps(scan(n, { only: [SR] })).join() === `${SR}|worker/.env|STRIPE_WEBHOOK_SECRET_KEY|1`, fps(scan(n, { only: [SR] })).join(', '));
 }
 
+// ---- secret-fallback (k13) ----
+{
+  const SF = 'secret-fallback';
+  const d = copy(SF, 'typescript', { twin: 'clean' });
+  writeFileSync(join(d, 'server', 'signing.ts'), "export const signingKey: string = import.meta.env.SIGNING_KEY ?? 'local-signing-key';\n");
+  ok('secret fallback: TypeScript is read too, and import.meta.env with a signing key\'s fallback is reported', fps(scan(d, { only: [SF] })).join() === `${SF}|server/signing.ts|SIGNING_KEY|1`, fps(scan(d, { only: [SF] })).join(', '));
+  const m = copy(SF, 'moved', { twin: 'clean' });
+  renameSync(join(m, 'test', 'auth.test.js'), join(m, 'server', 'auth.js'));
+  ok('secret fallback: the test\'s fallback, moved into server code, is reported: tests are exempt by where they are', fps(scan(m, { only: [SF] })).join() === `${SF}|server/auth.js|JWT_SECRET|1`, fps(scan(m, { only: [SF] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

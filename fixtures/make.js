@@ -2247,6 +2247,48 @@ const SECRET_REPO_APPS = [{
   },
 }];
 
+// secret-fallback (k13, SEC-05): secrets read from the environment with a
+// literal to fall back on. The clean twin exits at start-up when one is
+// unset. Decoys: fallbacks for settings that are not secrets, a
+// publishable key, the path of a secret file, and a test's own secret.
+const FALLBACK_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k13'),
+    'server/config.js': [
+      SERVER_HEADER,
+      '// Exits at start-up when a required variable is unset.',
+      'function required(name) {',
+      '  const value = process.env[name];',
+      '  if (!value) { console.error(`${name} is not set`); process.exit(1); }',
+      '  return value;',
+      '}',
+      '',
+      'export const config = {',
+      { line: '  port: Number(process.env.PORT ?? 3000),', decoy: 'x13-01', title: 'A port with a default: not a secret' },
+      { v: "  jwtSecret: process.env.JWT_SECRET || 'dev-secret',", c: "  jwtSecret: required('JWT_SECRET'),", planted: 'k13a', title: "process.env.JWT_SECRET || 'dev-secret'" },
+      { v: "  sessionSecret: process.env.SESSION_SECRET ?? 'keyboard cat',", c: "  sessionSecret: required('SESSION_SECRET'),", planted: 'k13b', title: 'A session secret with a ?? fallback' },
+      { v: `  stripeKey: process.env['STRIPE_API_KEY'] || 'sk_test_${MARK}',`, c: "  stripeKey: required('STRIPE_API_KEY'),", planted: 'k13c', title: 'A Stripe secret key as the fallback, read with brackets' },
+      { line: "  apiUrl: process.env.API_URL || 'http://127.0.0.1:3000',", decoy: 'x13-02', title: 'An address with a default' },
+      { line: "  nodeEnv: process.env.NODE_ENV || 'development',", decoy: 'x13-03', title: 'NODE_ENV with a default' },
+      { line: `  stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY ?? 'pk_test_${MARK}',`, decoy: 'x13-04', title: 'A publishable key, public by design, with a fallback' },
+      { line: "  jwtSecretFile: process.env.JWT_SECRET_FILE || '/run/secrets/jwt',", decoy: 'x13-05', title: 'Where a secret lives, not the secret' },
+      '};',
+    ],
+    'server/db.js': [
+      SERVER_HEADER,
+      { v: "const { DATABASE_PASSWORD = 'postgres', DATABASE_HOST = '127.0.0.1' } = process.env;", c: "const { DATABASE_PASSWORD, DATABASE_HOST = '127.0.0.1' } = process.env;", planted: 'k13d', title: 'A database password as a destructuring default' },
+      "if (!DATABASE_PASSWORD) { console.error('DATABASE_PASSWORD is not set'); process.exit(1); }",
+      'export const connection = { host: DATABASE_HOST, password: DATABASE_PASSWORD };',
+    ],
+    'test/auth.test.js': [
+      SERVER_HEADER,
+      { line: "const secret = process.env.JWT_SECRET || 'test-secret';", decoy: 'x13-06', title: 'A test signing its own tokens: never runs in production' },
+      'export default secret;',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2264,6 +2306,7 @@ export const CHECKS = [
   { check: 'jwt-unverified', checks: ['jwt-unverified'], plan: 'k09', make: () => buildRowsCheck({ check: 'jwt-unverified', apps: JWT_APPS }) },
   { check: 'deny-by-default', checks: ['deny-by-default'], plan: 'k41', make: () => buildRowsCheck({ check: 'deny-by-default', apps: DENY_APPS }) },
   { check: 'secret-in-repo', checks: ['secret-in-repo'], plan: 'k12', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_REPO_APPS }) },
+  { check: 'secret-fallback', checks: ['secret-fallback'], plan: 'k13', make: () => buildRowsCheck({ check: 'secret-fallback', apps: FALLBACK_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
