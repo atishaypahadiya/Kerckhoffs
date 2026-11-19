@@ -2860,6 +2860,80 @@ const HEADER_APPS = [{
   },
 }];
 
+// cookie-flags (k27, HDR-10 to HDR-12), static half. Root: an Express app;
+// k27a its session cookie with no attributes, k27c a theme cookie without
+// SameSite. session/: express-session with neither Secure nor a prefixed
+// name (k27b). next/: a route handler sets an auth cookie with
+// SameSite=None and no Secure (k27d). Decoys: a double-submit CSRF cookie
+// without HttpOnly, a cookie being cleared, Secure from an expression, and
+// iron-session with its defaults.
+const COOKIE_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k27'),
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS.slice(0, 3),
+      '',
+      'const app = createApp();',
+      "app.post('/api/login', async (req, res) => {",
+      "  const token = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';",
+      { v: "  res.cookie('session', token);", c: "  res.cookie('__Host-session', token, { secure: true, httpOnly: true, sameSite: 'lax', path: '/' });", planted: 'k27a', severity: 'error', title: 'The session cookie is named session, without Secure, HttpOnly or SameSite' },
+      { line: "  res.cookie('__Host-remember', token, { secure: process.env.NODE_ENV === 'production', httpOnly: true, sameSite: 'lax', path: '/' });", decoy: 'x27-01', title: 'Secure from an expression: counted as set' },
+      { line: "  res.cookie('csrf_token', 'KERCKHOFFS_FIXTURE_NOT_A_KEY', { secure: true, sameSite: 'strict', path: '/' });", decoy: 'x27-02', title: 'A double-submit CSRF cookie the page reads: no HttpOnly by design' },
+      '  res.json(200, { ok: true });',
+      '});',
+      "app.post('/api/logout', async (req, res) => {",
+      { line: "  res.cookie('session', '', { maxAge: 0 });", decoy: 'x27-03', title: 'A cookie being cleared' },
+      '  res.json(200, { ok: true });',
+      '});',
+      "app.post('/api/preferences', requireUser, async (req, res) => {",
+      { v: "  res.cookie('theme', req.body.theme === 'dark' ? 'dark' : 'light', { maxAge: 31536000000 });", c: "  res.cookie('theme', req.body.theme === 'dark' ? 'dark' : 'light', { maxAge: 31536000000, sameSite: 'lax' });", planted: 'k27c', severity: 'warning', title: 'A preference cookie without SameSite' },
+      '  res.json(200, { ok: true });',
+      '});',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'session',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k27-session', { express: '5.1.0', 'express-session': '1.18.1' }),
+    'server.js': [
+      SERVER_HEADER,
+      "import express from 'express';",
+      "import session from 'express-session';",
+      'const app = express();',
+      "app.disable('x-powered-by');",
+      { v: "app.use(session({ secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { sameSite: 'lax' } }));", c: "app.use(session({ name: '__Host-sid', secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: false, cookie: { secure: true, sameSite: 'lax', path: '/' } }));", planted: 'k27b', severity: 'error', title: 'express-session left as connect.sid, without Secure' },
+      "app.listen(3001, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'next',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k27-next', { next: '^16.0.0', 'iron-session': '^8.0.0' }),
+    'app/api/login/route.ts': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "import { cookies } from 'next/headers';",
+      '',
+      'export async function POST(request: Request) {',
+      "  const token: string = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';",
+      { v: "  (await cookies()).set('auth-token', token, { httpOnly: true, sameSite: 'none' });", c: "  (await cookies()).set('__Host-auth-token', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });", planted: 'k27d', severity: 'error', title: 'An auth cookie with SameSite=None and no Secure or prefix' },
+      '  return Response.json({ ok: true });',
+      '}',
+    ],
+    'lib/session.ts': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "import { getIronSession } from 'iron-session';",
+      "import { cookies } from 'next/headers';",
+      '',
+      'export async function getSession() {',
+      { line: "  return getIronSession(await cookies(), { password: process.env.SESSION_PASSWORD as string, cookieName: '__Host-app' });", decoy: 'x27-04', title: "iron-session's defaults: Secure, HttpOnly and SameSite=Lax, with a prefixed name" },
+      '}',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2886,6 +2960,7 @@ export const CHECKS = [
   { check: 'ssrf', checks: ['ssrf'], plan: 'k18', make: () => buildRowsCheck({ check: 'ssrf', apps: SSRF_APPS }) },
   { check: 'csrf', checks: ['csrf'], plan: 'k19', make: () => buildRowsCheck({ check: 'csrf', apps: CSRF_APPS }) },
   { check: 'security-headers', checks: ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'], plan: 'k20–k26', make: () => buildRowsCheck({ check: 'security-headers', apps: HEADER_APPS }) },
+  { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

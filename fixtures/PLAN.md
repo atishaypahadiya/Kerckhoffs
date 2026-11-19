@@ -166,7 +166,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k24 | `nosniff` | HDR-05 | C, L | **Config half built** (one pair, `security-headers/`, for k20–k26; the local replay waits on [the decisions](../docs/decisions.md) D1). k24a: `public/_headers` sets no `X-Content-Type-Options`. | `nosniff` on every response. |
 | k25 | `referrer-policy` | HDR-06 | C, L | **Config half built** (one pair, `security-headers/`, for k20–k26; the local replay waits on [the decisions](../docs/decisions.md) D1). k25a: firebase.json hosting sets none; k25b: next.config sets `unsafe-url`. | `strict-origin-when-cross-origin`. |
 | k26 | `stack-headers` | HDR-07 | C, L | **Config half built** (one pair, `security-headers/`, for k20–k26; the local replay waits on [the decisions](../docs/decisions.md) D1). k26a: an Express app never turns off `X-Powered-By`; k26b: `res.setHeader('Server', 'nginx/1.18.0')`. | Neither is sent. |
-| k27 | `cookie-flags` | HDR-10, HDR-11, HDR-12 | L | The session cookie is named `session`, without `Secure`, `HttpOnly` or `SameSite`. | `__Host-session` with `Secure; HttpOnly; SameSite=Lax; Path=/`. The check reads the `Set-Cookie` header; it does not depend on a browser accepting it over loopback HTTP. |
+| k27 | `cookie-flags` | HDR-10, HDR-11, HDR-12 | S, L | **Static half built** (added in this run; the L half, reading `Set-Cookie`, waits on [the decisions](../docs/decisions.md) D1). k27a: the session cookie is named `session`, without `Secure`, `HttpOnly` or `SameSite`; k27b: express-session left as `connect.sid` without `Secure`; k27c: a preference cookie without `SameSite` (warning); k27d: a Next.js auth cookie with `SameSite=None` and no `Secure`. Reads res.cookie, setCookie, cookies().set, cookie's serialize(), express-session, cookie-session, iron-session and literal `Set-Cookie` strings, with each library's defaults; options built in another file are noted, not judged. | `__Host-session` with `Secure; HttpOnly; SameSite=Lax; Path=/`. The check reads the `Set-Cookie` header; it does not depend on a browser accepting it over loopback HTTP. |
 | k28 | `auth-rate-limit` | LIM-01 | S, L | `POST /api/signup` has no limit. | Limited per address and per email. |
 | k29 | `limiter-unmounted` | LIM-02 | S, L | A login limiter is defined in `server.js` and never applied to `POST /api/login`. | Applied to the route. |
 | k30 | `limiter-spoofable-key` | LIM-03 | S, L | The password-reset limiter keys on `X-Forwarded-For`. | Keys on the socket address and the account. |
@@ -256,6 +256,8 @@ For k18, 3 decoys are in both twins (`ssrf/defects.json`): a fixed host with the
 For k19, 4 decoys are in both twins (`csrf/defects.json`): an open sign-in; a GET that only reads; a signed webhook; and a second app (`api/`) that authenticates by bearer token only.
 
 For k20–k26, 4 decoys are in both twins (`security-headers/defects.json`): a per-path `_headers` rule for cached assets; HSTS for two years; an Express API with `helmet()`; and a static site with no header configuration KERCKHOFFS reads, which is noted rather than judged.
+
+For k27, 4 decoys are in both twins (`cookie-flags/defects.json`): `Secure` from an expression; a double-submit CSRF cookie without `HttpOnly`; a cookie being cleared; and iron-session with its defaults and a prefixed name.
 
 ## Tests that will read this
 

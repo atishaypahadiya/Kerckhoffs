@@ -581,6 +581,24 @@ for (const signup of [true, false]) {
   ok('security-headers: a static site whose vercel.json sets no headers stays unjudged (no table to anchor a fix)', fps(scan(n, { only: ALL })).join() === '', fps(scan(n, { only: ALL })).join(', '));
 }
 
+// ---- cookie-flags (k27) ----
+{
+  const CF = 'cookie-flags';
+  const d = copy(CF, 'httponly-off', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("res.cookie('__Host-session', token, { secure: true, httpOnly: true,", "res.cookie('__Host-session', token, { secure: true, httpOnly: false,"));
+  ok('cookie-flags: the session cookie with httpOnly: false is reported', fps(scan(d, { only: [CF] })).join() === `${CF}|server.js|__Host-session|1`, fps(scan(d, { only: [CF] })).join(', '));
+  const v = copy(CF, 'const-options', { twin: 'clean' });
+  const g = join(v, 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace("res.cookie('__Host-session', token, { secure: true, httpOnly: true, sameSite: 'lax', path: '/' });", "const base = { httpOnly: true, path: '/' };\n  const opts = { ...base, secure: true };\n  res.cookie('__Host-session', token, opts);"));
+  ok('cookie-flags: options from file constants, spread included, are read, and the missing SameSite is reported', fps(scan(v, { only: [CF] })).join() === `${CF}|server.js|__Host-session|1`, fps(scan(v, { only: [CF] })).join(', '));
+  const u = copy(CF, 'imported-options', { twin: 'vulnerable' });
+  const h = join(u, 'session', 'server.js');
+  writeFileSync(h, readFileSync(h, 'utf8').replace(/app\.use\(session\(\{.*\}\)\);/, "app.use(session(sessionOptions));").replace("import session from 'express-session';", "import session from 'express-session';\nimport { sessionOptions } from './config.js';"));
+  const r = scan(u, { only: [CF] });
+  ok('cookie-flags: express-session options imported from another file are noted, not judged', !fps(r).some((x) => x.startsWith(`${CF}|session/`)) && r.kerckhoffs.checks[CF].notes.some((n) => n.startsWith('session/server.js')), fps(r).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
