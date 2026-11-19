@@ -485,6 +485,20 @@ for (const signup of [true, false]) {
   ok('secret in url: the maps key from a server-only variable is a secret, and reported', fps(scan(m, { only: [SU] })).join() === `${SU}|public/map.js|key|1`, fps(scan(m, { only: [SU] })).join(', '));
 }
 
+// ---- mass-assignment (k15) ----
+{
+  const MA = 'mass-assignment';
+  const d = copy(MA, 'shapes', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("app.listen(3000", [
+    "const prisma = { order: { create: async (x) => x } };",
+    "app.post('/api/orders/prisma', requireUser, async (req, res) => res.json(201, await prisma.order.create({ data: req.body })));",
+    "app.post('/api/orders/alias', requireUser, async (req, res) => { const data = req.body; res.json(201, await Order.create(data)); });",
+    "app.listen(3000",
+  ].join('\n')));
+  ok('mass assignment: Prisma\'s data: req.body, and the body under another name passed bare, are both reported', fps(scan(d, { only: [MA] })).sort().join() === [`${MA}|server.js|POST /api/orders/alias`, `${MA}|server.js|POST /api/orders/prisma`].join(), fps(scan(d, { only: [MA] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

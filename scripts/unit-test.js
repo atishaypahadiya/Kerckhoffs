@@ -23,6 +23,7 @@ import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
 import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
 import { ignoredBy, tracked } from '../lib/git.js';
+import { bodyIn } from '../lib/body.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -404,6 +405,14 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   const last = tokenize('const user = await requireUser(req); db.write();');
   ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
 }
+// ---- lib/body.js ----
+{
+  const src = "async (req, res) => { const { total, items: list, ...rest } = req.body; const all = req.body; const ok = schema.parse(req.body); const n = req.body.quantity; const j = await req.json(); }";
+  const t = tokenize(src);
+  const b = bodyIn(t, 0, t.length - 1, 'req');
+  ok('body: fields (with renames), a rest binding, wholes, direct reads and await req.json() are read; a schema\'s result is not the body', [...b.fields.keys()].join() === 'total,list' && b.fields.get('list').field === 'items' && [...b.wholes.keys()].join() === 'rest,all,j' && b.wholes.get('rest').rest && b.direct.map((d) => d.field).join() === 'quantity', `${[...b.fields.keys()]} | ${[...b.wholes.keys()]} | ${b.direct.map((d) => d.field)}`);
+}
+
 // ---- lib/git.js ----
 {
   const dir = join(UNIT, 'git');

@@ -2352,6 +2352,77 @@ const SECRET_URL_APPS = [{
   },
 }];
 
+// Models in the shape ORMs give them (Model.create(data), update(id,
+// data)), storing nothing: the input checks read how handlers call them.
+const MODELS_STUB = [
+  SERVER_HEADER,
+  '// ORM shape, no database: create and update return what they were given.',
+  'const model = () => ({ create: async (data) => data, update: async (id, data) => ({ id, ...data }), findById: async (id) => ({ id }) });',
+  'export const Order = model();',
+  'export const Profile = model();',
+  'export const CartItem = model();',
+].join('\n') + '\n';
+const zodStub = [
+  SERVER_HEADER,
+  '// A stand-in with the shape of zod: object(...).parse(value) returns the listed fields only.',
+  'const chain = () => new Proxy(() => chain(), { get: () => chain });',
+  'export const z = { object: (shape) => ({ parse: (v) => Object.fromEntries(Object.keys(shape).map((k) => [k, v?.[k]])) }), number: chain, string: chain, array: chain };',
+].join('\n') + '\n';
+
+// mass-assignment (k15, INP-02): the body bound whole into a write. k15a
+// spreads it into an order with the owner added; k15b updates a profile
+// with the body minus a block-list; k15c inserts a whole form from the
+// browser. Decoys: a schema-parsed body, named fields, a body echoed back,
+// and a form sent to the API rather than written.
+const MASS_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k15'),
+    'server/models.js': MODELS_STUB,
+    'server/zod.js': zodStub,
+    'server.js': [
+      SERVER_HEADER,
+      "import { createApp } from './server/router.js';",
+      "import { requireUser } from './server/auth.js';",
+      "import { Order, Profile } from './server/models.js';",
+      "import { z } from './server/zod.js';",
+      '',
+      'const app = createApp();',
+      "const OrderInput = z.object({ items: z.array(z.object({ productId: z.string(), quantity: z.number().int().min(1).max(99) })) });",
+      '',
+      "app.post('/api/orders', requireUser, async (req, res) => {",
+      { v: '  const order = await Order.create({ ...req.body, ownerId: req.user.id });', c: "  const order = await Order.create({ items: req.body.items, ownerId: req.user.id, status: 'pending' });", planted: 'k15a', title: 'POST /api/orders spreads the body into the order, so the client can send status: "paid"' },
+      '  res.json(201, order);',
+      '});',
+      "app.patch('/api/profile', requireUser, async (req, res) => {",
+      { v: '  const { id, ...changes } = req.body;', c: '  const { displayName, bio } = req.body;', planted: 'k15b', title: 'PATCH /api/profile writes the body minus id: a block-list, so role goes through', with: [{ file: 'server.js', find: 'update(req.user.id, changes)' }] },
+      { v: '  res.json(200, await Profile.update(req.user.id, changes));', c: '  res.json(200, await Profile.update(req.user.id, { displayName, bio }));', fixes: 'k15b' },
+      '});',
+      "app.post('/api/orders/quick', requireUser, async (req, res) => {",
+      { line: '  const input = OrderInput.parse(req.body);', decoy: 'x15-01', title: 'The body through a schema that lists its fields, then spread' },
+      "  res.json(201, await Order.create({ ...input, ownerId: req.user.id, status: 'pending' }));",
+      '});',
+      { line: "app.post('/api/feedback', async (req, res) => res.json(200, { ...req.body, received: true }));", decoy: 'x15-02', title: 'The body echoed back in the response: nothing is written' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'public/signup.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "import { supabase } from './supabase.js';",
+      "const form = document.querySelector('#profile');",
+      "form.addEventListener('submit', async (e) => {",
+      '  e.preventDefault();',
+      { v: "  await supabase.from('profiles').insert(Object.fromEntries(new FormData(form)));", c: "  await supabase.from('profiles').insert({ display_name: form.displayName.value });", planted: 'k15c', title: 'The browser inserts a whole form into profiles: a field added in dev tools (role) is written too' },
+      '});',
+      "document.querySelector('#contact').addEventListener('submit', async (e) => {",
+      '  e.preventDefault();',
+      { line: "  await fetch('/api/feedback', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });", decoy: 'x15-03', title: 'A whole form sent to the API, which decides what to keep: not a write' },
+      '});',
+    ],
+    'public/supabase.js': ['// KERCKHOFFS fixture. Local only, never deployed.', "export const supabase = { from: () => ({ insert: async (row) => ({ data: row }) }) };"],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2371,6 +2442,7 @@ export const CHECKS = [
   { check: 'secret-in-repo', checks: ['secret-in-repo'], plan: 'k12', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_REPO_APPS }) },
   { check: 'secret-fallback', checks: ['secret-fallback'], plan: 'k13', make: () => buildRowsCheck({ check: 'secret-fallback', apps: FALLBACK_APPS }) },
   { check: 'secret-in-url', checks: ['secret-in-url'], plan: 'k43', make: () => buildRowsCheck({ check: 'secret-in-url', apps: SECRET_URL_APPS }) },
+  { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
