@@ -415,6 +415,17 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   const cases = [['build/app.js', true], ['server/build/app.js', false], ['a/b/c.log', true], ['server/logs/x.txt', true], ['logs', false], ['.env', true], ['.env.local', true], ['.env.example', false], ['server/.env', false], ['docs/a/b/draft.md', true], ['docs/draft.md', true], ['secret/keep.txt', true], ['src/app.js', false]];
   const wrong = cases.filter(([p, want]) => ig(p) !== want).map(([p, want]) => `${p} should${want ? '' : ' not'} be ignored`);
   ok('git: .gitignore rules (anchors, globs, **, directories, negation, a deeper file, an ignored directory)', !wrong.length, wrong.join('; '));
+  {
+    const evil = join(UNIT, 'git-evil');
+    mkdirSync(evil, { recursive: true });
+    writeFileSync(join(evil, '.gitignore'), `${'a**'.repeat(40)}b\n${'*a'.repeat(200)}*b\n[a-c]x?.log\n`);
+    const started = Date.now();
+    const igEvil = ignoredBy(evil);
+    const long = `${'a/'.repeat(150)}${'a'.repeat(600)}`;
+    const verdicts = [igEvil(long), igEvil('bx1.log'), igEvil('dx1.log')];
+    const ms = Date.now() - started;
+    ok('git: a .gitignore built to backtrack cannot stall a scan (no regular expressions), and classes still match', ms < 2000 && verdicts.join() === 'false,true,false', `${ms} ms, ${verdicts.join()}`);
+  }
   ok('git: no .git at the root: no index, said so', tracked(dir).paths === null && /no \.git/.test(tracked(dir).reason));
   const run = (...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' });
   writeFileSync(join(dir, '.env'), 'X=1\n');
