@@ -383,6 +383,13 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   const remove = tokens.findIndex((t) => t.value === 'remove');
   const checkAt = tokens.findIndex((t) => t.value === 'check');
   ok('routes: a check inside if (session) { } protects that block only', authenticatedAt(del, uses, tokens, checkAt) && !authenticatedAt(del, uses, tokens, remove));
+  {
+    const b = "app.post('/v', async (req, res) => { const session = sessionOf(req); if (session) db.insert(1); db.update(2); });";
+    const bt = tokenize(b);
+    const { routes: br, uses: bu } = routesIn('server.js', b, bt);
+    const at = (n) => bt.findIndex((t) => t.value === n);
+    ok('routes: a braceless if (session) stmt; protects that statement only', authenticatedAt(br[0], bu, bt, at('insert')) && !authenticatedAt(br[0], bu, bt, at('update')));
+  }
   const last = tokenize('const user = await requireUser(req); db.write();');
   ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
 }

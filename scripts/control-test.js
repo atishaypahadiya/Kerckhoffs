@@ -385,6 +385,21 @@ for (const signup of [true, false]) {
   ok('object ownership: with no migrations to show products have no owner, a signed-in product read by id is reported', fps(scan(m, { only: [OO] })).join() === `${OO}|server.js|GET /api/catalogue/:id`, fps(scan(m, { only: [OO] })).join(', '));
 }
 
+// ---- unauthenticated-write (k07) ----
+{
+  const UW = 'unauthenticated-write';
+  const d = copy(UW, 'logs-only', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("  if (!session) return res.json(401, { error: 'sign in' });", "  if (!session) console.warn('anonymous cart change');"));
+  ok('unauthenticated write: a guard that logs instead of refusing leaves the cart delete open, and it is reported', fps(scan(d, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/cart/items/:id`, fps(scan(d, { only: [UW] })).join(', '));
+  const m = copy(UW, 'use-after', { twin: 'clean' });
+  const g = join(m, 'server.js');
+  const text = readFileSync(g, 'utf8');
+  const use = "app.use('/api/admin', requireAdmin);\n";
+  writeFileSync(g, text.replace(use, '').replace("app.listen(3000", `${use}app.listen(3000`));
+  ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(scan(m, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(scan(m, { only: [UW] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

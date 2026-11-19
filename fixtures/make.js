@@ -1936,6 +1936,58 @@ const OBJECT_OWNERSHIP_APPS = [{
   },
 }];
 
+// unauthenticated-write (k07, AUZ-02): a state-changing route with a path
+// to its write that no authentication check is on. k07a is the shape from
+// the research: the ownership check runs only inside if (session), so an
+// anonymous request skips it. Decoys: open sign-up and contact forms, a
+// webhook, a top-level guard, middleware, an app.use prefix, and a write
+// made only for signed-in callers.
+const UNAUTH_WRITE_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k07'),
+    'db/migrations/0002_sellers.sql': ['-- KERCKHOFFS fixture. Local only, never deployed.', 'alter table products add column seller_id uuid;', 'create table messages (id uuid primary key, email text not null, body text not null);', 'create table product_views (product_id uuid not null, user_id uuid not null);'],
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      '// Sellers delete their own products.',
+      { v: "app.delete('/api/products/:id', async (req, res) => {", c: "app.delete('/api/products/:id', requireUser, async (req, res) => {", planted: 'k07a', title: 'DELETE /api/products/:id checks the seller only inside if (session): a request with no session skips the check and deletes', with: [{ file: 'server.js', find: "query('delete from products" }] },
+      '  const session = sessionOf(req) ?? req.user;',
+      '  if (session) {',
+      "    const { rows } = await db.query('select seller_id from products where id = $1', [req.params.id]);",
+      "    if (rows[0]?.seller_id !== session.id) return res.json(403, { error: 'not yours' });",
+      '  }',
+      "  await db.query('delete from products where id = $1', [req.params.id]);",
+      '  res.json(200, { ok: true });',
+      '});',
+      '',
+      { v: "app.patch('/api/products/:id/price', async (req, res) => {", c: "app.patch('/api/products/:id/price', requireAdmin, async (req, res) => {", planted: 'k07b', title: 'PATCH /api/products/:id/price changes a price with nothing on the route authenticating the caller', with: [{ file: 'server.js', find: "query('update products set price_cents" }] },
+      "  await db.query('update products set price_cents = $1 where id = $2', [req.body.priceCents, req.params.id]);",
+      '  res.json(200, { ok: true });',
+      '});',
+      '',
+      { line: "app.post('/api/signup', async (req, res) => { await db.query('insert into users (email) values ($1)', [req.body.email]); res.json(201, { ok: true }); });", decoy: 'x07-01', title: 'Sign-up: a POST meant to be open, which never reads a session' },
+      { line: "app.post('/api/contact', async (req, res) => { await db.query('insert into messages (email, body) values ($1, $2)', [req.body.email, req.body.body]); res.json(201, { ok: true }); });", decoy: 'x07-02', title: 'A contact form: open by design' },
+      "app.delete('/api/cart/items/:id', async (req, res) => {",
+      '  const session = sessionOf(req);',
+      { line: "  if (!session) return res.json(401, { error: 'sign in' });", decoy: 'x07-03', title: 'A top-level guard refuses a missing session before the write' },
+      "  await db.query('delete from cart_items where id = $1 and user_id = $2', [req.params.id, session.id]);",
+      '  res.json(200, { ok: true });',
+      '});',
+      { line: "app.put('/api/profile', requireUser, async (req, res) => { await db.query('update profiles set display_name = $1 where id = $2', [req.body.displayName, req.user.id]); res.json(200, { ok: true }); });", decoy: 'x07-04', title: 'Auth middleware on the route' },
+      { line: "app.use('/api/admin', requireAdmin);", decoy: 'x07-05', title: 'An app.use prefix guarding every admin route registered after it' },
+      "app.delete('/api/admin/products/:id', async (req, res) => { await db.query('delete from products where id = $1', [req.params.id]); res.json(200, { ok: true }); });",
+      "app.post('/api/products/:id/view', async (req, res) => {",
+      '  const session = sessionOf(req);',
+      { line: "  if (session) await db.query('insert into product_views (product_id, user_id) values ($1, $2)', [req.params.id, session.id]);", decoy: 'x07-06', title: 'A write made only for signed-in callers, inside if (session): an anonymous request writes nothing' },
+      '  res.json(204, null);',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -1948,6 +2000,7 @@ export const CHECKS = [
   { check: 'secret-public-prefix', checks: ['secret-public-prefix'], plan: 'k11', make: () => buildEnvCheck({ check: 'secret-public-prefix', apps: PUBLIC_PREFIX_APPS }) },
   { check: 'service-key-in-request', checks: ['service-key-in-request'], plan: 'k42', make: () => buildRowsCheck({ check: 'service-key-in-request', apps: SERVICE_KEY_APPS }) },
   { check: 'object-ownership', checks: ['object-ownership'], plan: 'k06', make: () => buildRowsCheck({ check: 'object-ownership', apps: OBJECT_OWNERSHIP_APPS }) },
+  { check: 'unauthenticated-write', checks: ['unauthenticated-write'], plan: 'k07', make: () => buildRowsCheck({ check: 'unauthenticated-write', apps: UNAUTH_WRITE_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
