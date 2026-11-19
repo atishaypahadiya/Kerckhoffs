@@ -841,11 +841,19 @@ const P = 'secret-public-prefix';
   // An update through an alias, or of only storage.buckets, is followed.
   r = media('bucket-update-alias', (d) => writeFileSync(join(d, MIGS, '20260302000000_alias.sql'), "update only storage.buckets as b set public = true where b.id = 'avatars';\n"));
   ok('buckets: update only storage.buckets as b set public = true where b.id = ... makes the bucket public', r.status === 'complete' && ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:avatars|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  const declare = (d, id) => { const f = join(d, M, 'kerckhoffs.brief.json'); const b = JSON.parse(readFileSync(f, 'utf8')); b.supabase.buckets[id] = { access: 'owner', folder: 1 }; writeFileSync(f, JSON.stringify(b, null, 2)); };
+  // An update of a bucket no migration inserted, then an insert of it
+  // public on conflict do nothing: whether it was there is not known, so
+  // it is public.
+  r = media('bucket-phantom', (d) => declare(d, 'scans') ?? writeFileSync(join(d, MIGS, '20260302000000_phantom.sql'), "update storage.buckets set public = false where id = 'scans';\ninsert into storage.buckets (id, name, public) values ('scans', 'scans', true) on conflict (id) do nothing;\n"));
+  ok('buckets: an update of an unknown bucket does not mask a later public insert on conflict do nothing', ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:scans|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
+  // A select of storage.buckets in a function changes nothing.
+  r = media('bucket-read-function', (d) => writeFileSync(join(d, MIGS, '20260302000000_count.sql'), "create function public.bucket_count() returns bigint language sql as $$ select count(*) from storage.buckets $$;\n"));
+  ok('buckets: a function that only reads storage.buckets leaves the report complete', r.status === 'complete', `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
   // An update of storage.buckets that does not set public changes no flag.
   r = media('bucket-update-other', (d) => writeFileSync(join(d, MIGS, '20260302000000_limit.sql'), "update storage.buckets set file_size_limit = 1048576 where id = 'avatars';\n"));
   ok('buckets: an update that sets only file_size_limit leaves the report complete', r.status === 'complete', `${r.status}: ${(r.reason ?? '').slice(0, 120)}`);
   // A public flag in another spelling Postgres takes is read as one.
-  const declare = (d, id) => { const f = join(d, M, 'kerckhoffs.brief.json'); const b = JSON.parse(readFileSync(f, 'utf8')); b.supabase.buckets[id] = { access: 'owner', folder: 1 }; writeFileSync(f, JSON.stringify(b, null, 2)); };
   r = media('bucket-public-yes', (d) => { declare(d, 'scans'); writeFileSync(join(d, MIGS, '20260302000000_scans.sql'), "insert into storage.buckets (id, name, public) values ('scans', 'scans', 'yes'::boolean);\n"); });
   ok('buckets: public spelled \'yes\'::boolean makes the bucket public', ofMedia(r).some((f) => f.fingerprint.endsWith('storage.objects:scans|public')), ofMedia(r).map((f) => f.fingerprint).join(', '));
   // What cannot be read could make a bucket public: the report is partial.
@@ -856,6 +864,9 @@ const P = 'secret-public-prefix';
     ['bucket-in-cte', "with x as (update storage.buckets set public = true where id = 'avatars' returning id) select * from x;\n"],
     ['bucket-in-do', "do $$ begin update storage.buckets set public = true where id = 'avatars'; end $$;\n"],
     ['bucket-in-function', "create function public.open_avatars() returns void language sql as $$ update storage.buckets set public = true where id = 'avatars' $$;\n"],
+        ['bucket-in-do-comment', "do $$ begin update /* the flag */ storage.buckets set public = true where id = 'avatars'; end $$;\n"],
+    ['bucket-in-function-path', "create function public.open_avatars() returns void language sql set search_path = storage as $$ update buckets set public = true where id = 'avatars' $$;\n"],
+    ['bucket-trigger', "create trigger open_all before insert on storage.buckets for each row execute function public.make_public();\n"],
         ['bucket-public-param', "insert into storage.buckets (id, name, public) values ('scans', 'scans', current_setting('app.public')::boolean);\n"],
   ]) {
     r = media(name, (d) => writeFileSync(join(d, MIGS, '20260302000000_more.sql'), text));
