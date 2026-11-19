@@ -524,6 +524,19 @@ for (const signup of [true, false]) {
   ok('input bounds: a quantity checked on one side only, and seats clamped from below only, are both reported', fps(scan(d, { only: [IB] })).sort().join() === [`${IB}|server.js|PATCH /api/cart/items/:id`, `${IB}|server.js|POST /api/bookings`].join(), fps(scan(d, { only: [IB] })).join(', '));
 }
 
+// ---- flow-order (k45) ----
+{
+  const FO = 'flow-order';
+  const d = copy(FO, 'unverified-hook', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("  const event = stripe.webhooks.constructEvent(JSON.stringify(req.body), req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET);", '  const event = req.body;'));
+  ok('flow order: a webhook that trusts the body without verifying it marks orders paid for anyone, and is reported', fps(scan(d, { only: [FO] })).join() === `${FO}|server.js|POST /api/webhooks/stripe`, fps(scan(d, { only: [FO] })).join(', '));
+  const j = copy(FO, 'jwt-verify', { twin: 'vulnerable' });
+  const g = join(j, 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace('  const orderId = req.query.order;', '  const orderId = jwt.verify(req.query.token, process.env.LINK_SECRET).orderId;'));
+  ok('flow order: a jwt.verify of the link is no confirmed payment: the success page is still reported', fps(scan(j, { only: [FO] })).includes(`${FO}|server.js|GET /checkout/success`), fps(scan(j, { only: [FO] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

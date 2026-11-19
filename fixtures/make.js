@@ -2547,6 +2547,49 @@ const BOUNDS_APPS = [{
   },
 }];
 
+// flow-order (k45, INP-04): an order marked paid with no confirmed
+// payment. k45a the success page marks it paid; k45b a confirm endpoint
+// the client calls after paying. Decoys: the verified webhook, an admin
+// marking a bank transfer paid, a success page that only reads, and a
+// cancel.
+const FLOW_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k45'),
+    'server/models.js': MODELS_STUB,
+    'server/stripe.js': STRIPE_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import { createApp } from './server/router.js';",
+      "import { db } from './server/db.js';",
+      "import { requireUser, requireAdmin } from './server/auth.js';",
+      "import { Order } from './server/models.js';",
+      "import { stripe } from './server/stripe.js';",
+      '',
+      'const app = createApp();',
+      '',
+      "app.get('/checkout/success', requireUser, async (req, res) => {",
+      { v: '  const orderId = req.query.order;', c: "  const session = await stripe.checkout.sessions.retrieve(req.query.session_id); if (session.payment_status !== 'paid') return res.json(402, { error: 'not paid' }); const orderId = session.metadata.orderId;", fixes: 'k45a' },
+      { line: "  await db.query(\"update orders set status = 'paid' where id = $1 and user_id = $2\", [orderId, req.user.id]);", planted: 'k45a', title: 'The success page marks the order paid: anyone can open it without paying' },
+      "  res.json(200, { thanks: true });",
+      '});',
+      "app.post('/api/orders/:id/confirm', requireUser, async (req, res) => {",
+      { v: '  res.json(200, await Order.update(req.params.id, { paid: true }));', c: '  res.json(202, await Order.findById(req.params.id));', planted: 'k45b', title: 'A confirm endpoint the client calls after paying sets paid: true' },
+      '});',
+      "app.post('/api/webhooks/stripe', async (req, res) => {",
+      "  const event = stripe.webhooks.constructEvent(JSON.stringify(req.body), req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET);",
+      { line: "  if (event.type === 'checkout.session.completed') await Order.update(event.data.object.metadata.orderId, { status: 'paid' });", decoy: 'x45-01', title: 'The provider\'s verified webhook marks the order paid' },
+      '  res.json(200, { received: true });',
+      '});',
+      { line: "app.post('/api/admin/orders/:id/paid', requireAdmin, async (req, res) => res.json(200, await Order.update(req.params.id, { status: 'paid', note: 'bank transfer' })));", decoy: 'x45-02', title: 'An admin marking a bank transfer paid by hand' },
+      { line: "app.get('/orders/:id/thanks', requireUser, async (req, res) => res.json(200, (await db.query('select status from orders where id = $1 and user_id = $2', [req.params.id, req.user.id])).rows[0]));", decoy: 'x45-03', title: 'A success page that only reads the order\'s state' },
+      { line: "app.post('/api/orders/:id/cancel', requireUser, async (req, res) => res.json(200, await Order.update(req.params.id, { status: 'cancelled' })));", decoy: 'x45-04', title: 'A cancel: not a step that needs a payment first' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2569,6 +2612,7 @@ export const CHECKS = [
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },
+  { check: 'flow-order', checks: ['flow-order'], plan: 'k45', make: () => buildRowsCheck({ check: 'flow-order', apps: FLOW_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
