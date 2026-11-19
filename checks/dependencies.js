@@ -27,9 +27,9 @@
 // devDependencies and optionalDependencies, except workspace:, file:,
 // link:, portal:, git and URL specs, and npm: aliases.
 
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { walk } from '../lib/env.js';
+import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { ignoredBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
@@ -82,12 +82,13 @@ function resolvedBy(file, text) {
 function memberOf(root, top, dir) {
   const rel = top ? dir.slice(top.length + 1) : dir;
   const globs = [];
+  const safe = (name) => { const p = join(root, top, name); if (!within(root, p)) throw new Error('not a regular file inside the root'); return readFileSync(p); };
   try {
-    const w = JSON.parse(decode(readFileSync(join(root, top, 'package.json')))).workspaces;
+    const w = JSON.parse(decode(safe('package.json'))).workspaces;
     globs.push(...(Array.isArray(w) ? w : Array.isArray(w?.packages) ? w.packages : []));
   } catch { /* no manifest, or not JSON: no workspaces from it */ }
   try {
-    for (const m of decode(readFileSync(join(root, top, 'pnpm-workspace.yaml'))).matchAll(/^\s*-\s*['"]?([^'"#\n]+?)['"]?\s*$/gm)) globs.push(m[1]);
+    for (const m of decode(safe('pnpm-workspace.yaml')).matchAll(/^\s*-\s*['"]?([^'"#\n]+?)['"]?\s*$/gm)) globs.push(m[1]);
   } catch { /* none */ }
   return globs.some((g) => {
     if (typeof g !== 'string' || g.startsWith('!')) return false;
@@ -114,7 +115,8 @@ export function run(root) {
     }));
   };
   const manifests = walk(root, (n) => n === 'package.json').filter(outside);
-  const exists = (f) => existsSync(join(root, f));
+  // A regular file inside the root with no symlink on the way, as walk() reads.
+  const exists = (f) => within(root, join(root, f));
   for (const file of manifests) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     const pkg = JSON.parse(text);

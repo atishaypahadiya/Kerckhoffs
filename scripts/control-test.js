@@ -664,6 +664,9 @@ for (const signup of [true, false]) {
   rmSync(join(b, 'package-lock.json'));
   writeFileSync(join(b, 'bun.lockb'), Buffer.from([0x23, 0x21, 0x2f, 0x75, 0x00, 0xff]));
   const r = scan(b, { only: ALL });
+  const l = copy(DP, 'linked-lock', { twin: 'vulnerable' });
+  symlinkSync(join(l, 'package-lock.json'), join(l, 'admin', 'package-lock.json'));
+  ok('dependencies: a lockfile reached through a symlink is not read or counted', fps(scan(l, { only: ALL })).includes('lockfile-missing|admin'), fps(scan(l, { only: ALL })).join(', '));
   ok('dependencies: a binary bun.lockb counts as a lockfile, is not compared, and says so', fps(r).join() === '' && r.kerckhoffs.checks[ALL.join('+')].notes.some((n) => n.startsWith('bun.lockb: binary')), fps(r).join(', '));
 }
 
