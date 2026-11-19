@@ -7,11 +7,12 @@ name: emulator
 on:
   push:
     branches: [main]
+    # Every change but prose runs this: no check or probe reads a .md file.
     # A release tag runs every time: path filters do not apply to tag pushes.
     tags: ['v*']
-    paths: ['checks/firebase-*.js', 'lib/firebase*.js', 'fixtures/firebase-*/**', 'fixtures/make.js', 'scripts/emulator-check.*', '.github/workflows/emulator.yml']
+    paths-ignore: ['**/*.md']
   pull_request:
-    paths: ['checks/firebase-*.js', 'lib/firebase*.js', 'fixtures/firebase-*/**', 'fixtures/make.js', 'scripts/emulator-check.*', '.github/workflows/emulator.yml']
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
 
 permissions:

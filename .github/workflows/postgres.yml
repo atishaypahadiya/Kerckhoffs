@@ -8,11 +8,12 @@ name: postgres
 on:
   push:
     branches: [main]
+    # Every change but prose runs this: no check or probe reads a .md file.
     # A release tag runs every time: path filters do not apply to tag pushes.
     tags: ['v*']
-    paths: ['checks/rls-*.js', 'lib/policy.js', 'lib/sql*.js', 'fixtures/rls-*/**', 'fixtures/make.js', 'scripts/pg-*', '.github/workflows/postgres.yml']
+    paths-ignore: ['**/*.md']
   pull_request:
-    paths: ['checks/rls-*.js', 'lib/policy.js', 'lib/sql*.js', 'fixtures/rls-*/**', 'fixtures/make.js', 'scripts/pg-*', '.github/workflows/postgres.yml']
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
 
 permissions:
