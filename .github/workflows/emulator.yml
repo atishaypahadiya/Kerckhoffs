@@ -7,6 +7,8 @@ name: emulator
 on:
   push:
     branches: [main]
+    # A release tag runs every time: path filters do not apply to tag pushes.
+    tags: ['v*']
     paths: ['checks/firebase-*.js', 'lib/firebase*.js', 'fixtures/firebase-*/**', 'fixtures/make.js', 'scripts/emulator-check.*', '.github/workflows/emulator.yml']
   pull_request:
     paths: ['checks/firebase-*.js', 'lib/firebase*.js', 'fixtures/firebase-*/**', 'fixtures/make.js', 'scripts/emulator-check.*', '.github/workflows/emulator.yml']

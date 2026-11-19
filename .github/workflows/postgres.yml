@@ -8,6 +8,8 @@ name: postgres
 on:
   push:
     branches: [main]
+    # A release tag runs every time: path filters do not apply to tag pushes.
+    tags: ['v*']
     paths: ['checks/rls-*.js', 'lib/policy.js', 'lib/sql*.js', 'fixtures/rls-*/**', 'fixtures/make.js', 'scripts/pg-*', '.github/workflows/postgres.yml']
   pull_request:
     paths: ['checks/rls-*.js', 'lib/policy.js', 'lib/sql*.js', 'fixtures/rls-*/**', 'fixtures/make.js', 'scripts/pg-*', '.github/workflows/postgres.yml']
