@@ -564,6 +564,23 @@ for (const signup of [true, false]) {
   ok('csrf: the same-origin check registered after the routes guards none of them, and they are reported', fps(scan(m, { only: [CS] })).join() === `${CS}|server.js|unguarded`, fps(scan(m, { only: [CS] })).join(', '));
 }
 
+// ---- Security headers (k20 to k26) ----
+{
+  const HS = 'security-headers';
+  const ALL = ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'];
+  const d = copy(HS, 'helmet-off', { twin: 'clean' });
+  const f = join(d, 'helmet-api', 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace('app.use(helmet());', 'app.use(helmet({ xContentTypeOptions: false }));'));
+  ok('security-headers: helmet() with nosniff turned off leaves the API without it, and it is reported', fps(scan(d, { only: ALL })).join() === 'nosniff|helmet-api|none', fps(scan(d, { only: ALL })).join(', '));
+  const y = copy(HS, 'hsts-short', { twin: 'clean' });
+  const g = join(y, 'firebase', 'firebase.json');
+  writeFileSync(g, readFileSync(g, 'utf8').replace('max-age=63072000', 'max-age=31535999'));
+  ok('security-headers: HSTS one second under a year is reported', fps(scan(y, { only: ALL })).join() === 'hsts|firebase|firebase/firebase.json:9', fps(scan(y, { only: ALL })).join(', '));
+  const n = copy(HS, 'plain-table', { twin: 'clean' });
+  writeFileSync(join(n, 'plain', 'vercel.json'), '{ "cleanUrls": true }\n');
+  ok('security-headers: a static site whose vercel.json sets no headers stays unjudged (no table to anchor a fix)', fps(scan(n, { only: ALL })).join() === '', fps(scan(n, { only: ALL })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

@@ -2708,6 +2708,158 @@ const CSRF_APPS = [{
   },
 }];
 
+// Security headers (k20 to k26, HDR-01 to HDR-07), configuration half:
+// one pair, one app per place headers are set, so each reader is
+// exercised. vercel/ (vercel.json, and a page's meta policy): k21a, k22a,
+// k23a. netlify/ (netlify.toml): k20a. pages/ (_headers): k24a. firebase/
+// (firebase.json hosting): k25a. next/ (next.config.mjs headers()): k25b.
+// api/ (an Express server): k26a, k26b. Decoys: an Express API with
+// helmet(), a static site with no header configuration (noted, not
+// judged), a per-path rule, and strong values.
+const H = (check, severity) => ({ check, severity });
+const HEADER_APPS = [{
+  dir: 'vercel',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k20-vercel', { vite: '^7.0.0' }),
+    'index.html': ['<!doctype html>', '<title>Shop</title>', '<script type="module" src="/src/main.js"></script>'],
+    'admin.html': [
+      '<!doctype html>',
+      { v: `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">`, c: `<meta http-equiv="Content-Security-Policy" content="script-src 'self'; object-src 'none'; base-uri 'none'">`, planted: 'k21a', ...H('csp-unsafe', 'warning'), title: "The admin page's own policy allows 'unsafe-inline' scripts" },
+      '<title>Admin</title>',
+      '<script type="module" src="/src/admin.js"></script>',
+    ],
+    'vercel.json': [
+      '{',
+      '  "headers": [',
+      '    {',
+      '      "source": "/(.*)",',
+      '      "headers": [',
+      { v: `        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'" },`, c: `        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },`, planted: 'k22a', ...H('frame-ancestors', 'warning'), title: 'A header policy with no frame-ancestors: any site can frame the shop' },
+      { v: '        { "key": "Strict-Transport-Security", "value": "max-age=86400" },', c: '        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },', planted: 'k23a', ...H('hsts', 'error'), title: 'HSTS for one day' },
+      '        { "key": "X-Content-Type-Options", "value": "nosniff" },',
+      '        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }',
+      '      ]',
+      '    }',
+      '  ]',
+      '}',
+    ],
+  },
+}, {
+  dir: 'netlify',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k20-netlify', { vite: '^7.0.0' }),
+    'index.html': ['<!doctype html>', '<title>Blog</title>'],
+    'netlify.toml': [
+      '[build]',
+      '  publish = "dist"',
+      '',
+      '[[headers]]',
+      { line: '  for = "/*"', planted: 'k20a', ...H('csp-missing', 'warning'), title: 'HTML served with no Content-Security-Policy in the header table' },
+      '  [headers.values]',
+      { v: '  # every page', c: `  Content-Security-Policy = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"`, fixes: 'k20a' },
+      '  X-Content-Type-Options = "nosniff"',
+      '  Referrer-Policy = "strict-origin-when-cross-origin"',
+    ],
+  },
+}, {
+  dir: 'pages',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k20-pages', { vite: '^7.0.0' }),
+    'index.html': ['<!doctype html>', '<title>Docs</title>'],
+    'public/_headers': [
+      { line: '/*', planted: 'k24a', ...H('nosniff', 'warning'), title: 'No X-Content-Type-Options in _headers' },
+      `  Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`,
+      '  Referrer-Policy: no-referrer',
+      { v: '  Permissions-Policy: camera=()', c: '  X-Content-Type-Options: nosniff', fixes: 'k24a' },
+      { line: '/assets/*', decoy: 'x20-01', title: 'A per-path rule for cached assets: not where a missing header belongs' },
+      '  Cache-Control: public, max-age=31536000, immutable',
+    ],
+  },
+}, {
+  dir: 'firebase',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k20-firebase', { firebase: '^12.0.0' }),
+    'public/index.html': ['<!doctype html>', '<title>Notes</title>'],
+    'firebase.json': [
+      '{',
+      '  "hosting": {',
+      '    "public": "public",',
+      '    "headers": [',
+      '      {',
+      { line: '        "source": "**",', planted: 'k25a', ...H('referrer-policy', 'warning'), title: 'Firebase Hosting headers with no Referrer-Policy' },
+      '        "headers": [',
+      `          { "key": "Content-Security-Policy", "value": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },`,
+      { line: '          { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },', decoy: 'x20-02', title: 'HSTS for two years' },
+      { v: '          { "key": "X-Content-Type-Options", "value": "nosniff" }', c: '          { "key": "X-Content-Type-Options", "value": "nosniff" }, { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }', fixes: 'k25a' },
+      '        ]',
+      '      }',
+      '    ]',
+      '  }',
+      '}',
+    ],
+  },
+}, {
+  dir: 'next',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k20-next', { next: '^16.0.0' }),
+    'next.config.mjs': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      'export default {',
+      '  async headers() {',
+      '    return [{',
+      "      source: '/(.*)',",
+      '      headers: [',
+      `        { key: 'Content-Security-Policy', value: "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },`,
+      "        { key: 'X-Content-Type-Options', value: 'nosniff' },",
+      { v: "        { key: 'Referrer-Policy', value: 'unsafe-url' },", c: "        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },", planted: 'k25b', ...H('referrer-policy', 'warning'), title: 'Referrer-Policy: unsafe-url sends full URLs to every other site' },
+      '      ],',
+      '    }];',
+      '  },',
+      '};',
+    ],
+  },
+}, {
+  dir: 'api',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k20-api', { express: '5.1.0' }),
+    'server.js': [
+      SERVER_HEADER,
+      "import express from 'express';",
+      '',
+      { line: 'const app = express();', planted: 'k26a', ...H('stack-headers', 'warning'), title: 'An Express app left sending X-Powered-By: Express' },
+      { v: '// Defaults kept.', c: "app.disable('x-powered-by');", fixes: 'k26a' },
+      'app.use((req, res, next) => {',
+      "  res.setHeader('X-Content-Type-Options', 'nosniff');",
+      "  res.setHeader('Referrer-Policy', 'no-referrer');",
+      { v: "  res.setHeader('Server', 'nginx/1.18.0');", c: "  res.setHeader('Cache-Control', 'no-store');", planted: 'k26b', ...H('stack-headers', 'warning'), title: 'A Server header with a version' },
+      '  next();',
+      '});',
+      "app.get('/api/health', (req, res) => res.json({ ok: true }));",
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'helmet-api',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k20-helmet', { express: '5.1.0', helmet: '8.1.0' }),
+    'server.js': [
+      SERVER_HEADER,
+      "import express from 'express';",
+      "import helmet from 'helmet';",
+      'const app = express();',
+      { line: 'app.use(helmet());', decoy: 'x20-03', title: 'helmet(): nosniff, a Referrer-Policy, HSTS for a year, and X-Powered-By off' },
+      "app.get('/api/health', (req, res) => res.json({ ok: true }));",
+      "app.listen(3001, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'plain',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k20-plain', { vite: '^7.0.0' }),
+    'index.html': [{ line: '<!doctype html>', decoy: 'x20-04', title: 'A static site with no header configuration KERCKHOFFS reads: noted, not judged (its host may set them)' }, '<title>Landing</title>'],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2733,6 +2885,7 @@ export const CHECKS = [
   { check: 'flow-order', checks: ['flow-order'], plan: 'k45', make: () => buildRowsCheck({ check: 'flow-order', apps: FLOW_APPS }) },
   { check: 'ssrf', checks: ['ssrf'], plan: 'k18', make: () => buildRowsCheck({ check: 'ssrf', apps: SSRF_APPS }) },
   { check: 'csrf', checks: ['csrf'], plan: 'k19', make: () => buildRowsCheck({ check: 'csrf', apps: CSRF_APPS }) },
+  { check: 'security-headers', checks: ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'], plan: 'k20–k26', make: () => buildRowsCheck({ check: 'security-headers', apps: HEADER_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
