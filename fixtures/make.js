@@ -3030,6 +3030,84 @@ const LIMIT_APPS = [{
   },
 }];
 
+// Injection (k31 to k35, INJ-01 to INJ-05): one pair, one app with a
+// server and client code. k31a product search interpolates q into SQL;
+// k32a the invoice export runs exec with a template; k33a reviews go in
+// with innerHTML; k34a a profile's website is an href with no scheme
+// check; k35a a discount rule from the request runs through new Function.
+// Nothing here is ever run: the fixture is read, not served. Decoys: a
+// tagged sql template, a sort column from an allow-list, placeholders
+// built for an IN list, exec with a fixed command, clearing innerHTML,
+// sanitised HTML, a fixed nav href, a path template, a checked redirect,
+// and setTimeout with a function.
+const SQL_TAG_STUB = [SERVER_HEADER, '// A tagged template that keeps values apart from the text, as postgres.js and slonik do.', "export const sql = (strings, ...values) => ({ text: strings.reduce((a, s, i) => a + '$' + i + s), values });"].join('\n') + '\n';
+const INJ = (check) => ({ check, severity: 'error' });
+const INJECTION_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k31'),
+    'server/sql.js': SQL_TAG_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import { exec, execFile } from 'node:child_process';",
+      "import { sql } from './server/sql.js';",
+      ...SERVER_IMPORTS,
+      "const SORTS = { name: 'name', price: 'price' };",
+      { v: '// Discounts: rules come with the request.', c: 'const DISCOUNTS = { tenoff: (total) => total * 0.9, fiveoff: (total) => Math.max(0, total - 5) };', fixes: 'k35a' },
+      '',
+      "app.get('/api/products/search', async (req, res) => {",
+      "  const q = String(req.query.q ?? '');",
+      { v: "  const r = await db.query(`select id, name from products where name ilike '%${q}%'`);", c: "  const r = await db.query(\"select id, name from products where name ilike '%' || $1 || '%'\", [q]);", planted: 'k31a', ...INJ('sql-concat'), title: "Product search builds where name ilike '%${q}%' as a string" },
+      '  res.json(200, r.rows);',
+      '});',
+      { line: "app.get('/api/orders/:id', requireUser, async (req, res) => res.json(200, (await db.query(sql`select * from orders where id = ${req.params.id} and user_id = ${req.user.id}`)).rows));", decoy: 'x31-01', title: 'A tagged sql template: values are kept apart' },
+      { line: "app.get('/api/products', async (req, res) => res.json(200, (await db.query(`select id, name, price from products order by ${SORTS[req.query.sort] ?? 'name'}`)).rows));", decoy: 'x31-02', title: 'A sort column from an allow-list' },
+      { line: "app.post('/api/orders/batch', requireUser, async (req, res) => { const ids = req.body.ids.map(Number); const r = await db.query(`select * from orders where user_id = $1 and id = any(array[${ids.map((_, i) => '$' + (i + 2)).join(', ')}])`, [req.user.id, ...ids]); res.json(200, r.rows); });", decoy: 'x31-03', title: 'Placeholders built for a list of ids' },
+      '',
+      "app.post('/api/invoices/:id/export', requireUser, async (req, res) => {",
+      '  const name = `invoice-${req.params.id}`;',
+      { v: '  exec(`zip -j exports/${name}.zip invoices/${name}.pdf`, () => res.json(202, { ok: true }));', c: "  execFile('zip', ['-j', `exports/${name}.zip`, `invoices/${name}.pdf`], () => res.json(202, { ok: true }));", planted: 'k32a', ...INJ('shell-exec'), title: 'The invoice export runs exec(`zip ... ${name}`)' },
+      '});',
+      { line: "app.get('/api/version', async (req, res) => exec('git rev-parse HEAD', (e, out) => res.json(200, { version: String(out).trim() })));", decoy: 'x32-01', title: 'exec with a fixed command' },
+      '',
+      "app.post('/api/cart/discount', requireUser, async (req, res) => {",
+      { v: "  const rule = new Function('total', `return ${req.body.rule}`);", c: '  const rule = DISCOUNTS[req.body.rule] ?? ((total) => total);', planted: 'k35a', ...INJ('dynamic-eval'), title: 'A discount rule from the request is evaluated with new Function' },
+      '  res.json(200, { total: rule(Number(req.body.total)) });',
+      '});',
+      { line: "setTimeout(() => console.log('warm'), 100);", decoy: 'x35-01', title: 'setTimeout with a function' },
+      { line: "app.get('/api/login/done', async (req, res) => { const next = String(req.query.next ?? '/'); res.redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/'); });", decoy: 'x34-02', title: 'A redirect checked to stay on the site' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'src/reviews.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      'export function renderReviews(list, reviews) {',
+      { line: "  list.innerHTML = '';", decoy: 'x33-01', title: 'Clearing a list' },
+      '  for (const review of reviews) {',
+      { v: '    list.innerHTML += `<li>${review.text}</li>`;', c: "    const li = document.createElement('li'); li.textContent = review.text; list.append(li);", planted: 'k33a', ...INJ('html-sink'), title: 'Product reviews are inserted with innerHTML' },
+      '  }',
+      '}',
+    ],
+    'src/Profile.jsx': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "import DOMPurify from 'dompurify';",
+      { v: '// Links are rendered as given.', c: "const safeUrl = (u) => { try { return ['https:', 'http:'].includes(new URL(u).protocol) ? u : undefined; } catch { return undefined; } };", fixes: 'k34a' },
+      "const NAV = [{ href: '/', label: 'Home' }, { href: '/shop', label: 'Shop' }];",
+      'export function Profile({ profile }) {',
+      '  return (',
+      '    <section>',
+      { line: '      <nav>{NAV.map((item) => <a key={item.href} href={item.href}>{item.label}</a>)}</nav>', decoy: 'x34-01', title: 'Nav links from a fixed list' },
+      '      <h1>{profile.name}</h1>',
+      { v: '      <a href={profile.website}>Website</a>', c: '      <a href={safeUrl(profile.website)}>Website</a>', planted: 'k34a', ...INJ('unsafe-url-scheme'), title: "A profile's website is an href with no scheme check" },
+      { line: '      <a href={`/users/${profile.id}/orders`}>Orders</a>', decoy: 'x34-03', title: 'A path template on this site' },
+      { line: '      <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(profile.bio) }} />', decoy: 'x33-02', title: 'HTML passed through DOMPurify' },
+      '    </section>',
+      '  );',
+      '}',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -3057,6 +3135,7 @@ export const CHECKS = [
   { check: 'csrf', checks: ['csrf'], plan: 'k19', make: () => buildRowsCheck({ check: 'csrf', apps: CSRF_APPS }) },
   { check: 'security-headers', checks: ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'], plan: 'k20–k26', make: () => buildRowsCheck({ check: 'security-headers', apps: HEADER_APPS }) },
   { check: 'rate-limits', checks: ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'], plan: 'k28–k30, k46', make: () => buildRowsCheck({ check: 'rate-limits', apps: LIMIT_APPS }) },
+  { check: 'injection', checks: ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'], plan: 'k31–k35', make: () => buildRowsCheck({ check: 'injection', apps: INJECTION_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 

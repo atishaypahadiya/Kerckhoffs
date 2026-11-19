@@ -620,6 +620,32 @@ for (const signup of [true, false]) {
   ok('rate-limits: the Supabase auth sign-in is noted as limited by the service', v.kerckhoffs.checks[LIM.join('+')].notes.some((n) => n.includes('POST /api/auth/login') && n.includes('managed auth service')), JSON.stringify(v.kerckhoffs.checks[LIM.join('+')].notes));
 }
 
+// ---- Injection (k31 to k35) ----
+{
+  const IJ = 'injection';
+  const ALL = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'];
+  const variant = (name, file, from, to) => {
+    const d = copy(IJ, name, { twin: 'clean' });
+    const f = join(d, file);
+    const before = readFileSync(f, 'utf8');
+    if (!before.includes(from)) throw new Error(`control ${name}: ${from} not in ${file}`);
+    writeFileSync(f, before.replace(from, to));
+    return fps(scan(d, { only: ALL })).join();
+  };
+  let got = variant('plus', 'server.js', `db.query("select id, name from products where name ilike '%' || $1 || '%'", [q])`, `db.query("select id, name from products where name ilike '%" + q + "%'")`);
+  ok('injection: SQL joined with + is reported', got === 'sql-concat|server.js|1', got);
+  got = variant('shell-true', 'server.js', "execFile('zip', ['-j', `exports/${name}.zip`, `invoices/${name}.pdf`], ", "execFile(`zip -j exports/${name}.zip invoices/${name}.pdf`, [], { shell: true }, ");
+  ok('injection: execFile with shell: true and a built command is reported', got === 'shell-exec|server.js|1', got);
+  got = variant('redirect', 'server.js', "res.redirect(next.startsWith('/') && !next.startsWith('//') ? next : '/');", 'res.redirect(next);');
+  ok('injection: a redirect to the request\'s next with no check is reported', got === 'unsafe-url-scheme|server.js|1', got);
+  got = variant('timer', 'server.js', "setTimeout(() => console.log('warm'), 100);", "app.post('/api/later', async (req, res) => { setTimeout(`notify(${req.body.id})`, 100); res.json(202, {}); });");
+  ok('injection: setTimeout given a built string is reported', got === 'dynamic-eval|server.js|1', got);
+  got = variant('vhtml', 'src/reviews.js', "list.innerHTML = '';", "list.insertAdjacentHTML('beforeend', reviews.map((r) => r.text).join(''));");
+  ok('injection: insertAdjacentHTML with built markup is reported', got === 'html-sink|src/reviews.js|1', got);
+  got = variant('ident', 'server.js', "order by ${SORTS[req.query.sort] ?? 'name'}", 'order by ${req.query.sort}');
+  ok('injection: a sort column straight from the query string is reported', got === 'sql-concat|server.js|1', got);
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

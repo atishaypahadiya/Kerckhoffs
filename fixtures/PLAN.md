@@ -170,11 +170,11 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k28 | `auth-rate-limit` | LIM-01 | S, L | **Static half built** (one pair, `rate-limits/`, for k28–k30 and k46; the local burst waits on [the decisions](../docs/decisions.md) D1). k28a: `POST /api/signup` has no limit. A POST to a sign-in, sign-up, reset, one-time-code or token path is limited by a limiter in its middleware (or app.use before it), or a `.consume`/`.limit` call in the handler; a route calling Supabase auth is noted, not reported. | Limited per address and per email. |
 | k29 | `limiter-unmounted` | LIM-02 | S, L | **Static half built** (one pair, `rate-limits/`, for k28–k30 and k46). k29a: a login limiter is defined in `login/server.js` and never applied to `POST /api/login`; the finding names the project's open authentication routes, which are not reported again under k28. | Applied to the route. |
 | k30 | `limiter-spoofable-key` | LIM-03 | S, L | **Static half built** (one pair, `rate-limits/`, for k28–k30 and k46). k30a: the password-reset limiter keys on `X-Forwarded-For`, read into a name and passed to `consume`. A keyGenerator reading such a header is reported too. | Keys on the socket address and the account. |
-| k31 | `sql-concat` | INJ-01 | S | Product search builds `where name ilike '%${q}%'` as a string. | A parameter. |
-| k32 | `shell-exec` | INJ-02 | S | The invoice export runs `exec(\`zip ... ${name}\`)`. | `execFile` with an argument array. |
-| k33 | `html-sink` | INJ-03 | S | Product reviews are inserted with `innerHTML`. | `textContent`. |
-| k34 | `unsafe-url-scheme` | INJ-04 | S | A profile's website is rendered as `href` without a scheme check, so `javascript:` runs. | `https:` and `http:` only. |
-| k35 | `dynamic-eval` | INJ-05 | S | A discount rule from the request is evaluated with `new Function`. | Rules are a fixed table. |
+| k31 | `sql-concat` | INJ-01 | S | **Built** (one pair, `injection/`, for k31–k35). k31a: product search builds `where name ilike '%${q}%'` as a string. A hole is accepted only when it can be nothing but a value the code fixed: a literal, a constant, an allow-list lookup, placeholders being built. | A parameter. |
+| k32 | `shell-exec` | INJ-02 | S | **Built** (one pair, `injection/`, for k31–k35). k32a: the invoice export runs `exec(\`zip ... ${name}\`)`; spawn and execFile with `shell: true` too. | `execFile` with an argument array. |
+| k33 | `html-sink` | INJ-03 | S | **Built** (one pair, `injection/`, for k31–k35). k33a: product reviews are inserted with `innerHTML`. Also insertAdjacentHTML, document.write, dangerouslySetInnerHTML, v-html and `{@html}`, unless the value is a literal or passes a sanitiser. | `textContent`. |
+| k34 | `unsafe-url-scheme` | INJ-04 | S | **Built** (one pair, `injection/`, for k31–k35). k34a: a profile's website is rendered as `href` without a scheme check, so `javascript:` runs. Judged for values named for a user's URL (website, url, link, redirect, next...); a redirect to a request value with no same-site check is reported too. | `https:` and `http:` only. |
+| k35 | `dynamic-eval` | INJ-05 | S | **Built** (one pair, `injection/`, for k31–k35). k35a: a discount rule from the request is evaluated with `new Function`. Also eval, string timers and vm. | Rules are a fixed table. |
 | k36 | `known-vuln-dependency` | DEP-01 | S | The lockfile pins `lodash` 4.17.20, which has published advisories, among them GHSA-35jh-r3h4-6jhm (CVE-2021-23337). | No third-party dependencies. |
 | k37 | `missing-package` | DEP-02 | S | The manifest names `@atishaypahadiya/kerckhoffs-fixture-missing-package`, under the owner's own npm scope. Nothing is ever published under that name; the fixture is analysed statically only, never installed. | Not present. |
 | k38 | `cors-origin` | HDR-08, HDR-09 | C, L | `/api/*` reflects any `Origin` with `Access-Control-Allow-Credentials: true`. | An exact-match allow-list of the fixture's own origin, with `Vary: Origin`. |
@@ -260,6 +260,8 @@ For k20–k26, 4 decoys are in both twins (`security-headers/defects.json`): a p
 For k27, 4 decoys are in both twins (`cookie-flags/defects.json`): `Secure` from an expression; a double-submit CSRF cookie without `HttpOnly`; a cookie being cleared; and iron-session with its defaults and a prefixed name.
 
 For k28–k30 and k46, 5 decoys are in both twins (`rate-limits/defects.json`): sign-out; a sign-in through Supabase auth, which the service limits; an admin-only announcement; an OTP limiter keyed on the socket address; and a forwarded-for header that is logged, not used as a key.
+
+For k31–k35, 10 decoys are in both twins (`injection/defects.json`): a tagged `sql` template; a sort column from an allow-list; placeholders built for a list of ids; `exec` with a fixed command; clearing a list's `innerHTML`; HTML passed through DOMPurify; nav links from a fixed list; a path template on the site; a redirect checked to stay on the site; and `setTimeout` with a function.
 
 ## Tests that will read this
 
