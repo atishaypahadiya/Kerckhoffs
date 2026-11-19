@@ -670,6 +670,27 @@ for (const signup of [true, false]) {
   ok('dependencies: a binary bun.lockb counts as a lockfile, is not compared, and says so', fps(r).join() === '' && r.kerckhoffs.checks[ALL.join('+')].notes.some((n) => n.startsWith('bun.lockb: binary')), fps(r).join(', '));
 }
 
+// ---- cors-origin (k38) ----
+{
+  const CO = 'cors-origin';
+  const variant = (name, file, from, to) => {
+    const d = copy(CO, name, { twin: 'clean' });
+    const f = join(d, file);
+    const before = readFileSync(f, 'utf8');
+    if (!before.includes(from)) throw new Error(`control ${name}: ${from} not in ${file}`);
+    writeFileSync(f, before.replace(from, to));
+    return fps(scan(d, { only: [CO] })).join();
+  };
+  let got = variant('no-vary', 'server.js', " res.setHeader('Vary', 'Origin');", '');
+  ok('cors-origin: an allow-listed Origin sent without Vary: Origin is reported', got === `${CO}|server.js|1`, got);
+  got = variant('prefix', 'server.js', 'ALLOWED_ORIGINS.has(origin)', "origin?.startsWith('http://127.0.0.1')");
+  ok('cors-origin: an Origin matched by prefix is reported', got === `${CO}|server.js|1`, got);
+  got = variant('fn-any', 'partner/server.js', 'cb(null, !origin || PARTNERS.includes(origin))', 'cb(null, true)');
+  ok('cors-origin: an origin function that answers true for any origin is reported', got === `${CO}|partner/server.js|1`, got);
+  got = variant('null', 'api/server.js', "origin: ['http://127.0.0.1:3000']", "origin: ['http://127.0.0.1:3000', 'null']");
+  ok("cors-origin: 'null' in the origin list is reported", got === `${CO}|api/server.js|1`, got);
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

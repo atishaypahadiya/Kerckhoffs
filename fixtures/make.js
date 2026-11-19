@@ -3183,6 +3183,89 @@ const DEPENDENCY_APPS = [{
   },
 }];
 
+// cors-origin (k38, HDR-08, HDR-09), static and configuration half. Root:
+// /api/* reflects any Origin with credentials (k38a); the clean twin
+// checks it against an exact list and sends Vary: Origin. api/: the cors
+// package with origin: true and credentials (k38b). partner/: an origin
+// function that tests endsWith('shop.example') (k38c). edge/: vercel.json
+// sends '*' with credentials on /api (k38d). Decoys: an anchored pattern,
+// a public feed with cors() defaults, '*' without credentials on public
+// assets, and the Origin logged, not echoed.
+const C = { check: 'cors-origin', severity: 'error' };
+const CORS_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k38'),
+    'server.js': [
+      SERVER_HEADER,
+      ...SERVER_IMPORTS,
+      "const ALLOWED_ORIGINS = new Set(['http://127.0.0.1:3000']);",
+      "app.use('/api', async (req, res, next) => {",
+      "  const origin = req.headers.origin;",
+      { line: "  if (origin) console.log('cross-origin request from', origin);", decoy: 'x38-04', title: 'The Origin logged, not echoed' },
+      { v: "  res.setHeader('Access-Control-Allow-Origin', origin ?? '*');", c: "  if (ALLOWED_ORIGINS.has(origin)) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); }", planted: 'k38a', ...C, title: '/api/* reflects any Origin with Access-Control-Allow-Credentials: true' },
+      "  res.setHeader('Access-Control-Allow-Credentials', 'true');",
+      '  await next();',
+      '});',
+      "app.get('/api/account', requireUser, async (req, res) => res.json(200, { id: req.user.id }));",
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'api',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k38-api', { express: '5.1.0', cors: '2.8.5' }),
+    'server.js': [
+      SERVER_HEADER,
+      "import express from 'express';",
+      "import cors from 'cors';",
+      'const app = express();',
+      "app.disable('x-powered-by');",
+      { v: 'app.use(cors({ origin: true, credentials: true }));', c: "app.use(cors({ origin: ['http://127.0.0.1:3000'], credentials: true }));", planted: 'k38b', ...C, title: 'cors() reflects every origin, with credentials' },
+      { line: "app.use('/partners', cors({ origin: /^https:\\/\\/([a-z0-9-]+\\.)?shop\\.example$/, credentials: true }));", decoy: 'x38-01', title: 'A pattern anchored at both ends' },
+      "app.listen(3001, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'partner',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k38-partner', { express: '5.1.0', cors: '2.8.5' }),
+    'server.js': [
+      SERVER_HEADER,
+      "import express from 'express';",
+      "import cors from 'cors';",
+      'const app = express();',
+      "app.disable('x-powered-by');",
+      "const PARTNERS = ['https://shop.example', 'https://admin.shop.example'];",
+      { v: "app.use(cors({ origin: (origin, cb) => cb(null, !origin || origin.endsWith('shop.example')), credentials: true }));", c: 'app.use(cors({ origin: (origin, cb) => cb(null, !origin || PARTNERS.includes(origin)), credentials: true }));', planted: 'k38c', ...C, title: "An origin function that accepts anything ending in shop.example" },
+      { line: "app.use('/feed', cors());", decoy: 'x38-02', title: 'A public feed with cors() defaults: * and no credentials' },
+      "app.listen(3002, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'edge',
+  files: {
+    'package.fixture.json': manifest('kerckhoffs-fixture-k38-edge', { vite: '^7.0.0' }),
+    'vercel.json': [
+      '{',
+      '  "headers": [',
+      '    {',
+      '      "source": "/api/(.*)",',
+      '      "headers": [',
+      { v: '        { "key": "Access-Control-Allow-Origin", "value": "*" },', c: '        { "key": "Access-Control-Allow-Origin", "value": "http://127.0.0.1:3000" },', planted: 'k38d', ...C, title: "vercel.json sends '*' with credentials on /api" },
+      '        { "key": "Access-Control-Allow-Credentials", "value": "true" }',
+      '      ]',
+      '    },',
+      '    {',
+      '      "source": "/assets/(.*)",',
+      { line: '      "headers": [{ "key": "Access-Control-Allow-Origin", "value": "*" }]', decoy: 'x38-03', title: "'*' without credentials on public assets" },
+      '    }',
+      '  ]',
+      '}',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -3212,6 +3295,7 @@ export const CHECKS = [
   { check: 'rate-limits', checks: ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'], plan: 'k28–k30, k46', make: () => buildRowsCheck({ check: 'rate-limits', apps: LIMIT_APPS }) },
   { check: 'injection', checks: ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'], plan: 'k31–k35', make: () => buildRowsCheck({ check: 'injection', apps: INJECTION_APPS }) },
   { check: 'dependencies', checks: ['missing-package', 'lockfile-missing', 'sri-missing'], plan: 'k37, k48, k49', make: () => buildRowsCheck({ check: 'dependencies', apps: DEPENDENCY_APPS }) },
+  { check: 'cors-origin', checks: ['cors-origin'], plan: 'k38', make: () => buildRowsCheck({ check: 'cors-origin', apps: CORS_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 
