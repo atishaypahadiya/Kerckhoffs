@@ -3266,6 +3266,81 @@ const CORS_APPS = [{
   },
 }];
 
+// Errors and logs (k39, k40, k47; ERR-01 to ERR-03): one pair. Root: the
+// error middleware returns err.stack for malformed JSON (k39a), an order
+// lookup returns the SQL error's message (k39b), and the request logger
+// writes the Authorization header (k47a). web/: the start script sets
+// NODE_ENV=development (k40a) and Vite writes production source maps
+// (k40b). Decoys: validation issues returned for bad input, a fixed 404,
+// the user id logged, a header only tested, errorhandler() mounted for
+// development only, a dev script running vite, and a Dockerfile that sets
+// production.
+const E = (check) => ({ check, severity: 'warning' });
+const ERROR_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k39'),
+    'server.js': [
+      SERVER_HEADER,
+      "import { randomUUID } from 'node:crypto';",
+      "import errorhandler from 'errorhandler';",
+      ...SERVER_IMPORTS,
+      { v: '// Logs as they come.', c: "const mask = (v) => (v ? '[present]' : '-');", fixes: 'k47a' },
+      'app.use(async (req, res, next) => {',
+      { v: '  console.log(req.method, req.url, req.headers.authorization);', c: '  console.log(req.method, req.url, mask(req.headers.authorization));', planted: 'k47a', ...E('secret-in-log'), title: 'A request logger that writes the Authorization header' },
+      { line: "  console.log('auth', req.headers.authorization ? 'bearer' : 'none');", decoy: 'x47-02', title: 'The header only tested' },
+      '  await next();',
+      '});',
+      { line: "if (process.env.NODE_ENV === 'development') app.use(errorhandler());", decoy: 'x40-03', title: 'errorhandler() for development only' },
+      '',
+      "app.get('/api/orders/:id', requireUser, async (req, res) => {",
+      "  try { const r = await db.query('select * from orders where id = $1 and user_id = $2', [req.params.id, req.user.id]); if (!r.rows.length) return res.json(404, { error: 'Not found' }); res.json(200, r.rows[0]); }",
+      { v: '  catch (e) { res.json(500, { error: e.message }); }', c: "  catch (e) { const ref = randomUUID(); console.error(ref, e); res.json(500, { error: 'Something went wrong', ref }); }", planted: 'k39b', ...E('error-detail'), title: 'An unknown order returns the SQL error text' },
+      '});',
+      "app.post('/api/orders', requireUser, async (req, res) => {",
+      { line: "  try { await db.query('insert into orders (user_id, total) values ($1, $2)', [req.user.id, Number(req.body.total)]); console.log('order by', req.user.id); res.json(201, {}); }", decoy: 'x47-01', title: 'The user id logged' },
+      { line: "  catch (e) { res.json(400, { error: 'Invalid input', issues: e.issues }); }", decoy: 'x39-01', title: 'Validation issues returned for bad input' },
+      '});',
+      '',
+      'app.use((err, req, res, next) => {',
+      { v: "  res.json(400, { error: 'Malformed JSON', stack: err.stack });", c: "  const ref = randomUUID(); console.error(ref, err); res.json(err.status === 400 ? 400 : 500, { error: err.status === 400 ? 'Malformed JSON' : 'Something went wrong', ref });", planted: 'k39a', ...E('error-detail'), title: 'Malformed JSON returns err.stack' },
+      '});',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  dir: 'web',
+  files: {
+    'package.fixture.json': [
+      '{',
+      '  "name": "kerckhoffs-fixture-k40-web",',
+      '  "version": "0.0.0",',
+      '  "private": true,',
+      '  "description": "KERCKHOFFS fixture. Never installed, never published.",',
+      '  "scripts": {',
+      { line: '    "dev": "vite",', decoy: 'x40-01', title: 'A dev script running the Vite dev server' },
+      { v: '    "start": "NODE_ENV=development node server.js",', c: '    "start": "NODE_ENV=production node server.js",', planted: 'k40a', ...E('debug-mode'), title: 'The start script sets NODE_ENV=development' },
+      '    "build": "vite build"',
+      '  },',
+      '  "devDependencies": { "vite": "^7.0.0" }',
+      '}',
+    ],
+    'vite.config.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      'export default {',
+      { v: '  build: { sourcemap: true },', c: '  build: { sourcemap: false },', planted: 'k40b', ...E('debug-mode'), title: 'Production source maps written and served' },
+      '};',
+    ],
+    'Dockerfile': [
+      'FROM node:22-slim',
+      'WORKDIR /app',
+      'COPY . .',
+      { line: 'ENV NODE_ENV=production', decoy: 'x40-02', title: 'A Dockerfile that sets production' },
+      'CMD ["node", "server.js"]',
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -3296,6 +3371,7 @@ export const CHECKS = [
   { check: 'injection', checks: ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'], plan: 'k31–k35', make: () => buildRowsCheck({ check: 'injection', apps: INJECTION_APPS }) },
   { check: 'dependencies', checks: ['missing-package', 'lockfile-missing', 'sri-missing'], plan: 'k37, k48, k49', make: () => buildRowsCheck({ check: 'dependencies', apps: DEPENDENCY_APPS }) },
   { check: 'cors-origin', checks: ['cors-origin'], plan: 'k38', make: () => buildRowsCheck({ check: 'cors-origin', apps: CORS_APPS }) },
+  { check: 'errors-and-logs', checks: ['error-detail', 'debug-mode', 'secret-in-log'], plan: 'k39, k40, k47', make: () => buildRowsCheck({ check: 'errors-and-logs', apps: ERROR_APPS }) },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];
 

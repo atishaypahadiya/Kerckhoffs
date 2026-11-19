@@ -6,7 +6,7 @@
 // Usage: node scripts/control-test.js      exit 0 only when every control
 //        behaves as expected (runs scripts/fixture-test.js first)
 
-import { readFileSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync, symlinkSync, chmodSync, appendFileSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, cpSync, rmSync, unlinkSync, mkdirSync, copyFileSync, readdirSync, renameSync, symlinkSync, chmodSync, appendFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -689,6 +689,28 @@ for (const signup of [true, false]) {
   ok('cors-origin: an origin function that answers true for any origin is reported', got === `${CO}|partner/server.js|1`, got);
   got = variant('null', 'api/server.js', "origin: ['http://127.0.0.1:3000']", "origin: ['http://127.0.0.1:3000', 'null']");
   ok("cors-origin: 'null' in the origin list is reported", got === `${CO}|api/server.js|1`, got);
+}
+
+// ---- Errors and logs (k39, k40, k47) ----
+{
+  const EL = 'errors-and-logs';
+  const ALL = ['error-detail', 'debug-mode', 'secret-in-log'];
+  const variant = (name, file, from, to) => {
+    const d = copy(EL, name, { twin: 'clean' });
+    const f = join(d, file);
+    const before = existsSync(f) ? readFileSync(f, 'utf8') : '';
+    if (from && !before.includes(from)) throw new Error(`control ${name}: ${from} not in ${file}`);
+    writeFileSync(f, from ? before.replace(from, to) : to);
+    return fps(scan(d, { only: ALL })).join();
+  };
+  let got = variant('errorhandler', 'server.js', "if (process.env.NODE_ENV === 'development') app.use(errorhandler());", 'app.use(errorhandler());');
+  ok('errors-and-logs: errorhandler() mounted for every environment is reported', got === 'debug-mode|server.js|1', got);
+  got = variant('string-err', 'server.js', "res.json(500, { error: 'Something went wrong', ref })", 'res.json(500, { error: String(e), ref })');
+  ok('errors-and-logs: a caught error turned into text and sent is reported', got === 'error-detail|server.js|1', got);
+  got = variant('password', 'server.js', "console.log('order by', req.user.id);", "logger.info({ user: req.user.id, password: req.body.password });");
+  ok('errors-and-logs: a password from the body written to the log is reported', got === 'secret-in-log|server.js|1', got);
+  got = variant('procfile', 'web/Procfile', null, 'web: npm run dev\n');
+  ok('errors-and-logs: a Procfile web process running the dev script is reported', got === 'debug-mode|web/Procfile|1', got);
 }
 
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
