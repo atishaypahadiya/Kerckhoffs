@@ -382,12 +382,16 @@ for (const signup of [true, false]) {
   ok('can\'t verify: on an owner bucket the condition is info; on a server bucket, a warning', r.status === 'complete' && at('avatars')?.severity === 'info' && at('exports')?.severity === 'warning' && at('avatars').kerckhoffs.bucket === 'avatars', `avatars ${at('avatars')?.severity}, exports ${at('exports')?.severity}`);
 }
 {
-  // public-key-open-table joins a key only with what is shown open: a
-  // condition that cannot be evaluated is rls-permissive's to report.
+  // public-key-open-table mirrors rls-permissive: a key joined with a
+  // condition that cannot be evaluated is can't verify, never an error: a
+  // warning on a public-read table's writes (server-only), info on an owner
+  // table; the fingerprint an error would have.
   const d = copy('public-key-open-table', 'unverified-key', { tracked: true, twin: 'clean' });
-  writeFileSync(join(d, 'supabase/migrations/20260302000000_editors.sql'), 'create policy "products: editors add" on public.products for insert to authenticated with check (public.is_editor());\n');
+  writeFileSync(join(d, 'supabase/migrations/20260302000000_editors.sql'), 'create policy "products: editors add" on public.products for insert to authenticated with check (public.is_editor());\ncreate policy "orders: support reads" on public.orders for select to authenticated using (public.is_support());\n');
   const r = scan(d, { only: ['public-key-open-table', RP] });
-  ok('can\'t verify: public-key-open-table does not join a key with a table it cannot show open; rls-permissive warns (a public-read table\'s writes)', !fps(r).includes('public-key-open-table|supabase|public.products') && r.findings.some((x) => x.fingerprint === `${RP}|supabase|public.products|insert` && x.severity === 'warning'), fps(r).filter((x) => x.includes('products')).join(', '));
+  const k = (tbl) => r.findings.find((x) => x.fingerprint === `public-key-open-table|supabase|${tbl}`);
+  ok('can\'t verify: the key joined with a public-read table\'s writes under such a condition is a warning, the brief or the policy wrong; rls-permissive warns too', k('public.products')?.severity === 'warning' && /either the brief or the policy is wrong/.test(k('public.products').message) && k('public.products').kerckhoffs.fix?.kind === 'guided' && r.findings.some((x) => x.fingerprint === `${RP}|supabase|public.products|insert` && x.severity === 'warning'), `${k('public.products')?.severity}: ${k('public.products')?.message?.slice(0, 160)}`);
+  ok('can\'t verify: the key joined with an owner table under such a condition is info, and the run is complete', r.status === 'complete' && k('public.orders')?.severity === 'info' && /^Can't verify: /.test(k('public.orders').message) && !!k('public.orders').kerckhoffs.unverified, `${r.status}, ${k('public.orders')?.severity}`);
 }
 
 // ---- firebase-open-rules and firebase-rules-permissive (k04) ----

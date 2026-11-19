@@ -82,6 +82,7 @@ export function run(root) {
       if (!can.length) return;
       const entry = brief?.tables?.[id] ?? null;
       const hits = [];
+      const vague = [];
       if (!t.rls.on) {
         if (!t.opened) return;
         for (const cmd of COMMANDS) {
@@ -90,30 +91,88 @@ export function run(root) {
         }
       } else {
         for (const cmd of COMMANDS) {
-          const by = [];
-          const policies = [];
-          let why = null;
+          // Evaluated hits, and those whose condition cannot be evaluated
+          // (can't verify), kept apart.
+          const firm = { by: [], policies: [], why: null };
+          const unsure = { by: [], policies: [], why: null, cond: null, server: false };
           for (const role of can) {
             if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
             const v = verdict(t, halfFor(entry, cmd === 'select'), role, cmd, ctx);
             if (v.gap) gaps.push(v.gap);
-            // A condition that cannot be evaluated does not show the table
-            // open to the key: rls-permissive reports it as can't verify.
-            if (!v.hit || v.hit.unverified) continue;
-            by.push(role);
-            why ??= v.hit.why;
-            for (const x of v.hit.policies) if (!policies.includes(x)) policies.push(x);
+            if (!v.hit) continue;
+            const into = v.hit.unverified ? unsure : firm;
+            into.by.push(role);
+            into.why ??= v.hit.why;
+            for (const x of v.hit.policies) if (!into.policies.includes(x)) into.policies.push(x);
+            if (v.hit.unverified) { unsure.cond ??= v.hit.cond; unsure.server ||= v.hit.unverified === 'server'; }
           }
-          if (by.length) hits.push({ cmd, roles: by, policies, why });
+          if (firm.by.length) hits.push({ cmd, roles: firm.by, policies: firm.policies, why: firm.why });
+          if (unsure.by.length) vague.push({ cmd, roles: unsure.by, policies: unsure.policies, why: unsure.why, cond: unsure.cond, server: unsure.server });
         }
       }
-      if (!hits.length) return;
+      if (!hits.length && !vague.length) return;
       open++;
-      findings.push(combined({ p, dir, t, id, entry, brief, key, place: { file, line, column }, hits }, forbidden));
+      // Shown open: an error. Else can't verify, as rls-permissive reports
+      // it: a warning where the brief says no client may, info elsewhere;
+      // the same fingerprint either way.
+      findings.push(hits.length
+        ? combined({ p, dir, t, id, entry, brief, key, place: { file, line, column }, hits }, forbidden)
+        : unverifiedJoin({ dir, t, id, entry, key, place: { file, line, column }, hits: vague }, forbidden));
     });
     joined.push({ supabase: dir, key: `${key.issuer} ${key.kind}`, in: file, roles, open });
   });
   return { findings, run: { joined, notes }, incomplete: gaps };
+}
+
+const keyName = (key) => (key.kind === 'anon JWT' ? 'Supabase anon key (a JWT with role anon)' : `Supabase ${key.kind}`);
+
+// A key joined with a table whose policy admits clients under a condition
+// KERCKHOFFS cannot evaluate: can't verify, never an error, and a guided
+// fix; nothing shows the table open, only that it was not checked.
+function unverifiedJoin({ dir, t, id, entry, key, place, hits }, forbidden) {
+  const roles = [...new Set(hits.flatMap((h) => h.roles))];
+  const commands = hits.map((h) => h.cmd);
+  const policies = [...new Set(hits.flatMap((h) => h.policies))];
+  const server = hits.some((h) => h.server);
+  const who = roles.includes('anon') ? 'anyone who loads the site' : 'anyone who loads the site and signs up';
+  const cond = hits.find((h) => h.cond)?.cond ?? '';
+  const quoted = cond.length > 120 ? `${cond.slice(0, 117)}...` : cond;
+  const by = `policy ${policies.map((x) => `"${x.name}"`).join(', ')}`;
+  const message = server
+    ? `The ${keyName(key)} is in client-served ${place.file} at line ${place.line}, column ${place.column}, and ${id} is declared ${accessLabel(entry)}, yet ${by} admits clients (${commands.map((c) => ACTION[c]).join(', ')}) when ${quoted}; KERCKHOFFS can't evaluate the condition; either the brief or the policy is wrong. If ${who} can pass it, the key is all they need.`
+    : `Can't verify: the ${keyName(key)} is in client-served ${place.file} at line ${place.line}, column ${place.column}, and ${by} on ${id} lets clients ${commands.map((c) => ACTION[c]).join(', ')} when ${quoted}, which KERCKHOFFS can't evaluate against the brief (${accessLabel(entry)}): ${hits[0].why}. Check it by hand.`;
+  return finding({
+    specialist: 'kerckhoffs',
+    check: CHECK,
+    severity: server ? 'warning' : 'info',
+    fingerprint: fingerprint(CHECK, dir, id),
+    message,
+    floor: 'security',
+    detection: ['static'],
+    rules: ['SEC-03', 'AUZ-06'],
+    where: { locations: [place, ...policies.map((x) => ({ file: x.at.file, line: x.at.line }))], resources: [{ kind: 'table', name: id }] },
+    extension: checked({
+      strength: 'MUST',
+      cwe: ['CWE-639', 'CWE-863'],
+      top10: ['A01:2025'],
+      supabase: dir,
+      table: id,
+      access: accessFor(entry, commands.some((c) => c !== 'select')),
+      ...declaredHalves(entry),
+      roles,
+      commands,
+      policies: policies.map((x) => x.name),
+      publicKey: { issuer: key.issuer, kind: key.kind, ...(key.role ? { role: key.role } : {}) },
+      unverified: hits[0].why,
+      fix: {
+        kind: 'guided',
+        locations: policies.map((x) => ({ file: x.at.file, line: x.at.line })),
+        note: server
+          ? 'The brief says no client may do this. If so, drop the policy and do it on the server with the secret key; if clients should, change the brief and declare who. The key can stay public.'
+          : 'Check by hand that the condition admits only what the brief declares, or rewrite it in a shape the brief can be compared with. The key can stay public.',
+      },
+    }, id),
+  }, { forbidden });
 }
 
 function combined({ p, dir, t, id, entry, brief, key, place, hits }, forbidden) {
