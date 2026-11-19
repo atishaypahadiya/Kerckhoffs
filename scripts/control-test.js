@@ -537,6 +537,20 @@ for (const signup of [true, false]) {
   ok('flow order: a jwt.verify of the link is no confirmed payment: the success page is still reported', fps(scan(j, { only: [FO] })).includes(`${FO}|server.js|GET /checkout/success`), fps(scan(j, { only: [FO] })).join(', '));
 }
 
+// ---- ssrf (k18) ----
+{
+  const SS = 'ssrf';
+  const d = copy(SS, 'redirects', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("await fetch(target, { redirect: 'manual' })", 'await fetch(target)'));
+  const r = scan(d, { only: [SS] });
+  ok('ssrf: the checked preview, with redirects followed again, is reported for the redirects only', fps(r).join() === `${SS}|server.js|POST /api/preview` && /with redirects followed\./.test(r.findings[0]?.message ?? ''), r.findings.map((x) => x.message.slice(0, 120)).join(' | '));
+  const h = copy(SS, 'no-host', { twin: 'clean' });
+  const g = join(h, 'server.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace(" if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", ''));
+  ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(scan(h, { only: [SS] })).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(scan(h, { only: [SS] }).findings[0]?.message ?? ''), fps(scan(h, { only: [SS] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

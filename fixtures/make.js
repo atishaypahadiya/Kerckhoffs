@@ -2590,6 +2590,64 @@ const FLOW_APPS = [{
   },
 }];
 
+// ssrf (k18, INJ-06): the server fetching a URL the request chose. k18a a
+// link preview, k18b an image proxy. The fixture is read, never run: every
+// fixed host is under .example. Decoys: a fixed host with a user value in
+// its query, an environment-configured base, and the browser fetching.
+const SSRF_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k18'),
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k18', { axios: '1.7.7' }),
+    'server/net.js': [
+      SERVER_HEADER,
+      "import { lookup } from 'node:dns/promises';",
+      '// Private, loopback, link-local and metadata ranges, IPv4 and IPv6.',
+      "export const isPrivate = (a) => /^(?:10\\.|127\\.|169\\.254\\.|192\\.168\\.|172\\.(?:1[6-9]|2\\d|3[01])\\.|0\\.|::1$|f[cd]|fe80)/i.test(a);",
+      'export { lookup };',
+    ],
+    'server.js': [
+      SERVER_HEADER,
+      "import axios from 'axios';",
+      "import { createApp } from './server/router.js';",
+      "import { requireUser } from './server/auth.js';",
+      "import { lookup, isPrivate } from './server/net.js';",
+      '',
+      'const app = createApp();',
+      "const PREVIEW_HOSTS = new Set(['www.youtube.example', 'github.example']);",
+      "const IMAGE_HOSTS = new Set(['images.cdn.example']);",
+      '',
+      "app.post('/api/preview', requireUser, async (req, res) => {",
+      { v: '  const { url } = req.body;', c: "  const target = new URL(req.body.url); if (target.protocol !== 'https:' || !PREVIEW_HOSTS.has(target.hostname)) return res.json(400, { error: 'not allowed' });", fixes: 'k18a' },
+      { v: '  // Any page the user links to.', c: "  if (isPrivate((await lookup(target.hostname)).address)) return res.json(400, { error: 'not allowed' });", fixes: 'k18a' },
+      { v: '  const page = await fetch(url);', c: "  const page = await fetch(target, { redirect: 'manual' });", planted: 'k18a', title: 'A link preview fetches the submitted URL, redirects followed, no host or address check' },
+      '  const html = await page.text();',
+      "  res.json(200, { title: html.match(/<title>([^<]*)/)?.[1] ?? null });",
+      '});',
+      "app.get('/api/image', async (req, res) => {",
+      { v: '  const src = req.query.src;', c: "  const src = new URL(req.query.src); if (src.protocol !== 'https:' || !IMAGE_HOSTS.has(src.hostname)) return res.json(400, { error: 'not allowed' });", fixes: 'k18b' },
+      { v: "  const image = await axios.get(src, { responseType: 'arraybuffer' });", c: "  const image = await axios.get(src.href, { responseType: 'arraybuffer', maxRedirects: 0 });", planted: 'k18b', title: 'An image proxy fetches ?src= with axios: any host, redirects followed' },
+      "  res.writeHead(200, { 'content-type': image.headers['content-type'] }); res.end(image.data);",
+      '});',
+      "app.get('/api/weather', async (req, res) => {",
+      { line: "  const r = await fetch(`https://api.weather.example/v1/forecast?city=${encodeURIComponent(req.query.city)}`, { headers: { 'x-api-key': process.env.WEATHER_API_KEY } });", decoy: 'x18-01', title: 'A fixed host, with the user\'s value in the query only' },
+      '  res.json(200, await r.json());',
+      '});',
+      "app.get('/api/status', async (req, res) => {",
+      { line: "  const r = await fetch(`${process.env.STATUS_API_URL}/v1/summary`);", decoy: 'x18-02', title: 'A base URL from the environment, not the request' },
+      '  res.json(200, await r.json());',
+      '});',
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'public/preview.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "const input = document.querySelector('#link');",
+      { line: "input.addEventListener('change', async () => { const r = await fetch('/api/preview', { method: 'POST', body: JSON.stringify({ url: input.value }) }); document.querySelector('#title').textContent = (await r.json()).title; });", decoy: 'x18-03', title: 'The browser sending the link to the server: no server-side fetch here' },
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2613,6 +2671,7 @@ export const CHECKS = [
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },
   { check: 'flow-order', checks: ['flow-order'], plan: 'k45', make: () => buildRowsCheck({ check: 'flow-order', apps: FLOW_APPS }) },
+  { check: 'ssrf', checks: ['ssrf'], plan: 'k18', make: () => buildRowsCheck({ check: 'ssrf', apps: SSRF_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.
