@@ -512,6 +512,18 @@ for (const signup of [true, false]) {
   ok('client-derived value: an owner destructured from the body and inserted is reported', fps(scan(o, { only: [CD] })).join() === `${CD}|server.js|POST /api/reviews`, fps(scan(o, { only: [CD] })).join(', '));
 }
 
+// ---- input-bounds (k17) ----
+{
+  const IB = 'input-bounds';
+  const d = copy(IB, 'one-sided', { twin: 'clean' });
+  const f = join(d, 'server.js');
+  let t = readFileSync(f, 'utf8');
+  t = t.replace("  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) return res.json(400, { error: 'quantity must be 1 to 99' });\n  await db.query('update cart_items", "  if (quantity < 1) return res.json(400, { error: 'at least one' });\n  await db.query('update cart_items");
+  t = t.replace('Math.min(Math.max(req.body.seats | 0, 1), 8)', 'Math.max(req.body.seats | 0, 1)');
+  writeFileSync(f, t);
+  ok('input bounds: a quantity checked on one side only, and seats clamped from below only, are both reported', fps(scan(d, { only: [IB] })).sort().join() === [`${IB}|server.js|PATCH /api/cart/items/:id`, `${IB}|server.js|POST /api/bookings`].join(), fps(scan(d, { only: [IB] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
