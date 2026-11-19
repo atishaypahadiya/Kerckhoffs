@@ -2052,6 +2052,78 @@ const CLIENT_ONLY_APPS = [{
   },
 }];
 
+// jwt-unverified (k09, AUZ-09): the server reads a token's claims without
+// verifying it, by a decode function or by hand, or verifies with the
+// expiry check off. Decoys: a page decoding its own token to show a name,
+// a decode of the header to find the key before a verify, a verify done
+// right, and a test helper signing tokens.
+const JWT_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k09', { jsonwebtoken: '9.0.2', 'jwt-decode': '4.0.0' }),
+    'server/router.js': ROUTER,
+    'server/db.js': DB_STUB,
+    'server.js': [
+      SERVER_HEADER,
+      "import { createApp } from './server/router.js';",
+      "import { db } from './server/db.js';",
+      "import { requireUser, refresh } from './server/session.js';",
+      '',
+      'const app = createApp();',
+      "app.get('/api/me', requireUser, async (req, res) => res.json(200, (await db.query('select * from profiles where id = $1', [req.user.id])).rows[0]));",
+      "app.post('/api/session/refresh', refresh);",
+      "app.listen(3000, '127.0.0.1');",
+    ],
+    'server/session.js': [
+      SERVER_HEADER,
+      "import jwt from 'jsonwebtoken';",
+      "import { keyFor } from './keys.js';",
+      '',
+      'const SECRET = process.env.JWT_SECRET;',
+      '',
+      'export const requireUser = async (req, res, next) => {',
+      "  const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');",
+      { v: '  const claims = jwt.decode(token);', c: "  const claims = jwt.verify(token, SECRET, { algorithms: ['HS256'] });", planted: 'k09a', title: 'The API reads the user id from the bearer token with jwt.decode, never checking the signature' },
+      "  if (!claims?.sub) return res.json(401, { error: 'sign in' });",
+      '  req.user = { id: claims.sub, role: claims.role };',
+      '  await next();',
+      '};',
+      '',
+      '// Older pages still send the session as a cookie.',
+      'export function userFromCookie(req) {',
+      "  const cookieToken = (req.headers.cookie ?? '').match(/(?:^|; )session=([^;]+)/)?.[1] ?? '';",
+      { v: "  const payload = JSON.parse(Buffer.from(cookieToken.split('.')[1], 'base64url').toString());", c: "  const payload = jwt.verify(cookieToken, SECRET, { algorithms: ['HS256'] });", planted: 'k09b', title: 'The cookie session\'s payload parsed by hand from base64, never verified' },
+      '  return payload.sub;',
+      '}',
+      '',
+      'export const refresh = async (req, res) => {',
+      { v: "  const claims = jwt.verify(req.body.refreshToken, SECRET, { algorithms: ['HS256'], ignoreExpiration: true });", c: "  const claims = jwt.verify(req.body.refreshToken, SECRET, { algorithms: ['HS256'] });", planted: 'k09c', title: 'A refresh token verified with ignoreExpiration: true, so an expired one still mints new sessions' },
+      "  res.json(200, { token: jwt.sign({ sub: claims.sub, role: claims.role }, SECRET, { algorithm: 'HS256', expiresIn: '15m' }) });",
+      '};',
+      '',
+      '// Tokens from the identity provider: the header names the key.',
+      'export function verifyIdToken(idToken) {',
+      { line: '  const { header } = jwt.decode(idToken, { complete: true });', decoy: 'x09-01', title: 'A decode of the header to choose the key, then a verify of the same token' },
+      "  return jwt.verify(idToken, keyFor(header.kid), { algorithms: ['RS256'] });",
+      '}',
+      { line: "export const verifyStaff = (staffToken) => jwt.verify(staffToken, SECRET, { algorithms: ['HS256'], maxAge: '15m' });", decoy: 'x09-02', title: 'A verify with an allow-list and the expiry checks on' },
+    ],
+    'server/keys.js': [SERVER_HEADER, '// The identity provider\'s public keys by id, from configuration.', "export const keyFor = (kid) => process.env[`IDP_KEY_${kid}`];"],
+    'public/app.js': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      "import { jwtDecode } from 'jwt-decode';",
+      { line: "const { name } = jwtDecode(localStorage.getItem('token') ?? '');", decoy: 'x09-03', title: 'The page decodes its own token to greet the user: the server verifies it on every request' },
+      "document.querySelector('#hello').textContent = `Hello, ${name}`;",
+      "await fetch('/api/me', { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });",
+    ],
+    'test/helpers.js': [
+      SERVER_HEADER,
+      "import jwt from 'jsonwebtoken';",
+      { line: "export const tokenFor = (sub) => jwt.sign({ sub }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '5m' });", decoy: 'x09-04', title: 'A test helper signing tokens' },
+    ],
+  },
+}];
+
 // The checks with fixtures, in PLAN.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -2066,6 +2138,7 @@ export const CHECKS = [
   { check: 'object-ownership', checks: ['object-ownership'], plan: 'k06', make: () => buildRowsCheck({ check: 'object-ownership', apps: OBJECT_OWNERSHIP_APPS }) },
   { check: 'unauthenticated-write', checks: ['unauthenticated-write'], plan: 'k07', make: () => buildRowsCheck({ check: 'unauthenticated-write', apps: UNAUTH_WRITE_APPS }) },
   { check: 'client-only-auth', checks: ['client-only-auth'], plan: 'k08', make: () => buildRowsCheck({ check: 'client-only-auth', apps: CLIENT_ONLY_APPS }) },
+  { check: 'jwt-unverified', checks: ['jwt-unverified'], plan: 'k09', make: () => buildRowsCheck({ check: 'jwt-unverified', apps: JWT_APPS }) },
 ];
 
 // The same in both twins, so they differ only in the planted lines.

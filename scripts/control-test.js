@@ -414,6 +414,20 @@ for (const signup of [true, false]) {
   ok('client-only auth: a React page with JSX in a .js file is read as text, and noted, not left unread: the run is complete and the role-less account route it calls is reported', r.status === 'complete' && fps(r).join() === `${CO}|server.js|GET /api/account`, `${r.status} ${fps(r).join(', ')}`);
 }
 
+// ---- jwt-unverified (k09) ----
+{
+  const JW = 'jwt-unverified';
+  const d = copy(JW, 'header-only', { twin: 'clean' });
+  const f = join(d, 'server', 'session.js');
+  writeFileSync(f, readFileSync(f, 'utf8').replace("  return jwt.verify(idToken, keyFor(header.kid), { algorithms: ['RS256'] });", '  return jwt.decode(idToken).sub;'));
+  const r = scan(d, { only: [JW] });
+  ok('jwt: with the verify after the header decode gone, the id token decodes are reported', r.findings.length === 2 && r.findings.every((x) => x.where.locations[0].file === 'server/session.js'), fps(r).join(', '));
+  const n = copy(JW, 'alg-none', { twin: 'clean' });
+  const g = join(n, 'server', 'session.js');
+  writeFileSync(g, readFileSync(g, 'utf8').replace("algorithms: ['HS256'], maxAge: '15m'", "algorithms: ['HS256', 'none'], maxAge: '15m'"));
+  ok('jwt: a verify whose algorithm list allows none is reported', fps(scan(n, { only: [JW] })).join() === `${JW}|server/session.js|verify-none|1`, fps(scan(n, { only: [JW] })).join(', '));
+}
+
 // ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
