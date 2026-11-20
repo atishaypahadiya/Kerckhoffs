@@ -21,6 +21,8 @@ Changes that affect a baseline (a stored set of fingerprints, or a consumer of f
 - `csrf` reads Next.js cookie sessions (`cookies()`, next-auth, Clerk, Supabase SSR), counts `middleware.ts` that refuses cross-site requests as the forgery check, and leaves server actions to Next.js's own Origin check.
 - `input-bounds` points at the check that tests a value without bounding it; `client-derived-value` locates the field it read; a body field bound through `Number()` or `String()` is followed (`lib/body.js`).
 - `.jsx` and `.tsx` are read with JSX by `cookie-flags`, `injection`, `secret-in-url` and `mass-assignment`.
+- `auth-rate-limit` treats a Next.js server action named for sign-in, sign-up, reset or a one-time code as an authentication route; limiter definitions may carry a TypeScript annotation.
+- `error-detail` counts a server action's return in a catch block as a response (Next.js sends it to the browser) and reads through `(e as Error)` casts.
 - `object-ownership` follows an id through `String()`, `Number()` and the like, and locates a destructured id at its declaration.
 - Checks for every unblocked row in fixtures/PLAN.md: authorisation (k06–k09, k41, k42), secrets (k12, k13, k43, k44), input (k15–k17, k45), SSRF (k18), CSRF (k19), security headers (k20–k26), cookies (k27), rate limits (k28–k30, k46), injection (k31–k35), dependencies (k36, k37, k48, k49), CORS (k38), errors and logs (k39, k40, k47). The full list of check names is in docs/CONTRACT.md.
 

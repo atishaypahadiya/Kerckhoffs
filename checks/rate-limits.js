@@ -2,7 +2,9 @@
 // checks, judged per project (the directory holding package.json):
 //   auth-rate-limit        LIM-01  a POST to a sign-in, sign-up, reset,
 //                                  one-time-code or token route that runs
-//                                  no limiter
+//                                  no limiter; a Next.js server action
+//                                  named for one (signIn, signUp,
+//                                  resetPassword, verifyOtp)
 //   limiter-unmounted      LIM-02  a limiter defined and never used; it
 //                                  names the open authentication routes,
 //                                  which are then not reported again
@@ -29,6 +31,8 @@ import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'];
 const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|forgot-?password|reset-?password|password-?reset|password\/(?:reset|forgot)|otp|one-time-code|magic-?link|verify-?(?:code|otp|email)|2fa|mfa|totp|token|refresh|sessions?)(?:\/|$)/i;
+// A Next.js server action has no path; its name says what it is for.
+const AUTH_ACTION = /^(?:log-?in|sign-?in|sign-?up|register|forgot|reset|requestReset|sendOtp|verify(?:Otp|Code|Email)|sendMagicLink|magicLink|authenticate)/i;
 const MANAGED = /\.auth\.(?:signInWithPassword|signUp|signInWithOtp|resetPasswordForEmail|verifyOtp|signInWithIdToken)\s*\(/;
 const ADMIN = /admin|staff|role/i;
 // Calls that cost money or reach someone's inbox or phone.
@@ -90,7 +94,7 @@ export function run(root) {
       const limited = mw.some((m) => m.name && (names.has(m.name) || LIMIT_NAME.test(m.name))) || consumesIn(tokens, from, to, names).length > 0;
       const body = text.slice(tokens[from].start, tokens[to].end);
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
-      const isAuth = ['POST', 'ALL'].includes(r.method) && AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path);
+      const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       if (isAuth && !limited) {
         if (MANAGED.test(body)) { notes.push(`${file}:${r.line}: ${r.method} ${r.path} calls a managed auth service, whose own limits apply; record which (LIM-01)`); continue; }
         if (!openAuth.has(project)) openAuth.set(project, []);

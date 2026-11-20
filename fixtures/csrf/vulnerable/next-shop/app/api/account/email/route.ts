@@ -4,6 +4,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 export async function POST(request: Request) {
+  // any site can post here
   const session = await auth();
   if (!session) return NextResponse.json({ error: 'sign in' }, { status: 401 });
   const { email } = await request.json();

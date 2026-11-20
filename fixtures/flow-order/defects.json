@@ -27,6 +27,26 @@
         "file": "server.js",
         "line": 16
       }
+    },
+    {
+      "id": "k45Na",
+      "check": "flow-order",
+      "title": "App Router: GET /checkout/success marks the order paid because the buyer reached the page",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/checkout/success/route.ts",
+        "line": 13
+      }
+    },
+    {
+      "id": "k45Nb",
+      "check": "flow-order",
+      "title": "App Router: the server action confirmPayment marks the order paid on the client's report, never asking the provider",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/orders/actions.ts",
+        "line": 12
+      }
     }
   ],
   "decoys": [
@@ -60,6 +80,22 @@
       "where": {
         "file": "server.js",
         "line": 25
+      }
+    },
+    {
+      "id": "x45N-01",
+      "title": "App Router: a webhook whose event is verified before the order is marked paid",
+      "where": {
+        "file": "next-shop/app/api/webhooks/payments/route.ts",
+        "line": 9
+      }
+    },
+    {
+      "id": "x45N-02",
+      "title": "App Router: a thanks page that only reads the order's status",
+      "where": {
+        "file": "next-shop/app/orders/[id]/thanks/route.ts",
+        "line": 9
       }
     }
   ]

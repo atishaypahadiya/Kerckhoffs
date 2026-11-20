@@ -31,6 +31,26 @@
       }
     },
     {
+      "id": "k39Na",
+      "check": "error-detail",
+      "title": "App Router: GET /api/orders/:id answers a failed query with the database error's message",
+      "severity": "warning",
+      "where": {
+        "file": "next-shop/app/api/orders/[id]/route.ts",
+        "line": 14
+      }
+    },
+    {
+      "id": "k39Nb",
+      "check": "error-detail",
+      "title": "App Router: the server action saveAddress returns the caught error, as text, to the browser",
+      "severity": "warning",
+      "where": {
+        "file": "next-shop/app/account/actions.ts",
+        "line": 19
+      }
+    },
+    {
       "id": "k40a",
       "check": "debug-mode",
       "title": "The start script sets NODE_ENV=development",
@@ -108,6 +128,22 @@
       "where": {
         "file": "web/Dockerfile",
         "line": 4
+      }
+    },
+    {
+      "id": "x39N-01",
+      "title": "App Router: a server action returning a schema's validation issues, which are for the client",
+      "where": {
+        "file": "next-shop/app/account/actions.ts",
+        "line": 18
+      }
+    },
+    {
+      "id": "x39N-02",
+      "title": "App Router: the error logged on the server, a bare status sent",
+      "where": {
+        "file": "next-shop/app/api/health/route.ts",
+        "line": 10
       }
     }
   ]

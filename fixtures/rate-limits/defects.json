@@ -22,6 +22,26 @@
       }
     },
     {
+      "id": "k28Na",
+      "check": "auth-rate-limit",
+      "title": "App Router: POST /api/auth/sign-up creates accounts with no rate limit",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/api/auth/sign-up/route.ts",
+        "line": 6
+      }
+    },
+    {
+      "id": "k28Nb",
+      "check": "auth-rate-limit",
+      "title": "App Router: the server action signIn checks a password with no rate limit",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/(auth)/login/actions.ts",
+        "line": 7
+      }
+    },
+    {
       "id": "k29a",
       "check": "limiter-unmounted",
       "title": "A login limiter defined and never applied to POST /api/login",
@@ -32,6 +52,23 @@
       }
     },
     {
+      "id": "k29Na",
+      "check": "limiter-unmounted",
+      "title": "App Router: lib/ratelimit.ts defines resetLimit, and POST /api/auth/reset-password never applies it",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-accounts/lib/ratelimit.ts",
+          "line": 5,
+          "column": 14
+        },
+        {
+          "file": "next-accounts/app/api/auth/reset-password/route.ts",
+          "line": 6
+        }
+      ]
+    },
+    {
       "id": "k30a",
       "check": "limiter-spoofable-key",
       "title": "The password-reset limiter keys on X-Forwarded-For",
@@ -39,6 +76,16 @@
       "where": {
         "file": "reset/server.js",
         "line": 11
+      }
+    },
+    {
+      "id": "k30Na",
+      "check": "limiter-spoofable-key",
+      "title": "App Router: POST /api/auth/sign-in keys its limit on X-Forwarded-For, which the client sets",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/api/auth/sign-in/route.ts",
+        "line": 9
       }
     },
     {
@@ -59,6 +106,26 @@
       "where": {
         "file": "server.js",
         "line": 24
+      }
+    },
+    {
+      "id": "k46Na",
+      "check": "costly-unlimited",
+      "title": "App Router: POST /api/invites sends an email to any address with no limit",
+      "severity": "warning",
+      "where": {
+        "file": "next-shop/app/api/invites/route.ts",
+        "line": 12
+      }
+    },
+    {
+      "id": "k46Nb",
+      "check": "costly-unlimited",
+      "title": "App Router: the server action summarize calls a paid model with no limit",
+      "severity": "warning",
+      "where": {
+        "file": "next-shop/app/notes/actions.ts",
+        "line": 11
       }
     }
   ],
@@ -101,6 +168,22 @@
       "where": {
         "file": "reset/server.js",
         "line": 18
+      }
+    },
+    {
+      "id": "x28N-01",
+      "title": "App Router: a sign-out action, which needs no limit",
+      "where": {
+        "file": "next-shop/app/(auth)/login/actions.ts",
+        "line": 16
+      }
+    },
+    {
+      "id": "x46N-01",
+      "title": "App Router: an email sent after a per-account limit",
+      "where": {
+        "file": "next-shop/app/api/feedback/route.ts",
+        "line": 11
       }
     }
   ]

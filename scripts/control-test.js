@@ -630,7 +630,7 @@ for (const signup of [true, false]) {
   const u = copy(RL, 'use-before', { twin: 'vulnerable' });
   const h = join(u, 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace("app.post('/api/signup',", "app.use('/api/signup', rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }));\napp.post('/api/signup',"));
-  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(scan(u, { only: LIM })).some((x) => x.startsWith('auth-rate-limit|')), fps(scan(u, { only: LIM })).join(', '));
+  ok('rate-limits: a limiter app.use-d on the path before the route limits it', !fps(scan(u, { only: LIM })).some((x) => x.startsWith('auth-rate-limit|.|')), fps(scan(u, { only: LIM })).join(', '));
   const v = scan(copy(RL, 'notes', { twin: 'vulnerable' }), { only: LIM });
   ok('rate-limits: the Supabase auth sign-in is noted as limited by the service', v.kerckhoffs.checks[LIM.join('+')].notes.some((n) => n.includes('POST /api/auth/login') && n.includes('managed auth service')), JSON.stringify(v.kerckhoffs.checks[LIM.join('+')].notes));
 }

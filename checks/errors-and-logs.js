@@ -8,7 +8,10 @@
 //                          and the first parameter of four-parameter error
 //                          middleware. Validation details (issues,
 //                          flatten(), format()) are for the client and are
-//                          not judged.
+//                          not judged; a return in a catch block of
+//                          a Next.js server action (its value goes to the
+//                          browser) counts as a response, and a TypeScript
+//                          cast ((e as Error).message) is read through.
 //   debug-mode     ERR-02  configuration that runs development mode or
 //                          ships source maps: a start script (package.json
 //                          scripts.start, a Procfile web line, a Dockerfile
@@ -109,9 +112,31 @@ function errorNames(tokens) {
   return names;
 }
 
+// The caught error tokens args (a response's arguments) carry: a name,
+// e.message, (e as Error).stack, String(e); null when none.
+function leakIn(args, names) {
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k];
+    if (a.type !== 'name' || !names.has(a.value) || isPunct(args[k - 1], '.') || isPunct(args[k + 1], ':')) continue;
+    // (err as Error).message: past the cast and its parenthesis.
+    let n = k + 1;
+    if (isName(args[n], 'as')) { while (n < args.length && !isPunct(args[n], ')')) n++; n++; }
+    const prop = isPunct(args[n], '.') || isPunct(args[n], '?.') ? args[n + 1]?.value : null;
+    if (prop && LEAKY.has(prop)) return `${a.value}.${prop}`;
+    if (prop && CLIENT_SAFE.has(prop)) continue;
+    if (!prop) return isName(args[k - 2], 'String') ? `String(${a.value})` : a.value;
+  }
+  return null;
+}
+
+// Whether the file holds Next.js server actions: what they return is sent
+// to the browser.
+const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
+
 function errorDetail(file, tokens, push) {
   const names = errorNames(tokens);
   if (!names.size) return;
+  const found = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
@@ -120,18 +145,35 @@ function errorDetail(file, tokens, push) {
     if (!response) continue;
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
-    const args = flat(tokens, i + 2, close - 1);
-    let leak = null;
-    for (let k = 0; k < args.length; k++) {
-      const a = args[k];
-      if (a.type !== 'name' || !names.has(a.value) || isPunct(args[k - 1], '.') || isPunct(args[k + 1], ':')) continue;
-      const prop = isPunct(args[k + 1], '.') || isPunct(args[k + 1], '?.') ? args[k + 2]?.value : null;
-      if (prop && LEAKY.has(prop)) { leak = `${a.value}.${prop}`; break; }
-      if (prop && CLIENT_SAFE.has(prop)) continue;
-      if (!prop) { leak = isName(args[k - 2], 'String') ? `String(${a.value})` : a.value; break; }
+    const leak = leakIn(flat(tokens, i + 2, close - 1), names);
+    if (leak) found.push({ t, leak, verb: 'sends' });
+  }
+  // A server action's return value goes back to the browser: a return in
+  // a catch block, in a file with actions, is a response.
+  if (hasActions(tokens)) {
+    for (let i = 0; i < tokens.length; i++) {
+      if (!isName(tokens[i], 'catch') || !isPunct(tokens[i + 1], '(')) continue;
+      const pe = closing(tokens, i + 1);
+      if (pe < 0 || !isPunct(tokens[pe + 1], '{')) continue;
+      const be = closing(tokens, pe + 1);
+      for (let k = pe + 2; k < be; k++) {
+        if (!isName(tokens[k], 'return')) continue;
+        let e = k + 1;
+        let d = 0;
+        for (; e < be; e++) {
+          const u = tokens[e];
+          if (u.type === 'punct' && ['(', '[', '{'].includes(u.value)) d++;
+          else if (u.type === 'punct' && [')', ']', '}'].includes(u.value)) d--;
+          else if (d === 0 && isPunct(u, ';')) break;
+          if (d === 0 && e > k + 1 && u.line !== tokens[e - 1].line && !isPunct(tokens[e - 1], ',') && !isPunct(u, '.') && !isPunct(u, '?.')) break;
+        }
+        const leak = leakIn(flat(tokens, k + 1, e - 1), names);
+        if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,' });
+      }
     }
-    if (!leak) continue;
-    push('error-detail', file, { line: t.line, column: t.column }, `${file}:${t.line} sends ${leak} to the client. Error text names the query, the table, the file and the framework, and a stack trace maps the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
+  }
+  for (const { t, leak, verb } of found) {
+    push('error-detail', file, { line: t.line, column: t.column }, `${file}:${t.line} ${verb} ${leak} to the client. Error text names the query, the table, the file and the framework, and a stack trace maps the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
       "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.");
   }
 }
