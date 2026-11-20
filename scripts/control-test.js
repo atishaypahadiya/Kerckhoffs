@@ -603,6 +603,23 @@ for (const signup of [true, false]) {
   rmSync(join(d, 'next-shop', 'middleware.ts'));
   const got = fps(scan(d, { only: ['csrf'] }));
   ok("csrf: without middleware.ts's Sec-Fetch-Site check, the App Router PUT /api/settings/theme is reported; the server action never is", got.join() === 'csrf|next-shop/app/api/settings/theme/route.ts|unguarded', got.join(', '));
+  // serverActions.allowedOrigins: a wildcard widens Next.js's Origin check.
+  const ao = (name, edit) => {
+    const dir = copy('csrf', `allowed-origins-${name}`, { twin: 'clean' });
+    const cfg = join(dir, 'next-shop', 'next.config.ts');
+    writeFileSync(cfg, edit(readFileSync(cfg, 'utf8')));
+    return { dir, r: scan(dir, { only: ['csrf'] }) };
+  };
+  const AO = 'csrf|next-shop/next.config.ts|serverActions.allowedOrigins';
+  const any = ao('any', (t) => t.replace("['shop-preview.example.com']", "['shop-preview.example.com', '**']"));
+  ok("csrf: a '**' entry in serverActions.allowedOrigins is a warning naming the setting and saying it admits any host", fps(any.r).join() === AO && /'\*\*' \(any host\) in experimental\.serverActions\.allowedOrigins/.test(any.r.findings[0].message), fps(any.r).join(', '));
+  const dev = ao('dev', (t) => t.replace('const config: NextConfig = {', "const config: NextConfig = {\n  allowedDevOrigins: ['*.tunnel.example.com'],"));
+  ok("csrf: a wildcard in allowedDevOrigins, a different setting, is not judged", fps(dev.r).length === 0, fps(dev.r).join(', '));
+  const variable = ao('variable', (t) => t.replace("['shop-preview.example.com']", "[process.env.PREVIEW_HOST, '*.example.com']"));
+  ok('csrf: a non-literal allowedOrigins entry is noted, and a literal wildcard beside it still reported', fps(variable.r).join() === AO && JSON.stringify(variable.r).includes('an entry of serverActions.allowedOrigins that is not a string literal is not read'), fps(variable.r).join(', '));
+  const nocookie = ao('no-cookie', (t) => t.replace("['shop-preview.example.com']", "['*.vercel.app']"));
+  for (const f of ['lib/auth.ts']) writeFileSync(join(nocookie.dir, 'next-shop', f), "// Bearer tokens only.\nexport async function auth() { return null; }\n");
+  ok('csrf: a project that knows no user by cookie is not judged for allowedOrigins', !fps(scan(nocookie.dir, { only: ['csrf'] })).includes(AO), fps(scan(nocookie.dir, { only: ['csrf'] })).join(', '));
   const u = copy('unauthenticated-write', 'next-matcher', { twin: 'clean' });
   const mw = join(u, 'next-shop', 'middleware.ts');
   writeFileSync(mw, readFileSync(mw, 'utf8').replace("'/api/cart/:path*', ", ''));

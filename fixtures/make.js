@@ -3239,6 +3239,22 @@ const CSRF_APPS = [{
   dir: 'next-shop',
   files: {
     ...nextFiles('kerckhoffs-fixture-k19-next'),
+    // Preview deployments call the actions from their own hosts: the
+    // wildcard admits every vercel.app site, anyone's.
+    'next.config.ts': [
+      NEXT_HEADER,
+      "import type { NextConfig } from 'next';",
+      '',
+      'const config: NextConfig = {',
+      '  experimental: {',
+      '    serverActions: {',
+      { v: "      allowedOrigins: ['*.vercel.app'],", c: "      allowedOrigins: ['shop-preview.example.com'],", planted: 'k19Nc', check: 'csrf', severity: 'warning', title: "App Router: next.config lets every *.vercel.app site call the server actions with the visitor's cookie" },
+      '    },',
+      '  },',
+      '};',
+      '',
+      'export default config;',
+    ],
     'middleware.ts': [
       NEXT_HEADER,
       "import { NextResponse, type NextRequest } from 'next/server';",
@@ -3303,6 +3319,29 @@ const CSRF_APPS = [{
       "  if (!session) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
       { line: "  const { rows } = await db.query('select name, email from users where id = $1', [session.user.id]);", decoy: 'x19N-03', title: 'App Router: a GET that only reads' },
       '  return NextResponse.json(rows[0] ?? null);',
+      '}',
+    ],
+  },
+}, {
+  // A second Next.js app with server actions and no allowedOrigins: Next.js
+  // checks each action's Origin against the Host.
+  dir: 'next-blog',
+  files: {
+    ...nextFiles('kerckhoffs-fixture-k19-next-blog'),
+    'next.config.ts': [
+      NEXT_HEADER,
+      "import type { NextConfig } from 'next';",
+      '',
+      { line: 'const config: NextConfig = { poweredByHeader: false };', decoy: 'x19N-04', title: 'App Router: a next.config with no serverActions.allowedOrigins, so Next.js checks the Origin of every action' },
+      '',
+      'export default config;',
+    ],
+    'app/posts/actions.ts': [
+      ...ACTION_IMPORTS,
+      'export async function savePost(formData: FormData) {',
+      '  const session = await auth();',
+      "  if (!session) throw new Error('sign in');",
+      "  await db.query('update profiles set bio = $1 where id = $2', [String(formData.get('bio')).slice(0, 500), session.user.id]);",
       '}',
     ],
   },

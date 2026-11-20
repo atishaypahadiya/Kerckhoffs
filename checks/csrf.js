@@ -21,14 +21,21 @@
 // Next.js: route handlers are judged, and middleware.ts counts as the
 // forgery check for the paths it matches when it refuses a request whose
 // Sec-Fetch-Site or Origin it tests; server actions are not judged (Next.js
-// checks their Origin).
+// checks their Origin) while the project's next.config leaves
+// experimental.serverActions.allowedOrigins out or lists specific hosts.
+// An entry with a wildcard (* stands for one label of the host, ** for one
+// or more [S67]) lets every host it matches call the actions with the
+// visitor's cookie, sites other people run included: a warning naming the
+// setting, in a cookie-authenticated project with server actions. Entries
+// that are not string literals are not read, and a note says so.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
+import { existsSync } from 'node:fs';
 import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt } from '../lib/routes.js';
 import { projectOf } from '../lib/refs.js';
-import { closing, isPunct } from '../lib/js.js';
+import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -58,6 +65,51 @@ function writesIn(tokens, from, to) {
 
 const extension = (locations, note) => checked({ strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'], fix: { kind: 'guided', locations, note } });
 
+const NEXT_CONFIGS = ['next.config.js', 'next.config.mjs', 'next.config.cjs', 'next.config.ts', 'next.config.mts'];
+
+// The entries of serverActions.allowedOrigins in a project's next.config:
+// { file, entries: [{ value, line, column }] }, or null with no such
+// setting. A non-literal entry (a variable, a spread) is noted, not read.
+function allowedOrigins(root, project, notes) {
+  const dir = project === '.' ? '' : project;
+  for (const name of NEXT_CONFIGS) {
+    const file = dir ? posix.join(dir, name) : name;
+    if (!existsSync(join(root, file))) continue;
+    let tokens;
+    try { tokens = tokenize(decode(readFileSync(join(root, file)))); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message}); serverActions.allowedOrigins not judged`); return null; }
+    for (let i = 0; i < tokens.length; i++) {
+      if (!isName(tokens[i], 'allowedOrigins') || !isPunct(tokens[i + 1], ':') || !isPunct(tokens[i + 2], '[')) continue;
+      // The object holding it must be the value of serverActions.
+      let d = 0;
+      let open = -1;
+      for (let k = i - 1; k >= 0; k--) {
+        if (isPunct(tokens[k], '}')) d++;
+        else if (isPunct(tokens[k], '{')) { if (d === 0) { open = k; break; } d--; }
+      }
+      if (open < 2 || !isPunct(tokens[open - 1], ':') || !isName(tokens[open - 2], 'serverActions')) continue;
+      const end = closing(tokens, i + 2);
+      const entries = [];
+      for (let k = i + 3; k < end; k++) {
+        const t = tokens[k];
+        if (isPunct(t, ',')) continue;
+        if (t.type === 'str') entries.push({ value: t.value, line: t.line, column: t.column });
+        else { notes.push(`${file}:${t.line}: an entry of serverActions.allowedOrigins that is not a string literal is not read`); while (k < end && !isPunct(tokens[k + 1], ',')) k++; }
+      }
+      return { file, entries };
+    }
+    return null;
+  }
+  return null;
+}
+
+// What a wildcard entry admits, in words.
+function admits(entry) {
+  if (entry === '*' || entry === '**') return 'any host';
+  if (entry.startsWith('**.')) return `any host under ${entry.slice(3)}`;
+  if (entry.startsWith('*.')) return `any host one label under ${entry.slice(2)}`;
+  return `every host matching ${entry}`;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -65,6 +117,8 @@ export function run(root) {
   const files = jsFiles(root);
   // Which projects authenticate by cookie.
   const cookieProjects = new Set();
+  // Server actions per project, for the allowedOrigins check.
+  const actions = new Map();
   for (const file of files) perFile(gaps, file, () => {
     if (COOKIE_AUTH.test(decode(readFileSync(join(root, file))))) cookieProjects.add(projectOf(root, file) ?? '.');
   });
@@ -74,12 +128,18 @@ export function run(root) {
     if (!read) return;
     const { text, tokens } = read;
     const { routes, uses } = routesIn(file, text, tokens);
+    for (const r of routes) if (r.kind === 'action') {
+      const proj = projectOf(root, file) ?? '.';
+      if (!actions.has(proj)) actions.set(proj, []);
+      actions.get(proj).push(r);
+    }
     const open = [];
     for (const r of routes) {
       if (!r.handler) continue;
       // A Next.js server action accepts only POST, and Next.js aborts one
       // whose Origin is not the Host [S64]: the forgery check is the
-      // framework's. Route handlers get no such check.
+      // framework's, unless allowedOrigins widens it (below). Route
+      // handlers get no such check.
       if (r.kind === 'action') continue;
       const { from, to } = r.handler;
       const guarded = middlewareOf(r, uses).some((m) => m.name && GUARD_NAME.test(m.name)) || GUARD_TEXT.test(text.slice(tokens[from].start, tokens[to].end));
@@ -111,6 +171,24 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
+    }));
+  });
+  // A wildcard in serverActions.allowedOrigins hands Next.js's Origin check
+  // to every host it matches.
+  for (const [proj, acts] of actions) perFile(gaps, proj === '.' ? 'next.config' : `${proj}/next.config`, () => {
+    const cfg = allowedOrigins(root, proj, notes);
+    const wild = cfg ? cfg.entries.filter((e) => e.value.includes('*')) : [];
+    if (!wild.length) return;
+    const locations = wild.map((e) => ({ file: cfg.file, line: e.line, column: e.column }));
+    const names = acts.map((r) => r.handler?.name ?? r.path).filter((n, k, a) => a.indexOf(n) === k);
+    const listed = names.slice(0, 6).join(', ') + (names.length > 6 ? `, and ${names.length - 6} more` : '');
+    findings.push(finding({
+      specialist: 'kerckhoffs', check: CHECK, severity: 'warning',
+      fingerprint: fingerprint(CHECK, cfg.file, 'serverActions.allowedOrigins'),
+      message: `${cfg.file}:${wild[0].line} lists ${wild.map((e) => `'${e.value}' (${admits(e.value)})`).join(', ')} in experimental.serverActions.allowedOrigins. Next.js accepts a server action from any host that matches an entry, so a page on any of those hosts, including ones other people run, can call this app's server actions with the visitor's cookie: ${listed}. List the specific hosts the app is served from, or have the proxy forward the public host in x-forwarded-host and drop the entry.`,
+      floor: 'security', detection: ['static'], rules: ['HDR-13'],
+      where: { endpoints: acts.map((r) => ({ method: 'POST', route: r.path })), locations },
+      extension: extension(locations, "Replace each wildcard with the exact hosts the app is served from (allowedOrigins: ['shop.example.com']), or drop the setting when the proxy forwards x-forwarded-host."),
     }));
   });
   findings.push(...notReadFindings(root, CHECK, { rule: 'HDR-13', strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] }, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));

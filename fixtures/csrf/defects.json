@@ -47,6 +47,16 @@
         "file": "next-shop/app/api/account/email/route.ts",
         "line": 6
       }
+    },
+    {
+      "id": "k19Nc",
+      "check": "csrf",
+      "title": "App Router: next.config lets every *.vercel.app site call the server actions with the visitor's cookie",
+      "severity": "warning",
+      "where": {
+        "file": "next-shop/next.config.ts",
+        "line": 7
+      }
     }
   ],
   "decoys": [
@@ -104,6 +114,14 @@
       "where": {
         "file": "next-shop/app/api/me/route.ts",
         "line": 9
+      }
+    },
+    {
+      "id": "x19N-04",
+      "title": "App Router: a next.config with no serverActions.allowedOrigins, so Next.js checks the Origin of every action",
+      "where": {
+        "file": "next-blog/next.config.ts",
+        "line": 4
       }
     }
   ]
