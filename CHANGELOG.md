@@ -10,6 +10,11 @@ Changes that affect a baseline (a stored set of fingerprints, or a consumer of f
 - **Fix edits follow ITTEN's shared edit unit.** A new file's text is `content`, not `text`; a create over an existing file is refused; `line` and `column` are 1-based, `column` and `length` count UTF-16 code units, and paths are relative to the project root (docs/CONTRACT.md, Suggested fixes).
 - **More files are read, so more may be found.** The route checks now read TypeScript and JSX (`.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`) and Next.js App Router route handlers and server actions; a project using a framework whose routes are not read gets an info finding per route check (`Routes in <framework> are not read`). A baseline taken before sees these as new.
 
+### Fixed
+
+- **Projects in one scan no longer affect each other.** `object-ownership` read every project's SQL migrations together, so a sibling project's `products` table with an owner column could hide a finding, or its `orders` table without one silence another; migrations now count for their own project and those below it. `client-only-auth` paired a page with any project's route of the same path; a page now meets its own project's routes (a front end with no routes still meets the API beside it). The "routes are not read" notes were cached for the life of the process by directory; they are now read again by every scan.
+- **Live mode with several projects.** When the routes read belong to more than one project, the route probes are not sent (another project's route would answer 404 and read as a finding); the run is marked incomplete and says so.
+
 ### Added
 
 - `known-vuln-dependency` (k36): lockfiles checked against advisory files the owner's own tooling wrote (`npm audit --json`, `osv-scanner --format json`), named under `advisories` in `kerckhoffs.config.json`. Without one, an info finding says dependencies were not checked against advisories. KERCKHOFFS never fetches advisories. A project with a lockfile and no advisory file gains that info finding (it never fails a run).

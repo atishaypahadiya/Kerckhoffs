@@ -21,7 +21,7 @@ import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
-import { OUTPUT_DIRS } from '../lib/refs.js';
+import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { isName, isPunct } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
@@ -97,14 +97,21 @@ export function run(root) {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { routes, uses } = routesIn(file, read.text, read.tokens);
-    for (const r of routes) if (r.handler) servers.push({ r, uses, tokens: read.tokens });
+    const project = projectOf(root, file);
+    for (const r of routes) if (r.handler) servers.push({ r, uses, tokens: read.tokens, project });
   });
+  // A page is paired with the routes of its own project; a project with no
+  // routes (a front end calling an API beside it) with every project's.
+  // Two apps that each serve their own routes never meet.
+  const withRoutes = new Set(servers.map((x) => x.project));
   const seen = new Set();
   for (const c of clients) {
+    const own = projectOf(root, c.file);
+    const candidates = withRoutes.has(own) ? servers.filter((x) => x.project === own) : servers;
     const kind = c.flags.some((f) => f.kind === 'role') ? 'role' : 'login';
     const flag = c.flags.find((f) => f.kind === kind);
     for (const call of c.calls) {
-      for (const { r, uses, tokens } of servers) {
+      for (const { r, uses, tokens } of candidates) {
         if ((r.method !== call.method && r.method !== 'ALL') || !sameRoute(call.path, r.path)) continue;
         const write = r.method !== 'GET';
         if (!write && !segments(r.path).some((s) => PRIVATE.test(s))) continue;

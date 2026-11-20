@@ -30,7 +30,7 @@ import { satisfies, osvCovers } from '../lib/semver.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { createServer } from 'node:http';
 import { parseTarget, resolveLoopback, client, timingLock, parseSetCookie } from '../lib/live.js';
-import { unsafeScripts } from '../checks/live.js';
+import { unsafeScripts, probe } from '../checks/live.js';
 import { scanLive } from '../bin/kerckhoffs.js';
 import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
 import { unreadFrameworks } from '../lib/route-frameworks.js';
@@ -493,8 +493,10 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
 
   // A local server: counts requests, redirects /away off loopback.
   let hits = 0;
+  const paths = [];
   const server = createServer((req, res) => {
     hits++;
+    paths.push(req.url);
     if (req.url === '/away') { res.writeHead(302, { location: 'http://example.invalid/stolen' }); res.end(); return; }
     if (req.url === '/login') { res.writeHead(200, { 'set-cookie': 'session=s1; Path=/; HttpOnly', 'content-type': 'application/json' }); res.end('{"ok":true}'); return; }
     res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ cookie: req.headers.cookie ?? null }));
@@ -512,6 +514,20 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_T_USER', password: 'KERCKHOFFS_LIVE_T_PASS' } } }, { KERCKHOFFS_LIVE_T_USER: 'a@example.test', KERCKHOFFS_LIVE_T_PASS: 'fixture{username}' });
   const me = await c.request({ path: '/', as: 'a' });
   ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
+  {
+    // Two projects with routes under one directory: which the target
+    // serves is unknown, so no route is probed (a 404 from the other
+    // project's route would read as a finding).
+    const two = join(UNIT, 'live-two');
+    for (const [dir, route] of [['shop-a', "app.delete('/api/orders/:id', async (req, res) => { await db.query('delete from orders where id = $1', [req.params.id]); res.json(200, {}); });"], ['shop-b', "app.delete('/api/carts/:id', async (req, res) => { await db.query('delete from carts where id = $1', [req.params.id]); res.json(200, {}); });"]]) {
+      mkdirSync(join(two, dir), { recursive: true });
+      writeFileSync(join(two, dir, 'package.json'), '{"name":"x","private":true}\n');
+      writeFileSync(join(two, dir, 'server.js'), `${route}\n`);
+    }
+    const before = paths.length;
+    const p = await probe(two, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
+  }
   const missing = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: {} }, accounts: { b: { username: 'KERCKHOFFS_LIVE_B_USER', password: 'KERCKHOFFS_LIVE_B_PASS' } } }, {});
   ok('live: an account whose variables are not set is not signed in, and the reason names the variable', !missing.ok && /KERCKHOFFS_LIVE_B_USER is not set/.test(missing.why), missing.why);
   const before2 = hits;

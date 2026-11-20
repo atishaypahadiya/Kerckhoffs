@@ -382,8 +382,8 @@ for (const signup of [true, false]) {
   const r = scan(d, { only: [OO] });
   ok('object ownership: without the owner comparison, the invoice read by id is reported', fps(r).join() === `${OO}|server.js|GET /api/invoices/:id`, fps(r).join(', '));
   const m = copy(OO, 'no-migrations', { twin: 'clean' });
-  for (const db of ['db', 'next-shop/db']) rmSync(join(m, db), { recursive: true });
-  ok('object ownership: with no migrations to show products have no owner, a signed-in product read by id is reported', fps(scan(m, { only: [OO] })).join() === `${OO}|server.js|GET /api/catalogue/:id`, fps(scan(m, { only: [OO] })).join(', '));
+  rmSync(join(m, 'db'), { recursive: true });
+  ok('object ownership: with no migrations of its own project to show products have no owner, a signed-in product read by id is reported, whatever the sibling next-shop/ migrations say', fps(scan(m, { only: [OO] })).join() === `${OO}|server.js|GET /api/catalogue/:id`, fps(scan(m, { only: [OO] })).join(', '));
 }
 
 // ---- unauthenticated-write (k07) ----
@@ -399,6 +399,52 @@ for (const signup of [true, false]) {
   const use = "app.use('/api/admin', requireAdmin);\n";
   writeFileSync(g, text.replace(use, '').replace("app.listen(3000", `${use}app.listen(3000`));
   ok('unauthenticated write: app.use registered after the admin route does not guard it, and the route is reported', fps(scan(m, { only: [UW] })).join() === `${UW}|server.js|DELETE /api/admin/products/:id`, fps(scan(m, { only: [UW] })).join(', '));
+}
+
+// ---- Two projects in one scan never affect each other ----
+{
+  const OO = 'object-ownership';
+  const base = fps(scan(copy(OO, 'siblings-base', { twin: 'clean' }), { only: [OO] }));
+  const d = copy(OO, 'siblings', { twin: 'clean' });
+  // The sibling declares products with an owner column, and orders with none.
+  writeFileSync(join(d, 'next-shop', 'db', 'migrations', '0002_other.sql'), 'create table products (id uuid primary key, user_id uuid not null);\ncreate table invoices (id uuid primary key, pdf_path text not null);\n');
+  const got = fps(scan(d, { only: [OO] }));
+  ok("object ownership: a sibling project's migrations change nothing in the root project's results", got.join() === base.join(), got.join(', '));
+  const shared = copy(OO, 'shared-migrations', { twin: 'clean' });
+  rmSync(join(shared, 'next-shop', 'db'), { recursive: true });
+  const next = join(shared, 'next-shop', 'app', 'api', 'products', '[id]', 'route.ts');
+  writeFileSync(next, readFileSync(next, 'utf8').replace("export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {\n", "export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {\n  const session = await auth(); if (!session) return NextResponse.json({}, { status: 401 });\n").replace("import { db } from '@/lib/db';", "import { db } from '@/lib/db';\nimport { auth } from '@/lib/auth';"));
+  ok("object ownership: a project with no migrations of its own sees the ones above it (the root's), so a signed-in read of products is not judged", fps(scan(shared, { only: [OO] })).length === 0, fps(scan(shared, { only: [OO] })).join(', '));
+
+  const CO = 'client-only-auth';
+  const two = join(OUT, CO, 'two-apps');
+  rmSync(two, { recursive: true, force: true });
+  const app = (dir, route, page) => {
+    mkdirSync(join(two, dir, 'public'), { recursive: true });
+    writeFileSync(join(two, dir, 'package.json'), JSON.stringify({ name: dir, private: true }) + '\n');
+    writeFileSync(join(two, dir, 'server.js'), route);
+    if (page) writeFileSync(join(two, dir, 'public', 'admin.js'), page);
+  };
+  const page = "if (localStorage.getItem('isAdmin') !== 'true') location.href = '/';\nconst stats = await (await fetch('/api/admin/stats')).json();\n";
+  app('shop-a', "app.get('/api/admin/stats', async (req, res) => res.json(200, { orders: 1 }));\n");
+  app('shop-b', "app.get('/api/admin/stats', requireAdmin, async (req, res) => res.json(200, { orders: 1 }));\n", page);
+  const pair = fps(scan(two, { only: [CO] }));
+  ok("client-only auth: a page in one app is never paired with another app's route of the same path", pair.length === 0, pair.join(', '));
+  rmSync(join(two, 'shop-b', 'server.js'));
+
+  // The frameworks a project uses are read again by every scan: the
+  // second scan of one directory sees a dependency added after the first.
+  const NR = 'object-ownership';
+  const again = join(OUT, NR, 'rescan');
+  rmSync(again, { recursive: true, force: true });
+  mkdirSync(again, { recursive: true });
+  writeFileSync(join(again, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.1.0"}}\n');
+  const first = scan(again, { only: [NR] }).findings.length;
+  writeFileSync(join(again, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.1.0","hono":"4.9.0"}}\n');
+  const second = fps(scan(again, { only: [NR] }));
+  ok('route frameworks: a second scan of the same directory sees a framework added since the first', first === 0 && second.join() === `${NR}|not-read|.|hono`, `${first} then ${second.join(', ')}`);
+  const front = fps(scan(two, { only: [CO] }));
+  ok('client-only auth: a front end with no routes of its own is paired with the API beside it', front.join() === `${CO}|shop-a/server.js|GET /api/admin/stats`, front.join(', '));
 }
 
 // ---- client-only-auth (k08) ----

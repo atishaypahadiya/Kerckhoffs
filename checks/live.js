@@ -17,6 +17,7 @@
 
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { csp } from '../lib/headers.js';
+import { projectOf } from '../lib/refs.js';
 import { client, canary, timingLock } from '../lib/live.js';
 import { perFile } from '../lib/isolate.js';
 import { finding } from '../core/finding.js';
@@ -72,7 +73,7 @@ export function routeTable(root, gaps = []) {
     const { routes, uses } = routesIn(file, read.text, read.tokens);
     for (const r of routes) {
       const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
-      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn });
+      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, project: projectOf(root, file) ?? '.' });
     }
   });
   return out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
@@ -122,7 +123,15 @@ export async function probe(root, { target, live = null, env = process.env, only
   const notes = [];
   const out = [];
   const http = client(target, resolver ? { resolver } : {});
-  const routes = routeTable(root, gaps);
+  let routes = routeTable(root, gaps);
+  // One target serves one app. With routes in more than one project, which
+  // one it serves is not known, and probing another's routes would read
+  // its 404s as findings: the route probes are not run.
+  const projects = [...new Set(routes.map((r) => r.project))];
+  if (projects.length > 1) {
+    gaps.push(`live: routes are read from ${projects.length} projects (${projects.slice(0, 4).join(', ')}${projects.length > 4 ? ', ...' : ''}), and which one ${target.href} serves is not known; the route probes were not run. Run --live on the directory of the project it serves.`);
+    routes = [];
+  }
   // Where the server is made: the place a header, cookie or static-file
   // fix goes when the finding has no route of its own.
   const anchor = serverAnchor(root, gaps);

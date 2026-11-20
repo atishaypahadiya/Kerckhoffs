@@ -14,7 +14,9 @@
 //     comparison needs.
 // A table the migrations create without an owner-like column (user_id,
 // owner_id, author_id, account_id, created_by, ...) holds shared rows,
-// such as products, and is not judged.
+// such as products, and is not judged. The migrations are the route's own
+// project's (the directory with its package.json) and those in the
+// directories above it; a sibling project's never count.
 //
 // The commonest shape only: ownership checked in a helper, in middleware
 // that loads the record, or by row-level security is not seen, and a
@@ -25,6 +27,7 @@ import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
+import { projectOf } from '../lib/refs.js';
 import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } from '../lib/routes.js';
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
@@ -40,16 +43,38 @@ const CONVERT = ['String', 'Number', 'parseInt', 'BigInt', 'decodeURIComponent']
 const CALLER_ID = /^(?:id|sub|uid|userId|user_id)$/;
 const CALLER_ROOT = /^(?:user|session|currentUser|caller|viewer|me|claims|auth|account|principal|token)$/;
 
-// Tables the SQL files under root create, with their columns.
-function tablesOf(root, gaps) {
-  const out = new Map();
+// The SQL files under root, each with the tables it creates and their
+// columns: [{ dir, tables: Map(name -> columns) }], dir being the file's
+// directory.
+function sqlFilesOf(root, gaps) {
+  const out = [];
   for (const file of walk(root, (n) => n.endsWith('.sql'))) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
+    const tables = new Map();
     for (const m of text.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?([A-Za-z_][\w$]*)"?\.)?"?([A-Za-z_][\w$]*)"?\s*\(([\s\S]*?)\);/gi)) {
       const cols = m[3].split(/,(?![^(]*\))/).map((c) => c.trim().match(/^"?([A-Za-z_][\w$]*)"?/)?.[1]).filter(Boolean);
-      out.set(m[2].toLowerCase(), cols);
+      tables.set(m[2].toLowerCase(), cols);
     }
+    out.push({ file, tables });
   });
+  return out;
+}
+
+// The tables a project sees: those created by SQL in the project itself
+// and in the directories above it (a monorepo's shared migrations), never
+// a sibling project's. project is projectOf's directory ('.' at the root),
+// or null for a file in no project.
+function tablesFor(root, sql, project, cache) {
+  const key = project ?? '\0';
+  if (cache.has(key)) return cache.get(key);
+  const out = new Map();
+  for (const s of sql) {
+    const own = projectOf(root, s.file);
+    const visible = own === project || own === null || own === '.' || (project !== null && project.startsWith(`${own}/`));
+    if (!visible) continue;
+    for (const [t, cols] of s.tables) out.set(t, cols);
+  }
+  cache.set(key, out);
   return out;
 }
 
@@ -142,11 +167,13 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const tables = tablesOf(root, gaps);
+  const sql = sqlFilesOf(root, gaps);
+  const seen = new Map();
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
     const { text, tokens } = read;
+    const tables = tablesFor(root, sql, projectOf(root, file), seen);
     const { routes, uses } = routesIn(file, text, tokens);
     for (const r of routes) {
       if (!r.handler?.req) continue;
