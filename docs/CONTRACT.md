@@ -1,6 +1,6 @@
 # KERCKHOFFS contract
 
-What a caller can rely on when running KERCKHOFFS, version 0.2.0. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes).
+What a caller can rely on when running KERCKHOFFS, version 0.3.0. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes).
 
 ## Invocation
 
@@ -81,9 +81,9 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 | 1 | errors or warnings (whether or not the report is also partial) |
 | 2 | refused |
 | 3 | partial, no errors or warnings: something could not be read, so the silence vouches for nothing (info findings may be present) |
+| 64 | bad usage (`EX_USAGE`) |
 
 Info findings never fail a run: they are reported, in the report and on standard output, and never move the exit code. A run whose only findings are info exits 0 when complete and 3 when partial.
-| 64 | bad usage (`EX_USAGE`) |
 
 A set of exit codes shared by every specialist is proposed for ITTEN 0.5 (`research/finding1-requirements.md`). Until it is released, these are KERCKHOFFS's own.
 

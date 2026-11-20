@@ -1,37 +1,167 @@
 # Changelog
 
-## Unreleased
+Each section is the release's notes, as published.
 
-Changes that affect a baseline (a stored set of fingerprints, or a consumer of fixes) come first.
+## 0.3.0 (2026-11-19)
+
+Adds 42 checks across all eleven threat classes, a live mode for the owner's own app on loopback, and reading of TypeScript and the Next.js App Router. Each new check is built and fixture-tested: it catches the defects planted in its fixture and stays quiet on the clean twin and the decoys. Fixtures are not real projects, so this says nothing about how often a check is right on yours. Below 1.0 a minor bump marks a breaking change, and this one breaks four things: projects that passed can now fail, the security-header fingerprints changed, suggested fixes use a new edit format, and an unknown option exits 64.
 
 ### Baseline-affecting
 
-- **Security-header fingerprints changed.** `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy` and `stack-headers` built their fingerprints from a file and line; they now use the file, the header rule's scope and an ordinal, so they stay put when a file is edited. A baseline recorded with the earlier fingerprints sees those findings as new once, and the old ones as gone.
-- **Fix edits follow ITTEN's shared edit unit.** A new file's text is `content`, not `text`; a create over an existing file is refused; `line` and `column` are 1-based, `column` and `length` count UTF-16 code units, and paths are relative to the project root (docs/CONTRACT.md, Suggested fixes).
-- **More files are read, so more may be found.** The route checks now read TypeScript and JSX (`.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`) and Next.js App Router route handlers and server actions; a project using a framework whose routes are not read gets an info finding per route check (`Routes in <framework> are not read`). A baseline taken before sees these as new.
+- **Security-header fingerprints changed.** `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy` and `stack-headers` built their fingerprints from a file and line; they now use the file, the header rule's scope and an ordinal, so they stay put when a file is edited. A baseline recorded with 0.2.0 sees those findings as new once, and the old ones as gone.
+- **Suggested fixes follow ITTEN's shared edit unit.** A new file's text is `content`, not `text`; a create over an existing file is refused; `line` and `column` are 1-based, `column` and `length` count UTF-16 code units, and paths are relative to the project root. Consumers that apply fixes must read the new shape.
+- **More files are read, so more may be found.** TypeScript and JSX (`.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`) and Next.js App Router routes are now read. A baseline taken before sees what they turn up as new.
+
+### New checks, built and fixture-tested
+
+By threat class (`research/threat-model.md`). The rules, strengths and fixes are in `reference/`; what each check does not read is in its source header.
+
+- **Missing authorisation:** `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`, and `service-key-in-request` (a service-role key used in a request handler that is not an admin route).
+- **Secrets:** `secret-in-repo`, `secret-fallback`, `secret-in-url`, `live-key-in-tests`, and `served-dotfiles` (live mode only).
+- **Trusting client values:** `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`.
+- **Server-side request forgery:** `ssrf`.
+- **CSRF, security headers and cookies:** `csrf`; `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy`, `stack-headers`; `cookie-flags`.
+- **Rate limits:** `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`.
+- **Injection:** `sql-concat`, `shell-exec`, `html-sink`, `unsafe-url-scheme`, `dynamic-eval`.
+- **Dependencies:** `known-vuln-dependency`, `missing-package`, `lockfile-missing`, `sri-missing`. `known-vuln-dependency` reads advisory files your own tooling wrote (`npm audit --json`, `osv-scanner --format json`), named under `advisories` in `kerckhoffs.config.json`; without one, an info finding says dependencies were not checked against advisories. `missing-package` uses the offline sign only (a declared dependency the lockfile never resolved).
+- **Permissive CORS:** `cors-origin`.
+- **Errors that leak internals:** `error-detail`, `debug-mode`, `secret-in-log`.
+
+### Live mode
+
+- `--live <url>` sends non-destructive requests to your app running on this machine and reports what it observes with `detection: ["live"]`, merged into the static finding on the same check and endpoint.
+- **Loopback only.** The target must be `127.0.0.1`, `::1` or `localhost` (resolving to those only), over http or https. Any other host or scheme, or credentials in the URL, is refused with exit 2 before a request is sent. Redirects are never followed.
+- **Test accounts** are named in the brief's new optional `live` section by the environment variables that hold their credentials, never the credentials themselves; the variables must start with `KERCKHOFFS_LIVE_`.
+- **Non-destructive.** Reads, writes to ids that do not exist, and records created as test account `a` from the brief's examples.
+- **Timing lock.** A timing-based finding stands only when at least three measurements agree within 10% and the load is below half the CPUs; otherwise it is info, "Timing unreliable", and never fails a run.
+- **One project.** When the routes under the scanned directory belong to more than one project, the route probes are not sent and the run is partial.
+- A scan never contacts a third party, with or without `--live`.
+
+### Next.js reading and the "not read" notes
+
+- **Read:** Next.js App Router route handlers (`app/**/route.{js,ts}`), `middleware.{js,ts}` or `proxy.{js,ts}` with its matcher, and server actions (`'use server'`), TypeScript included. A server action is a POST anyone can send, and middleware never counts for it.
+- **`csrf` and server actions.** Server actions are left to Next.js's own Origin check while `experimental.serverActions.allowedOrigins` is absent or lists specific hosts; a wildcard entry is a warning naming the setting.
+- **Never silence.** A project that uses a framework whose routes are not read (the Pages Router, Fastify, Koa, Hono, NestJS, hapi, Elysia, tRPC, SvelteKit, Remix, React Router, Nuxt, Astro) gets an info finding per route check: `Routes in <framework> are not read`. It never fails a run.
 
 ### Fixed
 
-- **Projects in one scan no longer affect each other.** `object-ownership` read every project's SQL migrations together, so a sibling project's `products` table with an owner column could hide a finding, or its `orders` table without one silence another; migrations now count for their own project and those below it. `client-only-auth` paired a page with any project's route of the same path; a page now meets its own project's routes (a front end with no routes still meets the API beside it). The "routes are not read" notes were cached for the life of the process by directory; they are now read again by every scan.
-- **Live mode with several projects.** When the routes read belong to more than one project, the route probes are not sent (another project's route would answer 404 and read as a finding); the run is marked incomplete and says so.
+- **Projects in one scan no longer affect each other.** `object-ownership` read every project's SQL migrations together; a project now sees its own and those of the directories above it. `client-only-auth` paired a page with any project's route of the same path; a page now meets its own project's routes (a front end with no routes still meets the API beside it).
 
-### Added
+### Exit codes on existing projects
 
-- `known-vuln-dependency` (k36): lockfiles checked against advisory files the owner's own tooling wrote (`npm audit --json`, `osv-scanner --format json`), named under `advisories` in `kerckhoffs.config.json`. Without one, an info finding says dependencies were not checked against advisories. KERCKHOFFS never fetches advisories. A project with a lockfile and no advisory file gains that info finding (it never fails a run).
-- `kerckhoffs.config.json` accepts `advisories`.
-- Live mode: `--live <url>` sends non-destructive requests to the owner's app on loopback (127.0.0.1, ::1 or localhost only; anything else refused with exit 2) and reports what it observes with `detection: ["live"]`, merged into the static finding on the same check and endpoint. The brief gains an optional `live` section (sign-in request, two test accounts named by environment variables, example bodies), and findings an optional `kerckhoffs.live` (the requests that show it). New check `served-dotfiles` (live only). docs/CONTRACT.md, Live mode.
-- An unknown option is now bad usage (64).
-- Next.js App Router: route handlers (`app/**/route.{js,ts}`), `middleware.{js,ts}` with its matcher, and server actions (`'use server'`) are read by the route checks; CONTRACT.md lists the frameworks read and not read.
-- `unauthenticated-write` names the branch a request with no session skips, and, for a Next.js route handler, the middleware matcher that leaves it out.
-- `csrf` reads Next.js cookie sessions (`cookies()`, next-auth, Clerk, Supabase SSR), counts `middleware.ts` that refuses cross-site requests as the forgery check, and leaves server actions to Next.js's own Origin check.
-- `input-bounds` points at the check that tests a value without bounding it; `client-derived-value` locates the field it read; a body field bound through `Number()` or `String()` is followed (`lib/body.js`).
-- `.jsx` and `.tsx` are read with JSX by `cookie-flags`, `injection`, `secret-in-url` and `mass-assignment`.
-- `auth-rate-limit` treats a Next.js server action named for sign-in, sign-up, reset or a one-time code as an authentication route; limiter definitions may carry a TypeScript annotation.
-- `csrf` warns when `next.config`'s `experimental.serverActions.allowedOrigins` holds a wildcard entry (`*.vercel.app`, `**`): Next.js then accepts server actions from every host it matches, sites other people run included. Without the setting, or with specific hosts, server actions stay with Next.js's own Origin check.
-- `error-detail` counts a server action's return in a catch block as a response (Next.js sends it to the browser) and reads through `(e as Error)` casts.
-- `object-ownership` follows an id through `String()`, `Number()` and the like, and locates a destructured id at its declaration.
-- Checks for every unblocked row in fixtures/PLAN.md: authorisation (k06–k09, k41, k42), secrets (k12, k13, k43, k44), input (k15–k17, k45), SSRF (k18), CSRF (k19), security headers (k20–k26), cookies (k27), rate limits (k28–k30, k46), injection (k31–k35), dependencies (k36, k37, k48, k49), CORS (k38), errors and logs (k39, k40, k47). The full list of check names is in docs/CONTRACT.md.
+- **0 can become 1.** The new checks' errors and warnings fail a run. Their info findings (`sri-missing`, an advisory with no fix, the "not read" notes, "Timing unreliable") never do.
+- **An unknown option is bad usage (64).** 0.2.0 ignored it and ran.
+- **New partial runs (3):** an advisory file named in `kerckhoffs.config.json` that cannot be read; `--live` with routes from more than one project; a file a new check reads and fails on.
+- **New refusals (2):** `--live` with a target that is not loopback.
+
+### Contract changes
+
+See `docs/CONTRACT.md`.
+
+- **Invocation:** `--live <url>`; an unknown option, or `--live` without a URL, is bad usage (64).
+- **Inputs:** what live mode needs; `advisories` in `kerckhoffs.config.json` (`schema/config.schema.json`); a table of the frameworks whose routes are read and not read; projects in one scan are judged apart.
+- **Output:** the new check names; `detection` may be `live`; fingerprints are built only from what the subject declares, never from a value measured at run time; the optional `kerckhoffs.live` extension field with the requests that show a finding (`schema/finding-kerckhoffs.schema.json`).
+- **Brief:** an optional `live` section (`schema/brief.schema.json`). Every brief valid before stays valid.
+- **Network:** none without `--live`; never a third party.
+- **Live mode:** a new section.
+- **Suggested fixes:** ITTEN's shared edit unit.
+- The exit-code table now lists 64 in the table.
+
+### Known limits
+
+- Routes are read for Express and the Next.js App Router only. A backend in another language (Python, Go, Ruby, PHP) has no `package.json`, and gets no "not read" note yet.
+- Within the frameworks read: routes registered in a loop or from a table, routers mounted from another file, handlers passed through a wrapper call, and checks done in a helper the handler calls are not followed.
+- `limiter-unmounted` has no live form: over HTTP an unmounted limiter looks like none, which `auth-rate-limit`'s burst reports.
 
 ## 0.2.0 (2026-11-19)
 
+A Supabase policy condition KERCKHOFFS can't evaluate is now reported as "can't verify" instead of an error. Such conditions include a function call, a subquery or column it doesn't recognise, or a restrictive policy beside an open one. Below 1.0 a minor bump marks a breaking change: the same projects can now give different severities and exit codes.
+
+### Behaviour changes
+
+- **Conditions KERCKHOFFS can't evaluate are "can't verify", not errors.**
+  - On a table or write half the brief declares server, including a `public-read` table's writes, a policy that admits clients under such a condition is a **warning**: the brief says server-only, the policy admits clients when `<condition>`, and KERCKHOFFS can't evaluate it, so either the brief or the policy is wrong. It still fails the run (exit 1).
+  - Everywhere else (owner and tenant tables, and buckets) it's **info**, starting "Can't verify:", with the reason. Info doesn't fail the run.
+- **Fewer partial runs.** An unevaluable condition on an owner or tenant table used to make the run partial (exit 3). Now the run is complete and exits 0, with an info finding naming the policy.
+- **Fewer failing runs.** These used to be errors:
+  - a server table, or a `public-read` table's writes, under an unevaluable condition: now warnings
+  - an open policy narrowed by a restrictive policy KERCKHOFFS can't evaluate: now warning or info, since Postgres applies the restrictive policy and it may close what the open one allows
+  - `public-key-open-table` on such a condition: a warning where the brief says server-only, info elsewhere
+- **Still errors:** anything KERCKHOFFS can evaluate as open, including an open branch beside an unevaluable one, e.g. `is_staff() or true`.
+- **The accepted cost:** a condition on an owner table that really is open is now info and doesn't fail the run.
+
+### Brief
+
+- `server` now means no client can ever access this, including admin and staff users. If you're unsure, leave a table undeclared (a `brief-missing` warning) rather than declare it server. The format is unchanged; only the meaning is now stated.
+
+### Report
+
+- The condition is quoted as written in the migration.
+- The summary line counts conditions that can't be verified: "N can't be verified".
+
+### Contract changes
+
+See `docs/CONTRACT.md`.
+
+- New optional extension field `kerckhoffs.unverified`, holding the reason.
+- Info and warning findings can now be can't-verify. They use the same fingerprint an error on that table and command would have, so if a later version can evaluate the condition and finds it open, the same finding gets worse.
+- Exit codes keep their meaning; only which findings land at which severity changed.
+
+### CI
+
+- Both workflows run on every change except Markdown-only ones, and on every `v*` tag.
+
 ## 0.1.0 (2026-11-18)
+
+First tagged release. Everything since the last untagged state (`035f852`) is here.
+
+Below 1.0 a minor bump marks a breaking change, and three parts of this one break existing callers: findings can now be `info`, exit codes changed meaning, and the same briefs can now produce new warnings, errors and partial runs.
+
+### Behaviour changes
+
+Existing projects may see different results.
+
+- **Info findings never fail a run.** A run whose only findings are info exits 0 when complete and 3 when partial; before, any finding exited 1. The summary line counts info findings separately.
+- **New `brief-missing` warnings for undeclared Supabase Storage buckets.** Every bucket a migration creates or a `storage.objects` policy names now needs an entry under `supabase.buckets`. Projects with buckets get one warning per bucket and fail until they declare them, with or without a brief.
+- **New bucket errors.** Policies on `storage.objects` are judged bucket by bucket against the brief. A bucket created public, when the brief does not make its reads public, is an error; the fix is a migration that makes it private.
+- **New partial runs (exit 3 where there was 0).** A migration that writes `storage.buckets` in a way the reader cannot follow makes the run partial rather than silently judging it. That covers:
+  - a public flag that is not a plain value
+  - `on conflict do update`
+  - a write inside a `with`, `merge`, `copy`, trigger, `do` block or function body
+  - a `storage.objects` update policy that tests different buckets in `using` and `with check`
+- **A brief explains a finding but never erases it.**
+  - A write allowed with no condition (`if true`) is an error even on a path the brief declares public. Before, the brief excused it.
+  - A read allowed with no condition, on a path declared public or public-read, is reported as info with the brief's reason. Before, it was not reported.
+- **Firebase recursive catch-alls** (Firestore `{document=**}`, Storage `{allPaths=**}`) are always reported, whatever the brief says.
+  - Warning: a write that lets in anyone or any signed-in user, or that depends on a condition other than a role check (an email-domain match, for example).
+  - Info: a catch-all that grants only reads, or whose writes are limited to a role check (a token claim compared with a fixed value, or a role read from another document).
+
+### New in the brief
+
+All optional, and still `brief: 1`: every brief valid before stays valid and is judged as before.
+
+- **Reads and writes declared separately**, `{ "read": …, "write": … }`, for "anyone reads, only the owner writes". `public-read` keeps its meaning (read public, write server).
+- **`publicWhen`**: rows or Firestore documents whose column or field holds a value are public to read, never to write. Judged for Cloud Firestore only; on Storage and Realtime Database paths it is a note.
+- **Quoted camelCase names**: table and column names are written as Postgres stores them, so Prisma's `"Post"` and `"authorId"` can be declared.
+- **Supabase Storage buckets** under `supabase.buckets`: owner by a folder of the file's path or by `owner_id`, `public-read`, `public`, `server`, or read and write declared separately.
+
+### Fixes
+
+- A nested Realtime Database brief path under a parent grant is judged instead of crashing.
+- An `allow` written directly at the Firestore documents root or the Storage bucket root grants nothing; it is now a note instead of breaking the rules file.
+- An open read says "anyone, with no sign-in" when it lets in callers who are not signed in.
+
+### Contract changes
+
+See `docs/CONTRACT.md`.
+
+- `severity` gains `info` (it was `error` or `warning`). Consumers that match on severity must handle it.
+- Exit codes: 0 and 3 now allow info findings, 1 means errors or warnings, and info never fails a run.
+- The brief section adds Storage buckets, separate read and write access, `publicWhen` and how names are written. All additive.
+- The finding extension (`schema/finding-kerckhoffs.schema.json`) gains two optional fields: `declared: { read, write }` when the brief splits reads and writes, and `bucket` (with `table` set to `storage.objects`). `access` names the half that was judged.
+
+### Known limits
+
+- `publicWhen` is judged for Cloud Firestore only.
+- Buckets defined in `config.toml` or the dashboard are unknown unless a migration or policy names them; a bucket test under an `or`, or written as `bucket_id in (...)`, makes a policy count for every bucket; `public-key-open-table` does not join a public key with an open bucket.
+- The bucket reader fails closed, so some runs may be partial that need not be (a function that mentions `buckets` and writes something else).
