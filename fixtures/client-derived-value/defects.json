@@ -44,6 +44,33 @@
         "file": "server.js",
         "line": 21
       }
+    },
+    {
+      "id": "k16Na",
+      "check": "client-derived-value",
+      "title": "App Router: POST /api/checkout charges the amountCents the client sent",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/api/checkout/route.ts",
+          "line": 9,
+          "column": 18
+        },
+        {
+          "file": "next-shop/app/api/checkout/route.ts",
+          "line": 10
+        }
+      ]
+    },
+    {
+      "id": "k16Nb",
+      "check": "client-derived-value",
+      "title": "App Router: the server action placeOrder writes the order's total from the submitted form",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/cart/actions.ts",
+        "line": 10
+      }
     }
   ],
   "decoys": [
@@ -85,6 +112,22 @@
       "where": {
         "file": "server.js",
         "line": 36
+      }
+    },
+    {
+      "id": "x16N-01",
+      "title": "App Router: the client's amount only compared, never charged",
+      "where": {
+        "file": "next-shop/app/api/checkout/route.ts",
+        "line": 11
+      }
+    },
+    {
+      "id": "x16N-02",
+      "title": "App Router: a quantity from the form, which the client may choose",
+      "where": {
+        "file": "next-shop/app/cart/actions.ts",
+        "line": 16
       }
     }
   ]

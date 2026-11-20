@@ -89,7 +89,7 @@ export function run(root) {
       const locations = [{ file, line: tokens[first.w.at].line, column: tokens[first.w.at].column }];
       if (first.local) {
         const b = locals.get(first.local);
-        if (b.line !== locations[0].line) locations.push({ file, line: b.line });
+        if (b.line !== locations[0].line) locations.push({ file, line: b.line, ...(b.column ? { column: b.column } : {}) });
       }
       const kinds = [...new Set(fields.map(KIND))];
       findings.push(finding({

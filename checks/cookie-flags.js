@@ -237,7 +237,7 @@ export function run(root) {
     const text = decode(readFileSync(join(root, file)));
     if (!/cookie|session/i.test(text)) return;
     let tokens;
-    try { tokens = tokenize(text); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
     for (const c of cookiesIn(tokens, text)) {
       cookies++;

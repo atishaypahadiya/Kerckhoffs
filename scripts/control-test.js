@@ -551,6 +551,21 @@ for (const signup of [true, false]) {
   ok('ssrf: the image proxy with redirects off but no host check is reported for the missing check', fps(scan(h, { only: [SS] })).join() === `${SS}|server.js|GET /api/image` && /no check of the host/.test(scan(h, { only: [SS] }).findings[0]?.message ?? ''), fps(scan(h, { only: [SS] })).join(', '));
 }
 
+// ---- Next.js forms: what keeps their decoys quiet ----
+{
+  const d = copy('csrf', 'next-no-middleware', { twin: 'clean' });
+  rmSync(join(d, 'next-shop', 'middleware.ts'));
+  const got = fps(scan(d, { only: ['csrf'] }));
+  ok("csrf: without middleware.ts's Sec-Fetch-Site check, the App Router PUT /api/settings/theme is reported; the server action never is", got.join() === 'csrf|next-shop/app/api/settings/theme/route.ts|unguarded', got.join(', '));
+  const u = copy('unauthenticated-write', 'next-matcher', { twin: 'clean' });
+  const mw = join(u, 'next-shop', 'middleware.ts');
+  writeFileSync(mw, readFileSync(mw, 'utf8').replace("'/api/cart/:path*', ", ''));
+  const got2 = fps(scan(u, { only: ['unauthenticated-write'] }));
+  ok('unauthenticated-write: with /api/cart out of the matcher, the App Router DELETE /api/cart/items/:id is reported', got2.join() === 'unauthenticated-write|next-shop/app/api/cart/items/[id]/route.ts|DELETE /api/cart/items/:id', got2.join(', '));
+  writeFileSync(mw, readFileSync(mw, 'utf8').replace("export const config = {", "// export const config = { matcher: ['/:path*'] };\nexport const config = {"));
+  ok('unauthenticated-write: a matcher in a comment is not read', fps(scan(u, { only: ['unauthenticated-write'] })).join() === got2.join());
+}
+
 // ---- csrf (k19) ----
 {
   const CS = 'csrf';

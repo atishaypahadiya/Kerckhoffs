@@ -18,6 +18,10 @@
 //     unauthenticated-write reads them), which no forgery check can
 //     protect: a link or an image tag sends it. One finding per route.
 // SameSite cookies are a second layer, not the control (HDR-13).
+// Next.js: route handlers are judged, and middleware.ts counts as the
+// forgery check for the paths it matches when it refuses a request whose
+// Sec-Fetch-Site or Origin it tests; server actions are not judged (Next.js
+// checks their Origin).
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
@@ -30,9 +34,12 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'csrf';
-const COOKIE_AUTH = /\breq\.cookies\b|\breq\.session\b|headers\.cookie\b|['"`]cookie['"`]|express-session|cookie-session|cookieSession|iron-session|getIronSession|\bres\.cookie\s*\(|['"`]set-cookie['"`]/i;
+// Next.js: cookies() from next/headers, request.cookies, and the session
+// libraries that keep the session in a cookie (next-auth, Auth.js, Clerk,
+// Supabase's SSR client).
+const COOKIE_AUTH = /\bcookies\s*\(\s*\)|\.cookies\.(?:get|set|has)\s*\(|['"`](?:next-auth|@auth\/[\w-]+|@clerk\/nextjs[\w/-]*|@supabase\/ssr)['"`]|\breq\.cookies\b|\breq\.session\b|headers\.cookie\b|['"`]cookie['"`]|express-session|cookie-session|cookieSession|iron-session|getIronSession|\bres\.cookie\s*\(|['"`]set-cookie['"`]/i;
 const GUARD_NAME = /csrf|xsrf|csurf|lusca|sameOrigin|sameSite|checkOrigin|verifyOrigin|originCheck|fetchSite|secFetch/i;
-const GUARD_TEXT = /sec-fetch-site|x-csrf-token|x-xsrf-token|csrf|\bheaders\.origin\b|\[['"`]origin['"`]\]/i;
+const GUARD_TEXT = /sec-fetch-site|x-csrf-token|x-xsrf-token|csrf|\bheaders\.origin\b|\[['"`]origin['"`]\]|\.get\(\s*['"`]origin['"`]\s*\)/i;
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|delete)\b/i;
 const WRITE_CALL = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|remove|destroy|create|save)$/;
 
@@ -70,6 +77,10 @@ export function run(root) {
     const open = [];
     for (const r of routes) {
       if (!r.handler) continue;
+      // A Next.js server action accepts only POST, and Next.js aborts one
+      // whose Origin is not the Host [S64]: the forgery check is the
+      // framework's. Route handlers get no such check.
+      if (r.kind === 'action') continue;
       const { from, to } = r.handler;
       const guarded = middlewareOf(r, uses).some((m) => m.name && GUARD_NAME.test(m.name)) || GUARD_TEXT.test(text.slice(tokens[from].start, tokens[to].end));
       if (r.method === 'GET') {

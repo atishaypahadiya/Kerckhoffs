@@ -27,6 +27,26 @@
         "file": "server.js",
         "line": 20
       }
+    },
+    {
+      "id": "k18Na",
+      "check": "ssrf",
+      "title": "App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/api/link-preview/route.ts",
+        "line": 10
+      }
+    },
+    {
+      "id": "k18Nb",
+      "check": "ssrf",
+      "title": "App Router: the server action importAvatar fetches whatever URL the form names",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/account/avatar/actions.ts",
+        "line": 10
+      }
     }
   ],
   "decoys": [
@@ -52,6 +72,22 @@
       "where": {
         "file": "public/preview.js",
         "line": 3
+      }
+    },
+    {
+      "id": "x18N-01",
+      "title": "App Router: the request picks a query value; the host is written in the code",
+      "where": {
+        "file": "next-shop/app/api/weather/route.ts",
+        "line": 6
+      }
+    },
+    {
+      "id": "x18N-02",
+      "title": "App Router: a destination resolved and refused when private, with redirects off",
+      "where": {
+        "file": "next-shop/app/api/webhooks/test/route.ts",
+        "line": 15
       }
     }
   ]

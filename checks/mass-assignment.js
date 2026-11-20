@@ -29,7 +29,7 @@ import { checked } from '../lib/extension.js';
 
 export const CHECK = 'mass-assignment';
 const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|create|createMany|save|findByIdAndUpdate|findOneAndUpdate|bulkCreate|build|merge)$/;
-const CLIENT = /\.(?:jsx|tsx|vue|svelte)$/;
+const CLIENT = /\.(?:vue|svelte)$/;
 
 // Write calls in from..to whose arguments hold the whole body:
 // [{ at, line, column, name, rest, how }].
@@ -111,8 +111,8 @@ export function run(root) {
         `${file}:${w.line} passes a whole form (${w.name ?? 'Object.fromEntries(new FormData(...))'}) to ${w.call}, so whoever submits it chooses the columns: a field added in the browser's tools is written too. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
     }
   });
-  // Client components (.jsx, .tsx, .vue, .svelte) are read as tokens where
-  // they can be; a file that cannot is noted.
+  // Vue and Svelte components are read as tokens where they can be; a file
+  // that cannot is noted. (.jsx and .tsx are read above, with JSX.)
   for (const file of walk(root, (n) => CLIENT.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     if (!/new\s+FormData/.test(text)) return;

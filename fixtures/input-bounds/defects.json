@@ -27,6 +27,26 @@
         "file": "server.js",
         "line": 8
       }
+    },
+    {
+      "id": "k17Na",
+      "check": "input-bounds",
+      "title": "App Router: POST /api/cart checks that quantity is a whole number, never its range, and writes it",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/api/cart/route.ts",
+        "line": 11
+      }
+    },
+    {
+      "id": "k17Nb",
+      "check": "input-bounds",
+      "title": "App Router: the server action book prices a stay by the nights the form sends, checked only for being a number",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/stays/[id]/actions.ts",
+        "line": 10
+      }
     }
   ],
   "decoys": [
@@ -60,6 +80,22 @@
       "where": {
         "file": "server.js",
         "line": 34
+      }
+    },
+    {
+      "id": "x17N-01",
+      "title": "App Router: a rating bounded on both sides before its write",
+      "where": {
+        "file": "next-shop/app/api/reviews/route.ts",
+        "line": 10
+      }
+    },
+    {
+      "id": "x17N-02",
+      "title": "App Router: a zod schema bounding an amount on both sides, in a server action file",
+      "where": {
+        "file": "next-shop/app/gift-cards/actions.ts",
+        "line": 7
       }
     }
   ]

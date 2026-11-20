@@ -27,6 +27,26 @@
         "file": "server.js",
         "line": 14
       }
+    },
+    {
+      "id": "k19Na",
+      "check": "csrf",
+      "title": "App Router: GET /api/unsubscribe changes state for the signed-in user: any page can trigger it with an image tag",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/api/unsubscribe/route.ts",
+        "line": 10
+      }
+    },
+    {
+      "id": "k19Nb",
+      "check": "csrf",
+      "title": "App Router: POST /api/account/email changes the email of the user its cookie names, from a request any site can send",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/api/account/email/route.ts",
+        "line": 6
+      }
     }
   ],
   "decoys": [
@@ -60,6 +80,30 @@
       "where": {
         "file": "api/server.js",
         "line": 6
+      }
+    },
+    {
+      "id": "x19N-01",
+      "title": "App Router: a write under the path middleware.ts's Sec-Fetch-Site check covers",
+      "where": {
+        "file": "next-shop/app/api/settings/theme/route.ts",
+        "line": 7
+      }
+    },
+    {
+      "id": "x19N-02",
+      "title": "App Router: a server action that writes for the signed-in user; Next.js checks its Origin",
+      "where": {
+        "file": "next-shop/app/account/actions.ts",
+        "line": 7
+      }
+    },
+    {
+      "id": "x19N-03",
+      "title": "App Router: a GET that only reads",
+      "where": {
+        "file": "next-shop/app/api/me/route.ts",
+        "line": 9
       }
     }
   ]

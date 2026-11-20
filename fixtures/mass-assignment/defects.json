@@ -44,6 +44,33 @@
         "file": "public/signup.js",
         "line": 6
       }
+    },
+    {
+      "id": "k15Na",
+      "check": "mass-assignment",
+      "title": "App Router: PATCH /api/profile passes the JSON body, whole, as Prisma data: a request can set role or plan",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/api/profile/route.ts",
+          "line": 10,
+          "column": 3
+        },
+        {
+          "file": "next-shop/app/api/profile/route.ts",
+          "line": 11
+        }
+      ]
+    },
+    {
+      "id": "k15Nb",
+      "check": "mass-assignment",
+      "title": "App Router: the server action saveListing writes every field of the submitted form, so a request can add featured or sellerId",
+      "severity": "error",
+      "where": {
+        "file": "next-shop/app/listings/[id]/edit/actions.ts",
+        "line": 10
+      }
     }
   ],
   "decoys": [
@@ -69,6 +96,30 @@
       "where": {
         "file": "public/signup.js",
         "line": 10
+      }
+    },
+    {
+      "id": "x15N-01",
+      "title": "App Router: the body through a strict zod schema before the write",
+      "where": {
+        "file": "next-shop/app/api/profile/bio/route.ts",
+        "line": 10
+      }
+    },
+    {
+      "id": "x15N-02",
+      "title": "App Router: a server action that writes the one field it takes",
+      "where": {
+        "file": "next-shop/app/listings/[id]/edit/actions.ts",
+        "line": 16
+      }
+    },
+    {
+      "id": "x15N-03",
+      "title": "App Router: a page binding the action to its form; nothing here writes",
+      "where": {
+        "file": "next-shop/app/listings/[id]/edit/page.tsx",
+        "line": 6
       }
     }
   ]

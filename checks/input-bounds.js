@@ -103,6 +103,21 @@ function schemaFields(tokens) {
   return out;
 }
 
+// The first if before index `before` whose condition reads the value v
+// (its local name, or req.body.<field>): a token, or null.
+function partialCheck(tokens, from, before, v, req) {
+  for (let i = from; i < before; i++) {
+    if (!isName(tokens[i], 'if') || !isPunct(tokens[i + 1], '(')) continue;
+    const ce = closing(tokens, i + 1);
+    if (ce < 0 || ce > before) continue;
+    for (let k = i + 2; k < ce; k++) {
+      if (v.local && isName(tokens[k], v.name) && !isPunct(tokens[k - 1], '.')) return tokens[i];
+      if (isName(tokens[k], req) && isName(tokens[k + 2], 'body') && isName(tokens[k + 4], v.field)) return tokens[i];
+    }
+  }
+  return null;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -149,6 +164,10 @@ export function run(root) {
       const u = tokens[loose[0].use];
       const locations = [{ file, line: u.line }];
       if (loose[0].line && loose[0].line !== u.line) locations.push({ file, line: loose[0].line });
+      // A check that tests the value but not its range (isNaN, isInteger,
+      // a single comparison): where the bounds belong.
+      const partial = partialCheck(tokens, from, loose[0].use, loose[0], req);
+      if (partial && !locations.some((l) => l.line === partial.line)) locations.push({ file, line: partial.line });
       const names = [...new Set(loose.map((v) => v.field))];
       findings.push(finding({
         specialist: 'kerckhoffs',

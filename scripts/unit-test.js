@@ -418,10 +418,10 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
 }
 // ---- lib/body.js ----
 {
-  const src = "async (req, res) => { const { total, items: list, ...rest } = req.body; const all = req.body; const ok = schema.parse(req.body); const n = req.body.quantity; const j = await req.json(); }";
+  const src = "async (req, res) => { const { total, items: list, ...rest } = req.body; const all = req.body; const ok = schema.parse(req.body); const n = req.body.quantity; const j = await req.json(); const c = Number(req.body.cents); const m = f(req.body.x); }";
   const t = tokenize(src);
   const b = bodyIn(t, 0, t.length - 1, 'req');
-  ok('body: fields (with renames), a rest binding, wholes, direct reads and await req.json() are read; a schema\'s result is not the body', [...b.fields.keys()].join() === 'total,list' && b.fields.get('list').field === 'items' && [...b.wholes.keys()].join() === 'rest,all,j' && b.wholes.get('rest').rest && b.direct.map((d) => d.field).join() === 'quantity', `${[...b.fields.keys()]} | ${[...b.wholes.keys()]} | ${b.direct.map((d) => d.field)}`);
+  ok('body: fields (with renames, and const x = req.body.f or Number(req.body.f), not f(req.body.x)), a rest binding, wholes, direct reads and await req.json() are read; a schema\'s result is not the body', [...b.fields.keys()].join() === 'total,list,n,c' && b.fields.get('list').field === 'items' && b.fields.get('c').field === 'cents' && [...b.wholes.keys()].join() === 'rest,all,j' && b.wholes.get('rest').rest && b.direct.map((d) => d.field).join() === 'quantity,cents,x', `${[...b.fields.keys()]} | ${[...b.wholes.keys()]} | ${b.direct.map((d) => d.field)}`);
 }
 
 // ---- lib/git.js ----

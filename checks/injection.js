@@ -152,7 +152,7 @@ export function run(root) {
     // ---- Token checks ----
     if (TOKEN_CODE.test(file) && /query|exec|spawn|eval|Function|setTimeout|setInterval|runIn|Script|raw|redirect|execa/.test(text)) {
       let tokens = null;
-      try { tokens = tokenize(text); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message}); SQL, shell, eval and redirect sinks not judged`); }
+      try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message}); SQL, shell, eval and redirect sinks not judged`); }
       if (tokens) tokenChecks(file, text, tokens, push);
     }
     // ---- Text checks: HTML sinks ----

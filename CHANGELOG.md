@@ -18,6 +18,9 @@ Changes that affect a baseline (a stored set of fingerprints, or a consumer of f
 - An unknown option is now bad usage (64).
 - Next.js App Router: route handlers (`app/**/route.{js,ts}`), `middleware.{js,ts}` with its matcher, and server actions (`'use server'`) are read by the route checks; CONTRACT.md lists the frameworks read and not read.
 - `unauthenticated-write` names the branch a request with no session skips, and, for a Next.js route handler, the middleware matcher that leaves it out.
+- `csrf` reads Next.js cookie sessions (`cookies()`, next-auth, Clerk, Supabase SSR), counts `middleware.ts` that refuses cross-site requests as the forgery check, and leaves server actions to Next.js's own Origin check.
+- `input-bounds` points at the check that tests a value without bounding it; `client-derived-value` locates the field it read; a body field bound through `Number()` or `String()` is followed (`lib/body.js`).
+- `.jsx` and `.tsx` are read with JSX by `cookie-flags`, `injection`, `secret-in-url` and `mass-assignment`.
 - `object-ownership` follows an id through `String()`, `Number()` and the like, and locates a destructured id at its declaration.
 - Checks for every unblocked row in fixtures/PLAN.md: authorisation (k06–k09, k41, k42), secrets (k12, k13, k43, k44), input (k15–k17, k45), SSRF (k18), CSRF (k19), security headers (k20–k26), cookies (k27), rate limits (k28–k30, k46), injection (k31–k35), dependencies (k36, k37, k48, k49), CORS (k38), errors and logs (k39, k40, k47). The full list of check names is in docs/CONTRACT.md.
 
