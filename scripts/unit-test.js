@@ -539,7 +539,7 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     const cases = [['com', true, 'icann'], ['co.uk', true, 'icann'], ['vercel.app', true, 'private'], ['github.io', true, 'private'], ['example.com', false, null], ['foo.ck', true, 'icann'], ['www.ck', false, null], ['localhost', true, null], ['VERCEL.APP', true, 'private']];
     const bad = cases.filter(([d, p, sec]) => isPublicSuffix(d) !== p || pslSection(d) !== sec);
     ok("psl: exact, wildcard (*.ck) and exception (!www.ck) rules, both sections, the default rule, and case", bad.length === 0, bad.map((x) => x[0]).join(', '));
-    const reach = [['*', 'none'], ['**', 'none'], ['app-*.example.com', 'none'], ['app.**.example.com', 'none'], ['*.vercel.app', 'public'], ['**.co.uk', 'public'], ['*.com', 'public'], ['*.example.com', 'domain'], ['*.my-proxy.com:8443', 'domain'], ['*.localhost', 'domain']];
+    const reach = [['*', 'none'], ['**', 'none'], ['app-*.example.com', 'none'], ['app.**.example.com', 'none'], ['*.vercel.app', 'public'], ['**.co.uk', 'public'], ['*.com', 'public'], ['*.example.com', 'domain'], ['*.my-proxy.com:8443', 'domain'], ['*.localhost', 'domain'], ['*.*', 'public'], ['**.*', 'public'], ['**.ck', 'public'], ['*.*.ck', 'public'], ['*.ck', 'domain']];
     const wrong = reach.filter(([e, k]) => wildcardReach(e).kind !== k);
     ok("csrf: allowedOrigins wildcards read as Next.js matches them (bare and malformed match nothing; a public suffix's hosts are anyone's)", wrong.length === 0, wrong.map(([e]) => `${e}: ${wildcardReach(e).kind}`).join(', '));
   }

@@ -615,6 +615,8 @@ for (const signup of [true, false]) {
   ok("csrf: a wildcard under localhost (a suffix only by the list's default rule, which no one outside the machine can use) is info, not a warning", local.r.findings.length === 1 && local.r.findings[0].severity === 'info' && fps(local.r).join() === `${AO}|*.localhost`, local.r.findings.map((f) => `${f.severity} ${f.fingerprint}`).join(', '));
   const dev = ao('dev', (t) => t.replace('const config: NextConfig = {', "const config: NextConfig = {\n  allowedDevOrigins: ['*.tunnel.example.com'],"));
   ok("csrf: a wildcard in allowedDevOrigins, a different setting, is not judged", fps(dev.r).length === 0, fps(dev.r).join(', '));
+  const every = ao('every', (t) => t.replace("'shop-preview.example.com',", "'*.*', '**.ck',"));
+  ok("csrf: '*.*' (every two-label name) and '**.ck' (under a wildcard rule) are warnings, each saying why", every.r.findings.length === 2 && every.r.findings.every((f) => f.severity === 'warning') && /every host of exactly 2 labels/.test(every.r.findings[0].message) && /rule \*\.ck makes every name one label under ck a public suffix/.test(every.r.findings[1].message), every.r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 160)}`).join(' / '));
   const variable = ao('variable', (t) => t.replace("'shop-preview.example.com',", "process.env.PREVIEW_HOST, '*.vercel.app',"));
   ok('csrf: a non-literal allowedOrigins entry is noted, and a literal wildcard beside it still reported', fps(variable.r).join() === `${AO}|*.vercel.app` && JSON.stringify(variable.r).includes('an entry of serverActions.allowedOrigins that is not a string literal is not read'), fps(variable.r).join(', '));
   const nocookie = ao('no-cookie', (t) => t.replace("'shop-preview.example.com',", "'*.vercel.app',"));

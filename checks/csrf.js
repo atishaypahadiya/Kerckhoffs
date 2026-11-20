@@ -29,7 +29,10 @@
 // one finding per wildcard entry, naming the setting:
 //   warning  the wildcard sits directly under a public suffix the Public
 //            Suffix List names, either section (*.vercel.app, **.co.uk,
-//            *.com): anyone can create a host there (lib/psl.js);
+//            *.com); or two wildcard labels or ** sit over a suffix the
+//            list covers with a wildcard rule (**.ck); or the entry has no
+//            fixed label at all (*.*, **.*), so it matches every name of
+//            that many labels: anyone can create a host there (lib/psl.js);
 //   info     it sits under an ordinary domain (*.staging.example.com):
 //            anyone who can create a subdomain there is trusted;
 //   info     it matches no host: Next.js never lets a wildcard stand for a
@@ -47,7 +50,7 @@ import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
-import { section as suffixSection } from '../lib/psl.js';
+import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 
 export const CHECK = 'csrf';
 // Next.js: cookies() from next/headers, request.cookies, and the session
@@ -123,9 +126,19 @@ export function wildcardReach(entry) {
   let last = -1;
   labels.forEach((l, k) => { if (l === '*' || l === '**') last = k; });
   const suffix = labels.slice(last + 1).join('.');
-  if (!suffix) return { kind: 'none', suffix: null };
+  // All wildcards and at least two labels (*.*, **.*): Next.js's guard
+  // stops only a one-label pattern, so this matches every name of that
+  // many labels, example.com included: anyone's.
+  if (!suffix) return { kind: 'public', suffix: '', pslSection: null };
   const pslSection = suffixSection(suffix);
-  return { kind: pslSection ? 'public' : 'domain', suffix, pslSection };
+  if (pslSection) return { kind: 'public', suffix, pslSection, via: 'rule' };
+  // Two labels or more of wildcard over a suffix the list covers with a
+  // wildcard rule (**.ck, *.*.ck): the names they admit include ones
+  // anyone can register.
+  const deep = labels[0] === '**' || last >= 1;
+  const over = deep ? wildcardRuleOver(suffix) : null;
+  if (over) return { kind: 'public', suffix, pslSection: over, via: 'wildcard' };
+  return { kind: 'domain', suffix, pslSection: null };
 }
 
 // Which hosts a wildcard entry admits, in words.
@@ -214,7 +227,11 @@ export function run(root) {
       let note;
       if (reach.kind === 'public') {
         severity = 'warning';
-        message = `${at}. ${reach.suffix} is a public suffix (Public Suffix List, ${reach.pslSection === 'private' ? 'private' : 'ICANN'} section): anyone can create a host under it, and Next.js accepts a server action from ${admits(e.value, reach.suffix)}. A page on any of those hosts, run by anyone, can call this app's server actions with the visitor's cookie: ${listed}. List the specific hosts the app is served from, or have the proxy forward the public host in x-forwarded-host and drop the entry.`;
+        const lead = e.value.toLowerCase().replace(/:\d+$/, '').split('.');
+        const why = reach.suffix
+          ? `${reach.via === 'wildcard' ? `the Public Suffix List's rule *.${reach.suffix} makes every name one label under ${reach.suffix} a public suffix (${reach.pslSection === 'private' ? 'private' : 'ICANN'} section), so the names this entry admits include ones anyone can register` : `${reach.suffix} is a public suffix (Public Suffix List, ${reach.pslSection === 'private' ? 'private' : 'ICANN'} section): anyone can create a host under it`}, and Next.js accepts a server action from ${admits(e.value, reach.suffix)}`
+          : `it has no fixed label, so Next.js matches it to every host of ${lead[0] === '**' ? `${lead.length} labels or more` : `exactly ${lead.length} labels`}, names anyone can register (example.com) included`;
+        message = `${at}. ${why[0].toUpperCase()}${why.slice(1)}. A page on any of those hosts, run by anyone, can call this app's server actions with the visitor's cookie: ${listed}. List the specific hosts the app is served from, or have the proxy forward the public host in x-forwarded-host and drop the entry.`;
         note = "Replace the wildcard with the exact hosts the app is served from (allowedOrigins: ['shop.example.com']), or drop the setting when the proxy forwards x-forwarded-host.";
       } else if (reach.kind === 'domain') {
         severity = 'info';
