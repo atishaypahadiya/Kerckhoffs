@@ -29,7 +29,7 @@ import { liveKeysIn } from '../checks/live-key-in-tests.js';
 import { satisfies, osvCovers } from '../lib/semver.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { createServer } from 'node:http';
-import { parseTarget, resolveLoopback, client, limitHeaders, roundTiming, delayVerdict, parseSetCookie } from '../lib/live.js';
+import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie } from '../lib/live.js';
 import { unsafeScripts, probe } from '../checks/live.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
 import { wildcardReach } from '../checks/csrf.js';
@@ -557,60 +557,111 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
 
   // The shared timing rule, for auth-rate-limit (CONTRACT.md, Live).
   const h = limitHeaders({ 'x-ratelimit-limit': '10', 'x-ratelimit-remaining': '7', 'ratelimit-reset': '60', 'retry-after': '30' });
-  ok('live: rate-limit headers are read in both spellings, with Retry-After as sent', h.limit === 10 && h.remaining === 7 && h.reset === 60 && h.retryAfter === '30', JSON.stringify(h));
-  ok('live: a rate-limit header that is not a whole number is not read', limitHeaders({ 'ratelimit-remaining': 'many' }).remaining === null && limitHeaders({}).retryAfter === null);
+  ok('live: rate-limit headers are read in both spellings, with Retry-After as sent', JSON.stringify(h.counters) === '{"":{"remaining":7,"limit":10,"reset":60}}' && h.retryAfter === '30', JSON.stringify(h));
+  const d7 = limitHeaders({ ratelimit: 'limit=100, remaining=42, reset=60', 'ratelimit-policy': '100;w=60' }).counters;
+  const d8 = limitHeaders({ ratelimit: '"otp";r=9;t=60, "day";r=99;t=3600', 'ratelimit-policy': '"otp";q=10;w=60, "day";q=100;w=86400' }).counters;
+  ok('live: the single RateLimit field is read in both forms, with RateLimit-Policy giving the limit', JSON.stringify(d7) === '{"":{"remaining":42,"limit":100,"reset":60}}' && JSON.stringify(d8) === '{"otp":{"remaining":9,"limit":10,"reset":60},"day":{"remaining":99,"limit":100,"reset":3600}}', `${JSON.stringify(d7)} ${JSON.stringify(d8)}`);
+  ok('live: a count falls when any policy\'s remaining drops, and only then', fallen(d8, limitHeaders({ ratelimit: '"otp";r=9;t=60, "day";r=98;t=3600' }).counters)?.policy === 'day' && fallen(d8, d8) === null && fallen(null, d8) === null);
+  ok('live: a rate-limit header that is not a whole number is not read', JSON.stringify(limitHeaders({ 'ratelimit-remaining': 'many' }).counters) === '{}' && limitHeaders({}).retryAfter === null);
   const burst = (last) => [...Array(15).fill(1), ...last];
   ok('live: a round is not slowed when the median of its last five is within 1.5 times its first plus 50 ms', !roundTiming(100, burst([100, 200, 200, 200, 900])).slowed && roundTiming(100, burst([100, 201, 201, 201, 900])).slowed, `${roundTiming(100, burst([100, 200, 200, 200, 900])).median}`);
+  const capped = [0, 1, 2, 3, 4].map((i) => ({ first: i ? 300 : 2, burst: Array(20).fill(300) }));
+  const ctl = controlledTiming(capped, [5, 5, 5, 5, 5], 5);
+  ok('live: with a control, each round is judged against the probe\'s very first attempt, all less the control: a capped delay slows every round', ctl.baseline === 0 && ctl.rounds.every((x) => x.slowed && x.net === 295), JSON.stringify(ctl));
+  ok('live: a control that slows against its own first time is not used', controlledTiming(capped, [5, 5, 300, 5, 5], 5) === null && controlledTiming(capped, [300, 300, 300, 300, 300], 5) === null);
   const round = (slowed) => ({ first: 1, median: slowed ? 300 : 1, slowed });
   ok('live: five rounds, none slowed, is no limit; all slowed is a delay; a mix is unreliable; fewer than five is not judged',
     delayVerdict([0, 0, 0, 0, 0].map(() => round(false))) === 'none' && delayVerdict([1, 1, 1, 1, 1].map(() => round(true))) === 'delay'
     && delayVerdict([1, 0, 1, 0, 1].map((x) => round(!!x))) === 'mixed' && delayVerdict([round(false)]) === null);
-  {
-    // The probe end to end, against one server with a route for each
-    // outcome. It counts requests in flight: bursts are one at a time.
+
+  // The probe end to end: a server answering by route (respond(url, name,
+  // n for this name, total for this route, request headers) gives status,
+  // headers and a wait), and a project declaring its routes. Requests in
+  // flight are counted: bursts are one at a time.
+  let most = 0;
+  const probeLimits = async (name, posts, gets, respond, only = ['auth-rate-limit']) => {
     const seen = new Map();
     let inFlight = 0;
-    let most = 0;
-    const limits = createServer((req, res) => {
+    const server = createServer((req, res) => {
       inFlight++;
       most = Math.max(most, inFlight);
       let raw = '';
       req.on('data', (c) => { raw += c; });
       req.on('end', async () => {
-        let name = '';
-        try { name = JSON.parse(raw).username ?? ''; } catch { /* not JSON */ }
-        const key = `${req.url} ${name}`;
+        let who = '';
+        try { who = JSON.parse(raw).username ?? ''; } catch { /* not JSON */ }
+        const key = `${req.url} ${who}`;
         const n = (seen.get(key) ?? 0) + 1;
         seen.set(key, n);
         const total = [...seen].filter(([k]) => k.startsWith(`${req.url} `)).reduce((a, [, v]) => a + v, 0);
-        const headers = { 'content-type': 'application/json' };
-        let wait = 0;
-        if (req.url === '/api/otp/delay') wait = Math.min(Math.max(0, n - 3) * 10, 200);
-        if (req.url === '/api/verify/mixed' && /-[135]$/.test(name)) wait = Math.min(Math.max(0, n - 3) * 10, 200);
-        if (req.url === '/api/token/counted') { headers['ratelimit-limit'] = '1000'; headers['ratelimit-remaining'] = String(1000 - total); }
-        if (req.url === '/api/session/retry' && total > 3) headers['retry-after'] = '30';
+        const { status = 401, headers = {}, wait = 0 } = respond(req.url, who, n, total, req.headers) ?? {};
         await new Promise((done) => setTimeout(done, wait));
         inFlight--;
-        res.writeHead(401, headers);
+        res.writeHead(status, { 'content-type': 'application/json', ...headers });
         res.end('{"error":"wrong"}');
       });
     });
-    await new Promise((r) => limits.listen(0, '127.0.0.1', r));
-    const dir = join(UNIT, 'live-limits');
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const dir = join(UNIT, name);
+    rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
-    writeFileSync(join(dir, 'server.js'), ['/api/login/none', '/api/otp/delay', '/api/verify/mixed', '/api/token/counted', '/api/session/retry'].map((p) => `app.post('${p}', async (req, res) => res.json(401, {}));`).join('\n') + '\n');
-    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${limits.address().port}`).target, only: ['auth-rate-limit'] });
-    await new Promise((done) => limits.close(done));
-    const on = (path) => p.findings.filter((f) => f.where.endpoints?.[0]?.route === path);
-    const one = (path, severity, re) => on(path).length === 1 && on(path)[0].severity === severity && re.test(on(path)[0].message);
-    ok('live: sign-in bursts are sent one request at a time', most === 1, `${most} in flight at once`);
-    ok('live: no 429, no header and no round slowed: a finding, with every round as evidence', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.rounds.length === 5, on('/api/login/none')[0]?.message);
-    ok('live: every round slowed: limited by a delay, info, which says parallel clients are not stopped', one('/api/otp/delay', 'info', /limited by a delay\. A delay slows a single client, but does not stop parallel ones\./), on('/api/otp/delay')[0]?.message);
-    ok('live: some rounds slowed and some not: "Timing unreliable", info', one('/api/verify/mixed', 'info', /^Timing unreliable: .* 3 of 5 rounds slowed/), on('/api/verify/mixed')[0]?.message);
-    ok('live: a falling RateLimit-Remaining is a limit, judged by count: no finding, a note, and no timing', !on('/api/token/counted').length && p.notes.some((n) => /\/api\/token\/counted is limited: RateLimit-Remaining fell from 999 to 998/.test(n)) && seen.get('/api/token/counted kerckhoffs-probe-1') === 2, p.notes.join(' | '));
-    ok('live: a Retry-After is a limit, judged by count: no finding', !on('/api/session/retry').length && !seen.has('/api/session/retry kerckhoffs-probe-2'));
+    writeFileSync(join(dir, 'server.js'), [...posts.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`), ...gets.map((x) => `app.get('${x}', async (req, res) => res.json(200, { ok: true }));`)].join('\n') + '\n');
+    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only });
+    await new Promise((done) => server.close(done));
+    const on = (path, check = 'auth-rate-limit') => p.findings.filter((f) => f.check === check && f.where.endpoints?.[0]?.route === path);
+    const one = (path, severity, re, check) => on(path, check).length === 1 && on(path, check)[0].severity === severity && re.test(on(path, check)[0].message);
+    return { p, seen, on, one, msg: (path, check) => on(path, check)[0]?.message ?? p.notes.join(' | ') };
+  };
+  const ramp = (n, step, cap) => Math.min(Math.max(0, n - 3) * step, cap);
+  {
+    // No route to use as a control: each round against its own first.
+    const { p, seen, on, one, msg } = await probeLimits('live-limits', ['/api/login/none', '/api/otp/delay', '/api/verify/mixed', '/api/token/counted', '/api/session/retry'], [], (url, who, n, total) => {
+      if (url === '/api/otp/delay') return { wait: ramp(n, 10, 200) };
+      if (url === '/api/verify/mixed' && /-[135]$/.test(who)) return { wait: ramp(n, 10, 200) };
+      if (url === '/api/token/counted') return { headers: { 'ratelimit-limit': '1000', 'ratelimit-remaining': String(1000 - total) } };
+      if (url === '/api/session/retry' && total > 3) return { headers: { 'retry-after': '30' } };
+      return {};
+    });
+    ok('live: no 429, no header and no round slowed: a finding, with every round as evidence', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.rounds.length === 5 && on('/api/login/none')[0].kerckhoffs.live.timing.control === null, msg('/api/login/none'));
+    ok('live: every round slowed: limited by a delay, info, which says parallel clients are not stopped', one('/api/otp/delay', 'info', /limited by a delay\. A delay slows a single client, but does not stop parallel ones\./), msg('/api/otp/delay'));
+    ok('live: some rounds slowed and some not: "Timing unreliable", info', one('/api/verify/mixed', 'info', /^Timing unreliable: .* 3 of 5 rounds slowed/), msg('/api/verify/mixed'));
+    ok('live: a falling RateLimit-Remaining is a limit, judged by count: no finding, a note, and no timing', !on('/api/token/counted').length && p.notes.some((n) => /\/api\/token\/counted is limited: RateLimit-Remaining fell from 999 to 998/.test(n)) && seen.get('/api/token/counted kerckhoffs-probe-1') === 2, msg('/api/token/counted'));
+    ok('live: a Retry-After on a 4xx answer is a limit, judged by count: no finding', !on('/api/session/retry').length && !seen.has('/api/session/retry kerckhoffs-probe-2'));
+    ok('live: without a route to use as a control, the note says so and each round is compared with its own first', p.notes.some((n) => /\/api\/login\/none: the app has no route to use as a control .* so each round is compared with its own first attempt, as before/.test(n)), p.notes.join(' | '));
   }
+  {
+    // A control route, GET /api/health, and the header forms.
+    const spoofSeen = new Map();
+    const { p, on, one, msg } = await probeLimits('live-limits-control', ['/api/session/capped', '/api/login/redirect-retry', '/api/token/draft7', '/api/otp/draft8', '/api/register/spoof'], ['/api/health'], (url, who, n, total, headers) => {
+      if (url === '/api/health') return { status: 200 };
+      if (url === '/api/session/capped') return { wait: ramp(total, 10, 100) };
+      if (url === '/api/login/redirect-retry') return { status: 200, headers: { 'retry-after': '30' } };
+      if (url === '/api/token/draft7') return { headers: { ratelimit: `limit=100, remaining=${100 - total}, reset=60`, 'ratelimit-policy': '100;w=60' } };
+      if (url === '/api/otp/draft8') return { headers: { ratelimit: `"otp";r=${100 - total};t=60`, 'ratelimit-policy': '"otp";q=100;w=60' } };
+      if (url === '/api/register/spoof') { const k = headers['x-forwarded-for'] ?? 'socket'; spoofSeen.set(k, (spoofSeen.get(k) ?? 0) + 1); return { headers: { 'ratelimit-limit': '100', 'ratelimit-remaining': String(100 - spoofSeen.get(k)) } }; }
+      return {};
+    }, ['auth-rate-limit', 'limiter-spoofable-key']);
+    const t = on('/api/session/capped')[0]?.kerckhoffs.live.timing;
+    ok('live: a delay per address, capped, against the first attempt less a control: limited by a delay, not a mix', one('/api/session/capped', 'info', /limited by a delay\..*/) && t?.control === '/api/health' && t.rounds.every((x) => x.slowed && x.control !== undefined), msg('/api/session/capped'));
+    ok('live: a Retry-After on a 2xx answer is not a limit, and a note says so', one('/api/login/redirect-retry', 'error', /nothing limits guessing/) && p.notes.some((n) => /\/api\/login\/redirect-retry sent Retry-After on a 200 answer; it is read as a limit only on a 4xx or 5xx answer/.test(n)), msg('/api/login/redirect-retry'));
+    ok('live: the single RateLimit field, limit=, remaining=, reset=, falling: a limit, no finding', !on('/api/token/draft7').length && p.notes.some((n) => /\/api\/token\/draft7 is limited: RateLimit-Remaining fell from 99 to 98, limit 100, reset 60/.test(n)), p.notes.join(' | '));
+    ok('live: the single RateLimit field as named items, with RateLimit-Policy: a limit, no finding', !on('/api/otp/draft8').length && p.notes.some((n) => /\/api\/otp\/draft8 is limited: RateLimit-Remaining \(policy otp\) fell from 99 to 98, limit 100, reset 60/.test(n)), p.notes.join(' | '));
+    ok('live: a limit shown only in headers that gives a spoofed X-Forwarded-For a fresh count: limiter-spoofable-key', one('/api/register/spoof', 'error', /gets a fresh count \(99 remaining\), and one without it goes on falling \(97\)/, 'limiter-spoofable-key'), msg('/api/register/spoof', 'limiter-spoofable-key'));
+    ok('live: a limit shown only in headers, keyed on the socket: no limiter-spoofable-key', !on('/api/token/draft7', 'limiter-spoofable-key').length && !on('/api/otp/draft8', 'limiter-spoofable-key').length);
+  }
+  {
+    // The same capped delay with no control: the old comparison, a mix.
+    const { p, one, msg } = await probeLimits('live-limits-nocontrol', ['/api/session/capped'], [], (url, who, n, total) => ({ wait: ramp(total, 10, 100) }));
+    ok('live: a capped delay per address with no control reads as a mix, and the note says no control was used', one('/api/session/capped', 'info', /^Timing unreliable: .*No control was used: the app has no route to use as a control/) && p.notes.some((n) => /no route to use as a control/.test(n)), msg('/api/session/capped'));
+  }
+  {
+    // A delay that covers the control too: the control is not used.
+    let all = 0;
+    const { p, one, msg } = await probeLimits('live-limits-covered', ['/api/session/capped'], ['/api/health'], () => ({ status: 200, wait: ramp(++all, 10, 100) }));
+    ok('live: a control slowed by the same delay is not used, and the note says so', one('/api/session/capped', 'info', /^Timing unreliable: .*the control GET \/api\/health slowed too/) && p.notes.some((n) => /the control GET \/api\/health slowed too/.test(n)), msg('/api/session/capped'));
+  }
+  ok('live: sign-in bursts are sent one request at a time', most === 1, `${most} in flight at once`);
   ok('live: Set-Cookie attributes are read case-insensitively', parseSetCookie(['session=x; Path=/; HTTPONLY; SameSite=Lax'])[0].attrs.httponly === true);
   ok('live: script policies: unsafe-inline without a nonce is unsafe; with a nonce or strict-dynamic it is not; unsafe-eval always is', unsafeScripts("script-src 'self' 'unsafe-inline'") && !unsafeScripts("script-src 'self' 'unsafe-inline' 'nonce-abc'") && !unsafeScripts("default-src 'self'") && unsafeScripts("default-src 'self' 'unsafe-eval'"));
 }

@@ -133,9 +133,12 @@
         "timing": {
           "type": "object",
           "additionalProperties": false,
-          "description": "For a verdict read from timing (auth-rate-limit, when no 429, Retry-After or falling RateLimit-Remaining was seen): each round's first attempt and the median of its burst's last five attempts (ms), and whether the round slowed.",
-          "required": ["rounds"],
+          "description": "For a verdict read from timing (auth-rate-limit, when no 429, Retry-After on a refusal or falling RateLimit-Remaining was seen). control: the GET path sent as a control, once before the probe's first attempt (controlFirst, its time) and once after each round's burst, or null when none could be used; baseline: with a control, the probe's first attempt less controlFirst. Each round: its first attempt, the median of its burst's last five attempts, with a control that round's control time and the last-five median less it (net), all in ms, and whether the round slowed.",
+          "required": ["control", "rounds"],
           "properties": {
+            "control": { "type": ["string", "null"] },
+            "controlFirst": { "type": "number" },
+            "baseline": { "type": "number" },
             "rounds": {
               "type": "array",
               "minItems": 5,
@@ -143,7 +146,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["first", "median", "slowed"],
-                "properties": { "first": { "type": "number" }, "median": { "type": "number" }, "slowed": { "type": "boolean" } }
+                "properties": { "first": { "type": "number" }, "median": { "type": "number" }, "control": { "type": "number" }, "net": { "type": "number" }, "slowed": { "type": "boolean" } }
               }
             }
           }

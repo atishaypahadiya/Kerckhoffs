@@ -243,6 +243,18 @@
       }
     },
     {
+      "id": "k30Lb",
+      "check": "limiter-spoofable-key",
+      "title": "The magic-link limiter, shown only in the RateLimit field, keys on X-Forwarded-For: a spoofed address gets a fresh count",
+      "severity": "error",
+      "where": {
+        "endpoint": {
+          "method": "POST",
+          "route": "/api/magic-link"
+        }
+      }
+    },
+    {
       "id": "k38La",
       "check": "cors-origin",
       "title": "Any Origin is reflected with credentials allowed",
@@ -307,16 +319,6 @@
           "route": "/api/health"
         }
       }
-    },
-    {
-      "id": "xL-05",
-      "title": "A sign-in link limited per address, shown only by RateLimit-Remaining falling: limited, judged by count before any timing",
-      "where": {
-        "endpoint": {
-          "method": "POST",
-          "route": "/api/magic-link"
-        }
-      }
     }
   ],
   "expected": [
@@ -329,6 +331,18 @@
         "endpoint": {
           "method": "POST",
           "route": "/api/otp/verify"
+        }
+      }
+    },
+    {
+      "id": "k28Lc",
+      "check": "auth-rate-limit",
+      "title": "Tokens are slowed per address, capped at 200 ms, and never refused: against the probe's first attempt less a control GET /api/health, every round is slowed, so limited by a delay, not a mix",
+      "severity": "info",
+      "where": {
+        "endpoint": {
+          "method": "POST",
+          "route": "/api/token"
         }
       }
     }

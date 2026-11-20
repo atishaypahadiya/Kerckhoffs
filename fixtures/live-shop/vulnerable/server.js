@@ -19,9 +19,12 @@ const resetLimiter = limiter((req) => req.headers['x-forwarded-for'] ?? req.sock
 // Attempts per account: each after the third waits 25 ms more than the
 // last, up to a second, and none is ever refused.
 const slowDown = () => { const seen = new Map(); return async (req, res, next) => { const k = String(req.body.email ?? ''); const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); await new Promise((done) => setTimeout(done, Math.min(Math.max(0, n - 3) * 25, 1000))); await next(); }; };
-// Counts attempts per address in RateLimit headers, and refuses only
-// after 1000 in an hour.
-const countedLimiter = () => { const seen = new Map(); return async (req, res, next) => { const k = req.socket.remoteAddress; const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); res.setHeader('RateLimit-Limit', '1000'); res.setHeader('RateLimit-Remaining', String(Math.max(0, 1000 - n))); res.setHeader('RateLimit-Reset', '3600'); if (n > 1000) return res.json(429, { error: 'too many attempts' }); await next(); }; };
+// Counts attempts per address in the single RateLimit field, and
+// refuses only after 1000 in an hour.
+const countedLimiter = () => { const seen = new Map(); return async (req, res, next) => { const k = req.headers['x-forwarded-for'] ?? req.socket.remoteAddress; const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); res.setHeader('RateLimit', `"magic-link";r=${Math.max(0, 1000 - n)};t=3600`); res.setHeader('RateLimit-Policy', '"magic-link";q=1000;w=3600'); if (n > 1000) return res.json(429, { error: 'too many attempts' }); await next(); }; };
+// Attempts per address: each after the third waits 20 ms more than the
+// last, up to 200 ms, and none is ever refused.
+const cappedDelay = () => { const seen = new Map(); return async (req, res, next) => { const k = req.socket.remoteAddress; const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); await new Promise((done) => setTimeout(done, Math.min(Math.max(0, n - 3) * 20, 200))); await next(); }; };
 
 // Headers on every response.
 app.use(async (req, res, next) => {
@@ -69,6 +72,8 @@ app.post('/api/password/forgot', resetLimiter, async (req, res) => res.json(200,
 app.post('/api/otp/verify', slowDown(), async (req, res) => res.json(401, { error: 'wrong code' }));
 
 app.post('/api/magic-link', countedLimiter(), async (req, res) => res.json(200, { sent: true }));
+
+app.post('/api/token', cappedDelay(), async (req, res) => res.json(401, { error: 'wrong email or password' }));
 
 app.get('/api/me', requireUser, async (req, res) => res.json(200, { id: req.user.id, email: req.user.email }));
 

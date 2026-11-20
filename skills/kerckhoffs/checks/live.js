@@ -18,7 +18,7 @@
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { csp } from '../lib/headers.js';
 import { projectOf } from '../lib/refs.js';
-import { client, canary, limitHeaders, roundTiming, delayVerdict, ROUNDS, BURST, SLOW } from '../lib/live.js';
+import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW } from '../lib/live.js';
 import { perFile } from '../lib/isolate.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -64,7 +64,8 @@ const META = {
 // Every check a live run can report: what bin/kerckhoffs.js lists.
 export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'];
 
-// The route table: [{ method, path, file, line, signedIn }].
+// The route table: [{ method, path, file, line, signedIn, own, project }];
+// own is how many middleware the route names itself.
 export function routeTable(root, gaps = []) {
   const out = [];
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
@@ -73,7 +74,7 @@ export function routeTable(root, gaps = []) {
     const { routes, uses } = routesIn(file, read.text, read.tokens);
     for (const r of routes) {
       const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
-      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, project: projectOf(root, file) ?? '.' });
+      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' });
     }
   });
   return out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
@@ -140,6 +141,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     const r = await http.request(opts);
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
   };
+  const tenth = (v) => Math.round(v * 10) / 10;
   const add = (check, { severity, endpoints = [], locations = [], key, message, note, requests, timing, rules }) => {
     const m = META[check];
     out.push(finding({
@@ -150,7 +152,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       where: { ...(endpoints.length ? { endpoints } : {}), ...(locations.length ? { locations } : {}) },
       extension: checked({
         strength: m.strength, cwe: m.cwe, ...(m.asvs ? { asvs: m.asvs } : {}), top10: m.top10,
-        live: { requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { rounds: timing.map(({ first, median, slowed }) => ({ first: Math.round(first * 10) / 10, median: Math.round(median * 10) / 10, slowed })) } } : {}) },
+        live: { requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { control: timing.control, ...(timing.baseline !== undefined ? { controlFirst: tenth(timing.controlFirst), baseline: tenth(timing.baseline) } : {}), rounds: timing.rounds.map(({ first, median, control, net, slowed }) => ({ first: tenth(first), median: tenth(median), ...(control !== undefined ? { control: tenth(control), net: tenth(net) } : {}), slowed })) } } : {}) },
         ...((locations.length || anchor) ? { fix: { kind: 'guided', locations: locations.length ? locations : [anchor], note } } : {}),
       }),
     }));
@@ -384,36 +386,77 @@ export async function probe(root, { target, live = null, env = process.env, only
   // ---- auth-rate-limit and limiter-spoofable-key (k28, k30) ----
   // Each sign-in route gets ROUNDS rounds: a first attempt, then a burst of
   // BURST, one request at a time (never in parallel), each round under a
-  // name no other round uses. Counts decide first: a 429, a Retry-After, or
-  // a RateLimit-Remaining that falls is a limit. Only with none of those is
+  // name no other round uses, then one request to a control route. Counts
+  // decide first: a 429, a Retry-After on a 4xx or 5xx answer, or a
+  // RateLimit-Remaining that falls is a limit. Only with none of those is
   // the timing read: every round slowed is a delay (info), none slowed is
   // no limit (a finding), a mix is "Timing unreliable" (info).
   if (wants('auth-rate-limit') || wants('limiter-spoofable-key')) await tryRun('rate limits', async () => {
     const auth = routes.filter((r) => r.method === 'POST' && AUTH_PATH.test(r.path) && !r.path.includes(':'));
+    // The control: a cheap route no limiter on a sign-in route covers, a
+    // GET with no parameter, outside sign-in, needing no session and naming
+    // no middleware of its own; a health check first. Its own time is
+    // checked: if it slows too, it is not used.
+    const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own)
+      .sort((x, y) => Number(!/health|ping|status|ready|alive/i.test(x.path)) - Number(!/health|ping|status|ready|alive/i.test(y.path)))[0] ?? null;
+    const ms = (v) => `${v.toFixed(1)} ms`;
     for (const r of auth.slice(0, 5)) {
       let limited = null;
       let fell = null;
       let body = null;
       let attempts = 0;
-      const rounds = [];
+      let ignored = null;
+      let counters = null;
+      const raw = [];
+      const controls = [];
+      let controlRefused = null;
+      let before = null;
+      if (control) {
+        const c = await send({ path: control.path });
+        before = c.ms;
+        const ch = limitHeaders(c.headers);
+        if (c.status === 429 || (c.status >= 400 && ch.retryAfter !== null)) controlRefused ??= c.status;
+      }
       for (let i = 1; i <= ROUNDS && !limited && !fell; i++) {
         body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
         const times = [];
-        let remaining = null;
+        counters = null;
         for (let k = 0; k <= BURST && !limited && !fell; k++) {
           const res = await send({ method: 'POST', path: r.path, body });
           attempts++;
           times.push(res.ms);
           const h = limitHeaders(res.headers);
-          if (res.status === 429 || h.retryAfter !== null) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${h.retryAfter}` : undefined };
-          else if (h.remaining !== null && remaining !== null && h.remaining < remaining) fell = { from: remaining, to: h.remaining, limit: h.limit, reset: h.reset };
-          if (h.remaining !== null) remaining = h.remaining;
+          if (res.status === 429 || (res.status >= 400 && h.retryAfter !== null)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${h.retryAfter}` : undefined };
+          else if ((fell = fallen(counters, h.counters))) fell.res = res;
+          else if (h.retryAfter !== null) ignored ??= res.status;
+          counters = h.counters;
         }
-        if (!limited && !fell) rounds.push(roundTiming(times[0], times.slice(1)));
+        if (limited || fell) break;
+        raw.push({ first: times[0], burst: times.slice(1) });
+        if (control) {
+          const c = await send({ path: control.path });
+          controls.push(c.ms);
+          const ch = limitHeaders(c.headers);
+          if (c.status === 429 || (c.status >= 400 && ch.retryAfter !== null)) controlRefused ??= c.status;
+        }
       }
+      if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx or 5xx answer, so it was not`);
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
       if (fell) {
-        notes.push(`live auth-rate-limit: POST ${r.path} is limited: RateLimit-Remaining fell from ${fell.from} to ${fell.to}${fell.limit !== null ? ` (limit ${fell.limit}${fell.reset !== null ? `, reset ${fell.reset}` : ''})` : ''}; whether a header lifts the limit (limiter-spoofable-key) is judged only after a 429, so it is not judged here`);
+        const said = `RateLimit-Remaining${fell.policy ? ` (policy ${fell.policy})` : ''} fell from ${fell.from} to ${fell.to}${fell.limit !== null ? `, limit ${fell.limit}` : ''}${fell.reset !== null ? `, reset ${fell.reset}` : ''}`;
+        notes.push(`live auth-rate-limit: POST ${r.path} is limited: ${said}`);
+        if (!wants('limiter-spoofable-key')) continue;
+        // The count with X-Forwarded-For set, then without: a fresh count
+        // for the spoofed request, while the plain one goes on falling,
+        // means the limiter keys on the header.
+        const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
+        const again = await send({ method: 'POST', path: r.path, body });
+        const was = counters?.[fell.policy]?.remaining;
+        const s1 = limitHeaders(spoofed.headers).counters[fell.policy]?.remaining ?? null;
+        const s2 = limitHeaders(again.headers).counters[fell.policy]?.remaining ?? null;
+        if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+          message: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2}): the limiter keys on a header any caller writes.`,
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
         continue;
       }
       if (limited) {
@@ -426,23 +469,34 @@ export async function probe(root, { target, live = null, env = process.env, only
         continue;
       }
       if (!wants('auth-rate-limit')) continue;
+      // With a usable control, every round against the probe's very first
+      // attempt; without one, each round against its own first attempt.
+      const why = !control ? 'the app has no route to use as a control (a GET with no parameter, outside sign-in, needing no session and naming no middleware of its own)'
+        : controlRefused !== null ? `the control GET ${control.path} was refused (${controlRefused})` : null;
+      const ctl = why ? null : controlledTiming(raw, controls, before);
+      const fallback = why ?? (ctl ? null : `the control GET ${control.path} slowed too (${ms(before)} first, then ${controls.map(ms).join(', ')}), so a delay covers it or the machine changed`);
+      const rounds = ctl ? ctl.rounds : raw.map((x) => roundTiming(x.first, x.burst));
+      const timing = ctl ? { control: control.path, controlFirst: before, baseline: ctl.baseline, rounds } : { control: null, rounds };
+      if (fallback) notes.push(`live auth-rate-limit: POST ${r.path}: ${fallback}, so each round is compared with its own first attempt, as before; a delay keyed on the address that stops growing then reads as a mix`);
       const verdict = delayVerdict(rounds);
-      const ms = (v) => `${v.toFixed(1)} ms`;
-      const each = rounds.map((x) => `${ms(x.median)} against ${ms(x.first)}`).join('; ');
-      const rule = `the median of its last five attempts over ${SLOW.factor} times its first plus ${SLOW.plus} ms`;
-      const how = `${attempts} wrong sign-in attempts, one at a time, in ${ROUNDS} rounds of ${BURST + 1} under a new name each`;
+      const rule = ctl
+        ? `each round's last five attempts against the probe's first, all less a control GET ${control.path} (sent before the first attempt and after each round's burst); slowed is a median over ${SLOW.factor} times ${ms(ctl.baseline)} plus ${SLOW.plus} ms`
+        : `each round's last five attempts against its own first; slowed is a median over ${SLOW.factor} times the first plus ${SLOW.plus} ms`;
+      const each = ctl ? rounds.map((x) => ms(x.net)).join(', ') : rounds.map((x) => `${ms(x.median)} against ${ms(x.first)}`).join('; ');
+      const how = `${attempts} wrong sign-in attempts, one at a time, in ${ROUNDS} rounds of ${BURST + 1} under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining`;
+      const common = { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [last], timing };
       if (verdict === 'delay') {
-        add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [last], timing: rounds,
-          message: `POST ${r.path} answered ${how}, with no 429, no Retry-After and no falling RateLimit-Remaining, and slowed every round (${rule}; ${each}): it is limited by a delay. A delay slows a single client, but does not stop parallel ones.`,
+        add('auth-rate-limit', { ...common, severity: 'info',
+          message: `POST ${r.path} answered ${how}, and slowed every round (${rule}: ${each}): it is limited by a delay. A delay slows a single client, but does not stop parallel ones.`,
           note: 'Refuse attempts over the limit with 429, per account and per address, instead of only delaying them.' });
       } else if (verdict === 'mixed') {
         const n = rounds.filter((x) => x.slowed).length;
-        add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [last], timing: rounds,
-          message: `Timing unreliable: POST ${r.path} answered ${how}, with no 429, no Retry-After and no falling RateLimit-Remaining, and ${n} of ${ROUNDS} rounds slowed (${rule}; ${each}), so whether it is limited is not judged.`,
-          note: 'Rerun to judge the limit; a limiter keyed on the address that stops growing its delay also gives a mix.' });
+        add('auth-rate-limit', { ...common, severity: 'info',
+          message: `Timing unreliable: POST ${r.path} answered ${how}, and ${n} of ${ROUNDS} rounds slowed (${rule}: ${each}), so whether it is limited is not judged.${fallback ? ` No control was used: ${fallback}.` : ''}`,
+          note: 'Run live mode again to judge the limit.' });
       } else if (verdict === 'none') {
-        add('auth-rate-limit', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [last], timing: rounds,
-          message: `POST ${r.path} answered ${how}, with no 429, no Retry-After and no falling RateLimit-Remaining, and no round slowed (${each}): nothing limits guessing.`,
+        add('auth-rate-limit', { ...common,
+          message: `POST ${r.path} answered ${how}, and no round slowed (${rule}: ${each}): nothing limits guessing.`,
           note: 'Limit attempts per account and per address (for example 5 a minute, then a growing delay), answering 429.' });
       }
     }

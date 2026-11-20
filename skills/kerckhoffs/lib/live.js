@@ -148,30 +148,99 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
 }
 
 // What a response says about a limit, before any timing (CONTRACT.md,
-// Live): Retry-After, and RateLimit-Limit, RateLimit-Remaining and
-// RateLimit-Reset or their X-RateLimit- spellings. Numbers are whole
-// numbers or null; retryAfter is the header as sent, or null.
+// Live). retryAfter: the Retry-After header as sent, or null. counters:
+// each count the response reports, by policy name ('' when it has none),
+// as { remaining, limit, reset } (whole numbers or null), read from
+// - RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, or their
+//   X-RateLimit- spellings (policy '');
+// - the single RateLimit field, either "limit=10, remaining=9, reset=60"
+//   (policy '') or structured items, '"name";r=9;t=60' (policy name), with
+//   RateLimit-Policy giving the limit ("10;w=60", or '"name";q=10;w=60').
 export function limitHeaders(headers = {}) {
-  const num = (v) => (/^\s*\d+\s*$/.test(String(v ?? '')) ? Number(v) : null);
+  const whole = (v) => (/^\s*\d+\s*$/.test(String(v ?? '')) ? Number(v) : null);
+  const counters = {};
+  const put = (name, k, v) => { if (v === null) return; (counters[name] ??= { remaining: null, limit: null, reset: null })[k] = v; };
   const one = (name) => headers[name] ?? headers[`x-${name}`];
+  if (whole(one('ratelimit-remaining')) !== null) {
+    put('', 'remaining', whole(one('ratelimit-remaining')));
+    put('', 'limit', whole(one('ratelimit-limit')));
+    put('', 'reset', whole(one('ratelimit-reset')));
+  }
+  // An item: a name (quoted or bare) or none, then ;key=value parameters.
+  const items = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean).map((item) => {
+    const parts = item.split(';').map((x) => x.trim());
+    // A bare whole number first is a limit ("10;w=60"), not a name.
+    const head = /^\d+$/.test(parts[0]) ? parts.shift() : null;
+    const named = head === null && !parts[0].includes('=');
+    const name = named ? parts.shift().replace(/^"(.*)"$/, '$1') : '';
+    return { name, head, params: Object.fromEntries(parts.filter((x) => x.includes('=')).map((x) => { const i = x.indexOf('='); return [x.slice(0, i).trim().toLowerCase(), x.slice(i + 1).trim()]; })) };
+  });
+  const single = headers.ratelimit;
+  if (single != null && single !== '') {
+    if (/(?:^|[,;\s])remaining\s*=/i.test(single)) {
+      const kv = Object.fromEntries(String(single).split(/[,;]/).map((x) => x.split('=').map((y) => y.trim().toLowerCase())).filter((x) => x.length === 2));
+      put('', 'remaining', whole(kv.remaining));
+      put('', 'limit', whole(kv.limit));
+      put('', 'reset', whole(kv.reset));
+    } else {
+      for (const it of items(single)) { put(it.name, 'remaining', whole(it.params.r)); put(it.name, 'reset', whole(it.params.t)); }
+    }
+  }
+  for (const it of items(headers['ratelimit-policy'])) {
+    if (!counters[it.name]) continue;
+    if (counters[it.name].limit === null) put(it.name, 'limit', it.head !== null ? whole(it.head) : whole(it.params.q));
+  }
   const retryAfter = headers['retry-after'];
-  return { limit: num(one('ratelimit-limit')), remaining: num(one('ratelimit-remaining')), reset: num(one('ratelimit-reset')), retryAfter: retryAfter == null || retryAfter === '' ? null : String(retryAfter) };
+  return { retryAfter: retryAfter == null || retryAfter === '' ? null : String(retryAfter), counters };
+}
+
+// The first count that fell from one answer to the next: { policy, from,
+// to, limit, reset }, or null.
+export function fallen(before, after) {
+  for (const [policy, c] of Object.entries(after ?? {})) {
+    const b = before?.[policy];
+    if (b && b.remaining !== null && c.remaining !== null && c.remaining < b.remaining) return { policy, from: b.remaining, to: c.remaining, limit: c.limit ?? b.limit, reset: c.reset ?? b.reset };
+  }
+  return null;
 }
 
 // The shared timing rule: a relative timing is judged only over at least
 // five alternating repeats; all clearing is a finding, all failing is the
 // other verdict, and a mix is "timing unreliable". For auth-rate-limit a
 // repeat is one round: a first attempt, then a burst of 20, one request at
-// a time, all with a name used in no other round. The round is slowed when
-// the median of the burst's last five attempts exceeds 1.5 times the
-// round's first attempt plus 50 ms.
+// a time, all with a name used in no other round, then one request to a
+// control route. A time is slowed when it exceeds 1.5 times the time it is
+// compared with plus 50 ms.
 export const ROUNDS = 5;
 export const BURST = 20;
 export const SLOW = { factor: 1.5, plus: 50 };
+export const slower = (t, than) => t > than * SLOW.factor + SLOW.plus;
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
+// Without a control: the median of the burst's last five against the
+// round's own first attempt.
 export function roundTiming(first, burst) {
-  const last = burst.slice(-5).sort((a, b) => a - b);
-  const median = last.length ? last[Math.floor(last.length / 2)] : first;
-  return { first, median, slowed: median > first * SLOW.factor + SLOW.plus };
+  const m = burst.length ? median(burst.slice(-5)) : first;
+  return { first, median: m, slowed: slower(m, first) };
+}
+// With a control: every time less a control time (never below 0), and
+// each round's last-five median against the probe's very first attempt,
+// measured the same way. raw: [{ first, burst }]; before: the control sent
+// just before the first attempt; controls: the control sent after each
+// round's burst. Returns { baseline, rounds }, or null when the control
+// slowed against its own first time (a delay covers it, or the machine
+// changed), so it cannot be used.
+export function controlledTiming(raw, controls, before) {
+  if (controls.length !== raw.length || controls.some((c) => slower(c, before))) return null;
+  const net = (t, i) => Math.max(0, t - controls[i]);
+  const baseline = Math.max(0, raw[0].first - before);
+  return {
+    baseline,
+    rounds: raw.map((x, i) => {
+      const m = median(x.burst.slice(-5));
+      const n = median(x.burst.slice(-5).map((t) => net(t, i)));
+      return { first: x.first, median: m, control: controls[i], net: n, slowed: slower(n, baseline) };
+    }),
+  };
 }
 // 'none' when every round cleared, 'delay' when every round slowed,
 // 'mixed' otherwise, and null with fewer than ROUNDS rounds (not judged).
