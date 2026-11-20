@@ -18,7 +18,7 @@
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { csp } from '../lib/headers.js';
 import { projectOf } from '../lib/refs.js';
-import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW } from '../lib/live.js';
+import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { perFile } from '../lib/isolate.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -34,16 +34,62 @@ const URL_FIELDS = ['url', 'src', 'href', 'link', 'target', 'image', 'imageUrl',
 const PRICE_FIELD = /^(?:price|total|amount|subtotal|cost|fee|balance|discount)(?:_?cents)?$|(?:price|total|amount)_?cents$/i;
 const PRIVILEGED = { status: 'kerckhoffs-probe', role: 'kerckhoffs-probe', isAdmin: true, verified: true, paid: true };
 const QUANTITY_FIELD = /^(?:quantity|qty|count|amount|tip|tipCents|units|seats)$/i;
-const STACK = /\n\s+at [^\n]*(?:\(|\s)(?:\/|[A-Za-z]:\\|node:|file:)[^\n]*:\d+:\d+\)?/;
-const DRIVER = /syntax error at or near|invalid input syntax for type|relation "[^"]+" does not exist|duplicate key value violates|SQLITE_(?:ERROR|CONSTRAINT)|ER_(?:PARSE_ERROR|NO_SUCH_TABLE|DUP_ENTRY)|PrismaClient\w*Error|MongoServerError|E11000/;
+// Every pattern below runs on what the target sent (a body of up to 1 MB,
+// a header of up to 16 KB) and is linear in it: no quantifier that can
+// cross a newline is followed by one that can match the same characters,
+// and every open-ended run is bounded (scripts/unit-test.js times each on
+// adversarial input).
+// A stack frame: an indented line "at ...", with a file or node: location
+// after a "(" or a space, ending in :line:column. Read a line at a time
+// (the first 2000 characters of each), each pattern once: the single
+// pattern this replaces let \s+ run across lines and two [^\n]* runs meet,
+// and took seconds on 64 KB of blank lines.
+const FRAME_FILE = /[(\s](?:\/|[A-Za-z]:\\|node:|file:)/;
+const FRAME_END = /:\d{1,9}:\d{1,9}\)?$/;
+export function hasStack(text) {
+  const lines = text.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].length > 2000 ? lines[i].slice(0, 2000) : lines[i];
+    const t = line.trimStart();
+    if (t === line || !t.startsWith('at ')) continue;
+    if (FRAME_FILE.test(t) && FRAME_END.test(t)) return true;
+  }
+  return false;
+}
+export const DRIVER = /syntax error at or near|invalid input syntax for type|relation "[^"\n]{1,200}" does not exist|duplicate key value violates|SQLITE_(?:ERROR|CONSTRAINT)|ER_(?:PARSE_ERROR|NO_SUCH_TABLE|DUP_ENTRY)|PrismaClient\w{0,40}Error|MongoServerError|E11000/;
+export const ENV_LINE = /^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]{0,200}[ \t]*=/m;
 const DOTFILES = [
-  { path: '/.env', looks: (t) => /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/m.test(t) },
-  { path: '/.env.local', looks: (t) => /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/m.test(t) },
-  { path: '/.env.production', looks: (t) => /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/m.test(t) },
+  { path: '/.env', looks: (t) => ENV_LINE.test(t) },
+  { path: '/.env.local', looks: (t) => ENV_LINE.test(t) },
+  { path: '/.env.production', looks: (t) => ENV_LINE.test(t) },
   { path: '/.git/config', looks: (t) => /^\[core\]/m.test(t) },
   { path: '/.git/HEAD', looks: (t) => /^ref: refs\//.test(t) },
-  { path: '/.npmrc', looks: (t) => /_authToken|^registry\s*=/m.test(t) },
+  { path: '/.npmrc', looks: (t) => /_authToken|^registry[ \t]*=/m.test(t) },
 ];
+// A cookie name as RFC 6265 allows it, at most 128 characters: it goes into
+// a fingerprint and a message.
+const COOKIE_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
+// A meta http-equiv Content-Security-Policy in the page, found a tag at a
+// time: each '<meta' is read up to its '>', and the next search starts
+// after that '>', so no character is read twice.
+export function metaCsp(text) {
+  const low = text.toLowerCase();
+  let i = 0;
+  for (;;) {
+    const at = low.indexOf('<meta', i);
+    if (at < 0) return false;
+    const end = low.indexOf('>', at);
+    if (end < 0) return false;
+    if (/http-equiv=["']?content-security-policy/.test(low.slice(at, end))) return true;
+    i = end + 1;
+  }
+}
+// A header value the target chose, for a message: printable ASCII, at most
+// 80 characters, or a placeholder saying it is not shown.
+export const shown = (v) => { const t = String(v ?? ''); return /^[\x20-\x7e]{1,80}$/.test(t) ? t : `(a value of ${t.length} characters, not shown)`; };
+// Why a request could not be read, without anything the target sent: the
+// message of an error lib/live.js made, else Node's error code.
+const why = (e) => String(e?.own ? e.message : e?.code ?? e?.message ?? e).slice(0, 160);
 
 const META = {
   'served-dotfiles': { rule: 'SEC-06', strength: 'MUST', severity: 'error', cwe: ['CWE-538'], asvs: ['v5.0.0-13.4.1'], top10: ['A01:2025'] },
@@ -108,10 +154,18 @@ export function serverAnchor(root, gaps = []) {
 
 // A response's text, with the strings of a JSON body unescaped (a stack
 // trace in a JSON field has its newlines escaped).
-const textOf = (res) => {
+// Walked with a stack, not recursion (a JSON body nested a million deep
+// is legal), and at most 100 000 values and 1 MB of strings.
+export const textOf = (res) => {
   const strings = [];
-  const visit = (v) => { if (typeof v === 'string') strings.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(visit); };
-  visit(res.json);
+  const stack = [res.json];
+  let seen = 0;
+  let size = 0;
+  while (stack.length && seen < 100000 && size < 1024 * 1024) {
+    const v = stack.pop();
+    seen++;
+    if (typeof v === 'string') { strings.push(v); size += v.length; } else if (v && typeof v === 'object') for (const x of Object.values(v)) stack.push(x);
+  }
   return [res.text, ...strings].join('\n');
 };
 
@@ -119,7 +173,10 @@ const fill = (path, id = MISSING_ID) => path.replace(/:(\w+)\??/g, () => encodeU
 const isHtml = (r) => /text\/html/i.test(r.headers['content-type'] ?? '');
 const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, status: r.status, ...extra });
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver } = {}) {
+// The rate-limit probe's request budget: five routes at their most.
+export const RATE_BUDGET = 5 * ROUTE_MOST;
+
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];
@@ -159,13 +216,17 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   const at = (r) => (r.file ? [{ file: r.file, line: r.line }] : []);
   const ep = (r) => [{ method: r.method, route: r.path }];
-  const tryRun = async (name, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${e.message}); what it would have found is not reported`); } };
+  const tryRun = async (name, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } };
+  // One route's or path's requests: an answer that cannot be read (headers
+  // over 16 KB, no complete answer in 10 s, a reset connection) stops that
+  // one only, says so, and leaves every other verdict as it was.
+  const each = async (label, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
 
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
   if (live?.accounts && live?.signIn) {
     for (const name of ['a', 'b']) {
-      const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: e.message }));
+      const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: why(e) }));
       sessions[name] = s.ok;
       if (!s.ok) notes.push(`live: account ${name} could not sign in (${s.why}); probes that need it are not run`);
     }
@@ -174,26 +235,28 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // ---- served-dotfiles (k14, SEC-06) ----
   if (wants('served-dotfiles')) await tryRun('served-dotfiles', async () => {
-    for (const d of DOTFILES) {
+    for (const d of DOTFILES) await each(`served-dotfiles GET ${d.path}`, async () => {
       const r = await send({ path: d.path });
-      if (r.status !== 200 || isHtml(r) || !d.looks(r.text)) continue;
+      if (r.status !== 200 || isHtml(r) || !d.looks(r.text)) return;
       add('served-dotfiles', { key: `GET ${d.path}`, endpoints: [{ method: 'GET', route: d.path }], requests: [r],
         message: `GET ${d.path} answers 200 with the file itself: the server serves ${d.path.startsWith('/.git') ? 'the git repository' : 'an environment file'} to anyone who asks. Treat every secret in it as leaked and roll it.`,
         note: `Serve a dedicated directory of public files only (public/, build/), never the app's root; then roll every secret ${d.path} held.` });
-    }
+    });
   });
 
   // ---- Headers on pages (k20-k22, k24-k26) ----
-  const pages = ['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/').map((r) => r.path)].slice(0, 20);
+  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/').map((r) => r.path)])];
+  const pages = allPages.slice(0, 20);
+  if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
-  for (const p of [...new Set(pages)]) await tryRun(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
+  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
   const headerFinding = (check, hits, message, note) => {
     if (!hits.length || !wants(check)) return;
     add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
   };
   const html = pageResponses.filter((r) => r.status < 400 && isHtml(r));
   const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
-  headerFinding('csp-missing', html.filter((r) => !policyOf(r) && !/<meta[^>]+http-equiv=["']?content-security-policy/i.test(r.text)).map((r) => ({ r })),
+  headerFinding('csp-missing', html.filter((r) => !policyOf(r) && !metaCsp(r.text)).map((r) => ({ r })),
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Content-Security-Policy.`, 'Send a Content-Security-Policy on every HTML response, starting from default-src \'self\'; script-src \'self\' with nonces; frame-ancestors \'none\'.');
   headerFinding('csp-unsafe', html.filter((r) => unsafeScripts(policyOf(r))).map((r) => ({ r })),
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy that lets inline script run ('unsafe-inline' with no nonce or hash), which undoes what the policy is for.`, 'Replace \'unsafe-inline\' in script-src with per-response nonces (and \'strict-dynamic\').');
@@ -208,7 +271,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     if (r.headers['x-powered-by']) stack.push({ r, name: 'X-Powered-By' });
     if (/\d/.test(String(r.headers.server ?? ''))) stack.push({ r, name: 'Server' });
   }
-  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by']}`))].join(', ')} ${h.length === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming the server software and its version to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
+  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${shown(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])}`))].join(', ')} ${h.length === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming the server software and its version to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
 
   // ---- cookie-flags (k27, HDR-10 to HDR-12) ----
   if (wants('cookie-flags')) await tryRun('cookie-flags', async () => {
@@ -218,11 +281,14 @@ export async function probe(root, { target, live = null, env = process.env, only
     for (const r of pageResponses) for (const c of r.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r });
     // Sign-in again only to read its Set-Cookie: the probes above kept the
     // session, not the headers.
-    if (live?.signIn && signed('a')) {
+    if (live?.signIn && signed('a')) await each(`cookie-flags ${live.signIn.method} ${live.signIn.path}`, async () => {
       const s = await http.signIn('a', live, env);
       if (s.ok) for (const c of s.response.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: s.response.status } });
-    }
+    });
     for (const [name, { c, r }] of seen) {
+      // The name goes into the fingerprint and the message: a cookie token
+      // of at most 128 characters, or it is not judged.
+      if (!COOKIE_NAME.test(name)) { notes.push(`live cookie-flags: ${r.method} ${r.path} sets a cookie whose name is not a token of at most 128 characters; it is not judged`); continue; }
       const credential = /sess|(?:^|[^a-z])sid(?:$|[^a-z])|auth|token|jwt|login|remember|refresh|access|identity/i.test(name);
       const missing = [];
       if (credential && !c.attrs.httponly) missing.push('HttpOnly');
@@ -242,8 +308,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   // ---- cors-origin (k38, HDR-08) ----
   if (wants('cors-origin')) await tryRun('cors-origin', async () => {
     const hits = [];
-    const targets = [...new Map(routes.filter((r) => !r.path.includes(':')).map((r) => [r.path, r])).values()].slice(0, 30);
-    for (const r of targets) {
+    const all = [...new Map(routes.filter((r) => !r.path.includes(':')).map((r) => [r.path, r])).values()];
+    const targets = all.slice(0, 30);
+    if (all.length > targets.length) notes.push(`live cors-origin: ${all.length} paths, and the first 30 are asked; not asked: ${all.slice(30).map((x) => x.path).join(', ')}`);
+    for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
       const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
       const get = r.method === 'GET' ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
       for (const x of [res, get].filter(Boolean)) {
@@ -252,7 +320,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         if ((acao === PROBE_ORIGIN || acao === 'null') && creds) { hits.push({ r, x, why: 'reflects it with credentials allowed' }); break; }
         if (acao === '*' && creds) { hits.push({ r, x, why: 'answers * with credentials allowed' }); break; }
       }
-    }
+    });
     if (hits.length) add('cors-origin', { key: 'origin', endpoints: hits.map((h) => ({ method: h.r.method, route: h.r.path })), locations: hits.map((h) => at(h.r)).flat(), requests: hits.map((h) => ({ ...h.x, header: `Origin: ${PROBE_ORIGIN}` })),
       message: `Asked from the origin ${PROBE_ORIGIN}, ${hits.map((h) => `${h.x.method} ${h.r.path} ${h.why}`).join('; ')}: any site can read signed-in responses from a visitor's browser.`,
       note: 'Allow a fixed list of origins and compare the request\'s Origin exactly against it; never echo it back, and never allow credentials with *.' });
@@ -260,26 +328,26 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // ---- error-detail (k39, ERR-01) ----
   if (wants('error-detail')) await tryRun('error-detail', async () => {
-    for (const r of routes) {
+    for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
       let res = null;
       if (['POST', 'PUT', 'PATCH'].includes(r.method)) res = await send({ method: r.method, path: fill(r.path), body: '{"kerckhoffs":', raw: true, as: r.signedIn && signed('a') ? 'a' : null });
       else if (r.method === 'GET' && r.path.includes(':')) res = await send({ path: fill(r.path), as: r.signedIn && signed('a') ? 'a' : null });
-      if (!res || res.status < 400) continue;
+      if (!res || res.status < 400) return;
       const text = textOf(res);
-      const shows = STACK.test(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
-      if (!shows) continue;
+      const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
+      if (!shows) return;
       add('error-detail', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
         message: `${res.method} ${res.path}${['POST', 'PUT', 'PATCH'].includes(r.method) ? ' with a malformed JSON body' : ' for an id that does not exist'} answers ${res.status} with ${shows} in the body, telling an attacker the code paths, files or queries behind the app.`,
         note: 'Log the error with a reference id and send the caller a generic message and that id only.' });
-    }
+    });
   });
 
   // ---- unauthenticated-write (k07, AUZ-02) ----
   if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
-    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) {
-      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); continue; }
+    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); return; }
       const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {} });
-      if (res.status === 401 || res.status === 403 || res.status === 405 || res.status === 429) continue;
+      if (res.status === 401 || res.status === 403 || res.status === 405 || res.status === 429) return;
       if (res.status >= 200 && res.status < 300) {
         add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status}: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
@@ -287,28 +355,31 @@ export async function probe(root, { target, live = null, env = process.env, only
         add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${res.method} ${res.path}, sent with no credentials for a record that does not exist, answers 404, not 401 or 403: the handler went looking for the record without asking who is calling, so for a record that exists the write would run.`, note: 'Authenticate the caller before looking the record up (middleware on the route, or a check that returns 401 first).' });
       } else notes.push(`live unauthenticated-write: ${r.method} ${fill(r.path)} with no credentials answered ${res.status}; not conclusive`);
-    }
+    });
   });
 
   // ---- object-ownership (k06, AUZ-01): reads only ----
   if (wants('object-ownership') && signed('a') && signed('b')) await tryRun('object-ownership', async () => {
-    for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && /\/:\w+$/.test(x.path))) {
+    for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && /\/:\w+$/.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
       const list = r.path.replace(/\/:\w+$/, '');
       const ofB = await send({ path: list, as: 'b' });
       const items = Array.isArray(ofB.json) ? ofB.json : Array.isArray(ofB.json?.items) ? ofB.json.items : Array.isArray(ofB.json?.data) ? ofB.json.data : [];
-      const ids = items.map((x) => x?.id).filter((x) => typeof x === 'string' || typeof x === 'number').slice(0, 3);
-      if (!ids.length) { notes.push(`live object-ownership: GET ${list} as b lists no records with an id, so GET ${r.path} is not replayed`); continue; }
+      // An id goes into a request path, and that path into the report: a
+      // finite number, or a string of at most 64 letters, digits, _ . ~ -.
+      const ids = items.map((x) => (x && typeof x === 'object' && Object.hasOwn(x, 'id') ? x.id : undefined)).filter((x) => (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && /^[\w.~-]{1,64}$/.test(x))).slice(0, 3);
+      if (!ids.length) { notes.push(`live object-ownership: GET ${list} as b lists no records with an id KERCKHOFFS will send (a number, or up to 64 letters, digits, _ . ~ -), so GET ${r.path} is not replayed`); return; }
       const ofA = await send({ path: list, as: 'a' });
-      const aIds = new Set((Array.isArray(ofA.json) ? ofA.json : ofA.json?.items ?? ofA.json?.data ?? []).map((x) => x?.id));
+      const ofAList = Array.isArray(ofA.json) ? ofA.json : Array.isArray(ofA.json?.items) ? ofA.json.items : Array.isArray(ofA.json?.data) ? ofA.json.data : [];
+      const aIds = new Set(ofAList.map((x) => (x && typeof x === 'object' && Object.hasOwn(x, 'id') ? x.id : undefined)));
       const id = ids.find((x) => !aIds.has(x));
-      if (id === undefined) continue;
+      if (id === undefined) return;
       const res = await send({ path: fill(r.path, String(id)), as: 'a' });
       if (res.status === 200 && res.text.includes(String(id))) {
         add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [ofB, res],
           message: `GET ${r.path}: test account a, asking for a record account b owns (one GET ${list} lists for b), gets it with 200. The route loads by the id in the path without checking the record belongs to the caller.`,
           note: 'Load the record with the caller in the query (where id = $1 and user_id = $2), or compare its owner with the caller and answer 404.' });
       }
-    }
+    });
     if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
   });
 
@@ -318,26 +389,28 @@ export async function probe(root, { target, live = null, env = process.env, only
     for (const [key, ex] of examples) {
       const [method, path] = key.split(' ');
       const r = routes.find((x) => x.method === method && x.path === path) ?? { method, path, file: null, line: null };
-      const echo = (res) => (res.json && typeof res.json === 'object' ? (res.json.order ?? res.json.item ?? res.json.data ?? res.json) : null);
-      if (wants('mass-assignment')) {
+      const own = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined);
+      const echo = (res) => { const j = res.json; if (!j || typeof j !== 'object') return null; const v = own(j, 'order') ?? own(j, 'item') ?? own(j, 'data') ?? j; return v && typeof v === 'object' ? v : null; };
+      if (wants('mass-assignment')) await each(`mass-assignment ${method} ${path}`, async () => {
         const res = await send({ method, path: fill(path), body: { ...ex.body, ...PRIVILEGED }, as: 'a' });
         const got = echo(res);
-        const set = got ? Object.keys(PRIVILEGED).filter((k) => got[k] === PRIVILEGED[k]) : [];
+        const set = got ? Object.keys(PRIVILEGED).filter((k) => own(got, k) === PRIVILEGED[k]) : [];
         if (res.status < 300 && set.length) add('mass-assignment', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${method} ${path} as test account a, with ${set.map((k) => `${k}: ${JSON.stringify(PRIVILEGED[k])}`).join(', ')} added to a valid body, stores ${set.length === 1 ? 'it' : 'them'} (the response carries ${set.length === 1 ? 'it' : 'them'} back): a client can set fields only the server should.`,
           note: 'Copy only the fields the client may set, by name (an allow-list or a schema that strips unknown keys); set status, role and ownership on the server.' });
-      }
-      if (wants('client-derived-value')) {
+      });
+      if (wants('client-derived-value')) await each(`client-derived-value ${method} ${path}`, async () => {
         const fields = Object.keys(ex.body).filter((k) => PRICE_FIELD.test(k));
         const extra = { total: 1, totalCents: 1, amount: 1, priceCents: 1, ...Object.fromEntries(fields.map((k) => [k, 1])) };
         const res = await send({ method, path: fill(path), body: { ...ex.body, ...extra }, as: 'a' });
         const got = echo(res);
-        const taken = got ? Object.keys(got).filter((k) => PRICE_FIELD.test(k) && got[k] === 1) : [];
+        // The keys go into the message: only short word-character names.
+        const taken = got ? Object.keys(got).filter((k) => /^\w{1,64}$/.test(k) && PRICE_FIELD.test(k) && got[k] === 1) : [];
         if (res.status < 300 && taken.length) add('client-derived-value', { key: `${method} ${path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${method} ${path} as test account a, sent ${taken.join(', ')} = 1, answers ${res.status} with ${taken.join(', ')} 1: the amount comes from the client.`,
           note: 'Compute prices and totals on the server from the catalogue; ignore any amount the client sends.' });
-      }
-      if (wants('input-bounds')) {
+      });
+      if (wants('input-bounds')) await each(`input-bounds ${method} ${path}`, async () => {
         const q = Object.keys(ex.body).filter((k) => QUANTITY_FIELD.test(k) && typeof ex.body[k] === 'number');
         for (const k of q) {
           const res = await send({ method, path: fill(path), body: { ...ex.body, [k]: -5 }, as: 'a' });
@@ -345,7 +418,7 @@ export async function probe(root, { target, live = null, env = process.env, only
             message: `${method} ${path} as test account a, with ${k}: -5, answers ${res.status}: the value is taken without a lower bound.`,
             note: `Check ${k} against a range (an integer from 1 to a sensible maximum) and answer 400 outside it.` }); break; }
         }
-      }
+      });
     }
   });
   else if (!examples.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
@@ -355,32 +428,32 @@ export async function probe(root, { target, live = null, env = process.env, only
     const c = await canary();
     try {
       let n = 0;
-      for (const r of routes.filter((x) => SSRF_PATH.test(x.path) && ['GET', 'POST'].includes(x.method))) {
+      for (const r of routes.filter((x) => SSRF_PATH.test(x.path) && ['GET', 'POST'].includes(x.method))) await each(`ssrf ${r.method} ${r.path}`, async () => {
         const id = `p${n++}`;
         const url = c.url(`/r/${id}`);
         const as = r.signedIn && signed('a') ? 'a' : null;
         const res = r.method === 'GET'
           ? await send({ path: `${fill(r.path)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
           : await send({ method: 'POST', path: fill(r.path), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
-        if (!c.hit(`/r/${id}`)) continue;
+        if (!c.hit(`/r/${id}`)) return;
         const followed = c.hit(`/t/${id}`);
         add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${r.method} ${r.path}, given a URL on a listener KERCKHOFFS ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
           note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects.' });
-      }
+      });
     } finally { await c.close(); }
   });
 
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
   if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
-    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) {
-      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); continue; }
+    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); return; }
       const res = await send({ method: r.method, path: fill(r.path), body: r.method === 'DELETE' ? undefined : {}, as: 'a', headers: { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' } });
-      if (res.status === 403 || res.status === 401 || res.status === 405) continue;
+      if (res.status === 403 || res.status === 401 || res.status === 405) return;
       if (res.status < 300 || res.status === 404 || res.status === 400 || res.status === 422) add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
         note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
-    }
+    });
   });
 
   // ---- auth-rate-limit and limiter-spoofable-key (k28, k30) ----
@@ -400,7 +473,21 @@ export async function probe(root, { target, live = null, env = process.env, only
     const control = routes.filter((x) => x.method === 'GET' && !x.path.includes(':') && !AUTH_PATH.test(x.path) && !x.signedIn && !x.own)
       .sort((x, y) => Number(!/health|ping|status|ready|alive/i.test(x.path)) - Number(!/health|ping|status|ready|alive/i.test(y.path)))[0] ?? null;
     const ms = (v) => `${v.toFixed(1)} ms`;
-    for (const r of auth.slice(0, 5)) {
+    // A request budget, not a route count: each route is started only while
+    // the budget still covers the most it can cost (ROUTE_MOST), and every
+    // route it does not cover is reported as not tested, by name.
+    const start = http.sent();
+    const tested = [];
+    for (const r of auth) {
+      const left = rateBudget - (http.sent() - start);
+      if (left < ROUTE_MOST) {
+        const message = `Not tested: POST ${r.path} was sent no sign-in attempts. The rate-limit probe's budget of ${rateBudget} requests (at most ${ROUTE_MOST} a route) had ${left} left after the ${tested.length} sign-in route${tested.length === 1 ? '' : 's'} before it (${tested.map((x) => `POST ${x}`).join(', ')}), so whether it is limited is not judged.`;
+        if (wants('auth-rate-limit')) add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [], message, note: 'Nothing was judged on this route: check its limit with a scan of fewer sign-in routes, or by hand.' });
+        else notes.push(`live limiter-spoofable-key: ${message}`);
+        continue;
+      }
+      tested.push(r.path);
+      await each(`rate limits POST ${r.path}`, async () => {
       let limited = null;
       let fell = null;
       let body = null;
@@ -426,7 +513,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           attempts++;
           times.push(res.ms);
           const h = limitHeaders(res.headers);
-          if (res.status === 429 || (res.status >= 400 && h.retryAfter !== null)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${h.retryAfter}` : undefined };
+          if (res.status === 429 || (res.status >= 400 && h.retryAfter !== null)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
           else if ((fell = fallen(counters, h.counters))) fell.res = res;
           else if (h.retryAfter !== null) ignored ??= res.status;
           counters = h.counters;
@@ -445,7 +532,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (fell) {
         const said = `RateLimit-Remaining${fell.policy ? ` (policy ${fell.policy})` : ''} fell from ${fell.from} to ${fell.to}${fell.limit !== null ? `, limit ${fell.limit}` : ''}${fell.reset !== null ? `, reset ${fell.reset}` : ''}`;
         notes.push(`live auth-rate-limit: POST ${r.path} is limited: ${said}`);
-        if (!wants('limiter-spoofable-key')) continue;
+        if (!wants('limiter-spoofable-key')) return;
         // The count with X-Forwarded-For set, then without: a fresh count
         // for the spoofed request, while the plain one goes on falling,
         // means the limiter keys on the header.
@@ -457,24 +544,24 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           message: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2}): the limiter keys on a header any caller writes.`,
           note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
-        continue;
+        return;
       }
       if (limited) {
-        if (!wants('limiter-spoofable-key')) continue;
+        if (!wants('limiter-spoofable-key')) return;
         const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
         const again = await send({ method: 'POST', path: r.path, body });
         if (spoofed.status !== 429 && again.status === 429) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           message: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again: the limiter keys on a header any caller writes.`,
           note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
-        continue;
+        return;
       }
-      if (!wants('auth-rate-limit')) continue;
+      if (!wants('auth-rate-limit')) return;
       // With a usable control, every round against the probe's very first
       // attempt; without one, each round against its own first attempt.
-      const why = !control ? 'the app has no route to use as a control (a GET with no parameter, outside sign-in, needing no session and naming no middleware of its own)'
+      const noControl = !control ? 'the app has no route to use as a control (a GET with no parameter, outside sign-in, needing no session and naming no middleware of its own)'
         : controlRefused !== null ? `the control GET ${control.path} was refused (${controlRefused})` : null;
-      const ctl = why ? null : controlledTiming(raw, controls, before);
-      const fallback = why ?? (ctl ? null : `the control GET ${control.path} slowed too (${ms(before)} first, then ${controls.map(ms).join(', ')}), so a delay covers it or the machine changed`);
+      const ctl = noControl ? null : controlledTiming(raw, controls, before);
+      const fallback = noControl ?? (ctl ? null : `the control GET ${control.path} slowed too (${ms(before)} first, then ${controls.map(ms).join(', ')}), so a delay covers it or the machine changed`);
       const rounds = ctl ? ctl.rounds : raw.map((x) => roundTiming(x.first, x.burst));
       const timing = ctl ? { control: control.path, controlFirst: before, baseline: ctl.baseline, rounds } : { control: null, rounds };
       if (fallback) notes.push(`live auth-rate-limit: POST ${r.path}: ${fallback}, so each round is compared with its own first attempt, as before; a delay keyed on the address that stops growing then reads as a mix`);
@@ -482,23 +569,24 @@ export async function probe(root, { target, live = null, env = process.env, only
       const rule = ctl
         ? `each round's last five attempts against the probe's first, all less a control GET ${control.path} (sent before the first attempt and after each round's burst); slowed is a median over ${SLOW.factor} times ${ms(ctl.baseline)} plus ${SLOW.plus} ms`
         : `each round's last five attempts against its own first; slowed is a median over ${SLOW.factor} times the first plus ${SLOW.plus} ms`;
-      const each = ctl ? rounds.map((x) => ms(x.net)).join(', ') : rounds.map((x) => `${ms(x.median)} against ${ms(x.first)}`).join('; ');
+      const perRound = ctl ? rounds.map((x) => ms(x.net)).join(', ') : rounds.map((x) => `${ms(x.median)} against ${ms(x.first)}`).join('; ');
       const how = `${attempts} wrong sign-in attempts, one at a time, in ${ROUNDS} rounds of ${BURST + 1} under a new name each, with no 429, no Retry-After on a refusal and no falling RateLimit-Remaining`;
       const common = { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [last], timing };
       if (verdict === 'delay') {
         add('auth-rate-limit', { ...common, severity: 'info',
-          message: `POST ${r.path} answered ${how}, and slowed every round (${rule}: ${each}): it is limited by a delay. A delay slows a single client, but does not stop parallel ones.`,
+          message: `POST ${r.path} answered ${how}, and slowed every round (${rule}: ${perRound}): it is limited by a delay. A delay slows a single client, but does not stop parallel ones.`,
           note: 'Refuse attempts over the limit with 429, per account and per address, instead of only delaying them.' });
       } else if (verdict === 'mixed') {
         const n = rounds.filter((x) => x.slowed).length;
         add('auth-rate-limit', { ...common, severity: 'info',
-          message: `Timing unreliable: POST ${r.path} answered ${how}, and ${n} of ${ROUNDS} rounds slowed (${rule}: ${each}), so whether it is limited is not judged.${fallback ? ` No control was used: ${fallback}.` : ''}`,
+          message: `Timing unreliable: POST ${r.path} answered ${how}, and ${n} of ${ROUNDS} rounds slowed (${rule}: ${perRound}), so whether it is limited is not judged.${fallback ? ` No control was used: ${fallback}.` : ''}`,
           note: 'Run live mode again to judge the limit.' });
       } else if (verdict === 'none') {
         add('auth-rate-limit', { ...common,
-          message: `POST ${r.path} answered ${how}, and no round slowed (${rule}: ${each}): nothing limits guessing.`,
+          message: `POST ${r.path} answered ${how}, and no round slowed (${rule}: ${perRound}): nothing limits guessing.`,
           note: 'Limit attempts per account and per address (for example 5 a minute, then a growing delay), answering 429.' });
       }
+      });
     }
   });
 

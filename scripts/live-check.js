@@ -3,7 +3,10 @@
 // dist/live/<twin> with its real names. score <vulnerable port> <clean
 // port>: scans each running twin with --live on 127.0.0.1 and scores the
 // findings observed live against fixtures/live-shop/defects.json, which
-// names each row by its endpoint.
+// names each row by its endpoint. hostile <vulnerable port> <clean port>:
+// scans each twin again, run with scripts/hostile-target.js, and compares
+// with the plain reports score wrote: partial, naming GET /.git/HEAD, and
+// every other verdict the same.
 
 import { readFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -73,7 +76,41 @@ if (mode === 'prepare') {
   for (const p of problems) console.log(`PROBLEM  ${p}`);
   console.log(ok ? '\nevery local-deployment row is caught, and nothing on the clean twin' : '\nthe local-deployment rows do not hold');
   process.exit(ok ? 0 : 1);
+} else if (mode === 'hostile') {
+  const problems = [];
+  // A verdict: what a finding says about where, at what severity. Timing
+  // that could not be judged is not a verdict in either run.
+  const verdicts = (r) => new Map(r.findings.filter((f) => !UNRELIABLE(f)).map((f) => [f.fingerprint, f.severity]));
+  const unreliable = (r) => r.findings.filter(UNRELIABLE).map((f) => f.fingerprint);
+  for (const [twin, port] of [['vulnerable', ports[0]], ['clean', ports[1]]]) {
+    if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the hostile ${twin} twin`); process.exit(64); }
+    const t0 = Date.now();
+    let r;
+    try { r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV }); } catch (e) { problems.push(`hostile ${twin}: the scan threw (${e.message})`); continue; }
+    write(join(WORK, `${twin}-hostile-report.json`), r);
+    const plain = JSON.parse(readFileSync(join(WORK, `${twin}-report.json`), 'utf8'));
+    const reason = r.reason ?? '';
+    const gaps = reason.replace(/^not everything could be read: /, '').split('; ').filter(Boolean);
+    console.log(`hostile ${twin}: ${r.status}, ${r.kerckhoffs?.live?.requests ?? 0} requests, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    for (const g of gaps) console.log(`  gap: ${g}`);
+    if (!['complete', 'partial'].includes(r.status)) problems.push(`hostile ${twin}: the report is ${r.status}, not complete or partial`);
+    if (!gaps.some((g) => g.includes('GET /.git/HEAD') && /headers are over 16 KB/.test(g))) problems.push(`hostile ${twin}: no gap names GET /.git/HEAD and its oversized headers`);
+    const other = gaps.filter((g) => !g.includes('GET /.git/HEAD') && !(plain.reason ?? '').includes(g));
+    if (other.length) problems.push(`hostile ${twin}: gaps the plain run did not have: ${other.join('; ')}`);
+    if (JSON.stringify(r).includes('kerckhoffs-hostile') || JSON.stringify(r).includes('A'.repeat(200))) problems.push(`hostile ${twin}: the report carries what the hostile target sent`);
+    if (({}).polluted !== undefined || Object.prototype.toString.call({}) !== '[object Object]') problems.push(`hostile ${twin}: Object.prototype changed`);
+    const a = verdicts(plain);
+    const b = verdicts(r);
+    const skip = new Set([...unreliable(plain), ...unreliable(r)]);
+    const changed = [...new Set([...a.keys(), ...b.keys()])].filter((k) => !skip.has(k) && a.get(k) !== b.get(k))
+      .map((k) => `${k}: ${a.get(k) ?? 'not reported'} plain, ${b.get(k) ?? 'not reported'} hostile`);
+    for (const c of changed) problems.push(`hostile ${twin}: a verdict changed: ${c}`);
+    console.log(`  ${b.size} verdicts, ${changed.length} changed from the plain run${skip.size ? `; ${skip.size} timing unreliable in either run, set aside` : ''}`);
+  }
+  for (const p of problems) console.log(`PROBLEM  ${p}`);
+  console.log(problems.length ? '\nthe hostile twin does not hold' : '\nthe hostile twin: a partial report naming GET /.git/HEAD, no crash, and every other verdict as in the plain run');
+  process.exit(problems.length ? 1 : 0);
 } else {
-  console.error('usage: node scripts/live-check.js prepare | score <vulnerable port> <clean port>');
+  console.error('usage: node scripts/live-check.js prepare | score <vulnerable port> <clean port> | hostile <vulnerable port> <clean port>');
   process.exit(64);
 }

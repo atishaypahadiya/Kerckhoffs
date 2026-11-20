@@ -11,7 +11,13 @@
 //   connection can point it elsewhere.
 // - No redirect is followed, on loopback or off it: a 3xx is a response
 //   like any other, and its Location is only ever read.
-// - Bodies are capped (1 MB) and every request times out (10 s).
+// - Bodies are capped (1 MB; the rest is not read, and the answer says it
+//   was cut), headers at 16 KB (a larger head is an error for that request
+//   only), and every request ends at 10 s, quiet or trickling.
+// - The target is not trusted: its header names, cookie attribute names and
+//   JSON keys are kept in Maps or objects with no prototype, and nothing it
+//   sends goes into a file path; what reaches the report is listed where
+//   checks/live.js uses it.
 // The SSRF canary (canary()) listens on 127.0.0.1 only, on a port the
 // system picks, and is closed when the probe is done.
 
@@ -22,7 +28,8 @@ import { isIP } from 'node:net';
 
 export const LOOPBACK = new Set(['127.0.0.1', '::1']);
 export const LIVE_VAR = /^KERCKHOFFS_LIVE_[A-Z0-9_]+$/;
-const MAX_BODY = 1024 * 1024;
+export const MAX_BODY = 1024 * 1024;
+export const MAX_HEADERS = 16 * 1024;
 const TIMEOUT = 10000;
 
 // { target } for a usable URL, { usage } for one that is not a URL at all
@@ -58,7 +65,7 @@ export function parseSetCookie(lines) {
   return [lines ?? []].flat().map((line) => {
     const [pair, ...rest] = String(line).split(';');
     const eq = pair.indexOf('=');
-    const attrs = {};
+    const attrs = Object.create(null);
     for (const a of rest) {
       const i = a.indexOf('=');
       const k = (i < 0 ? a : a.slice(0, i)).trim().toLowerCase();
@@ -75,6 +82,8 @@ export function parseSetCookie(lines) {
 export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) {
   const sessions = new Map();
   const log = [];
+  // Every request sent, answered or not: what a request budget counts.
+  let sent = 0;
   async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false }) {
     const address = await resolveLoopback(target.host, resolver);
     const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };
@@ -88,24 +97,42 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
       h['content-length'] = String(payload.length);
     }
     const lib = target.protocol === 'https:' ? https : http;
+    sent++;
     const started = process.hrtime.bigint();
     const res = await new Promise((resolve, reject) => {
       const req = lib.request({
         host: address, port: target.port, method, path: `${target.base}${path}`, headers: h, agent: false,
-        timeout: timeoutMs, family: address.includes(':') ? 6 : 4,
+        timeout: timeoutMs, family: address.includes(':') ? 6 : 4, maxHeaderSize: MAX_HEADERS,
         // Certificates are verified as usual; a self-signed one on loopback
         // is trusted through NODE_EXTRA_CA_CERTS, or the app served over http.
         ...(target.protocol === 'https:' && target.host === 'localhost' ? { servername: 'localhost' } : {}),
       }, (r) => {
         const chunks = [];
         let size = 0;
-        r.on('data', (c) => { size += c.length; if (size <= MAX_BODY) chunks.push(c); else r.destroy(); });
-        r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(chunks).toString('utf8') }));
-        r.on('close', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(chunks).toString('utf8') }));
-        r.on('error', reject);
+        let cut = false;
+        // Header names into an object with no prototype: a header named
+        // __proto__ is a header like any other.
+        const headers = Object.assign(Object.create(null), r.headers);
+        const done = () => { clearTimeout(deadline); resolve({ status: r.statusCode, headers, text: Buffer.concat(chunks).toString('utf8'), cut }); };
+        r.on('data', (c) => {
+          if (cut) return;
+          if (size + c.length <= MAX_BODY) { chunks.push(c); size += c.length; return; }
+          chunks.push(c.subarray(0, MAX_BODY - size));
+          size = MAX_BODY;
+          cut = true;
+          r.destroy();
+        });
+        r.on('end', done);
+        r.on('close', done);
+        r.on('error', (e) => { if (!cut) reject(e); });
       });
-      req.on('timeout', () => req.destroy(new Error(`no answer in ${timeoutMs / 1000} s`)));
-      req.on('error', reject);
+      // The whole exchange, not only a quiet socket: a target that trickles
+      // a byte at a time is cut off too.
+      const own = (message, code) => Object.assign(new Error(message), { code, own: true });
+      const late = own(`no complete answer in ${timeoutMs / 1000} s`, 'DEADLINE');
+      const deadline = setTimeout(() => req.destroy(late), timeoutMs);
+      req.on('timeout', () => req.destroy(own(`no answer in ${timeoutMs / 1000} s`, 'TIMEOUT')));
+      req.on('error', (e) => { clearTimeout(deadline); reject(e.code === 'HPE_HEADER_OVERFLOW' ? own(`its headers are over ${MAX_HEADERS / 1024} KB`, e.code) : e); });
       if (payload) req.write(payload);
       req.end();
     });
@@ -113,7 +140,8 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     const cookies = parseSetCookie(res.headers['set-cookie']);
     if (session) for (const c of cookies) { if (c.value && !/^(?:0|-\d+)$/.test(String(c.attrs['max-age'] ?? '1'))) session.saved.set(c.name, c.value); else session.saved.delete(c.name); }
     let json = null;
-    if (/json/i.test(res.headers['content-type'] ?? '')) { try { json = JSON.parse(res.text); } catch { json = null; } }
+    // A cut body is not parsed: half a JSON document is not the answer.
+    if (!res.cut && /json/i.test(res.headers['content-type'] ?? '')) { try { json = JSON.parse(res.text); } catch { json = null; } }
     log.push({ method, path, as: as ?? 'anonymous', status: res.status });
     return { ...res, json, ms, cookies };
   }
@@ -137,14 +165,16 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     const r = await request({ method: live.signIn.method, path: live.signIn.path, body, as: name });
     if (r.status < 200 || r.status >= 300) { sessions.delete(name); return { ok: false, why: `sign-in answered ${r.status}`, response: r }; }
     if (live.signIn.token) {
-      const t = r.json?.[live.signIn.token];
+      const t = r.json && Object.hasOwn(r.json, live.signIn.token) ? r.json[live.signIn.token] : undefined;
       if (typeof t !== 'string' || !t) { sessions.delete(name); return { ok: false, why: `the sign-in response has no ${live.signIn.token}` }; }
+      // Sent back in a header: printable ASCII only, and not unbounded.
+      if (!/^[\x21-\x7e]{1,4096}$/.test(t)) { sessions.delete(name); return { ok: false, why: `the sign-in response's ${live.signIn.token} is not printable ASCII of at most 4096 characters` }; }
       sessions.get(name).bearer = t;
     }
     if (!live.signIn.token && !sessions.get(name).saved.size) { sessions.delete(name); return { ok: false, why: 'the sign-in response set no cookie' }; }
     return { ok: true, response: r };
   }
-  return { request, signIn, log, target };
+  return { request, signIn, log, target, sent: () => sent };
 }
 
 // What a response says about a limit, before any timing (CONTRACT.md,
@@ -220,6 +250,9 @@ export function fallen(before, after) {
 export const ROUNDS = 5;
 export const BURST = 20;
 export const SLOW = { factor: 1.5, plus: 50 };
+// The most requests one sign-in route can cost: a control first, ROUNDS
+// rounds of BURST + 1 attempts and a control each, and two spoof attempts.
+export const ROUTE_MOST = 1 + ROUNDS * (BURST + 2) + 2;
 export const slower = (t, than) => t > than * SLOW.factor + SLOW.plus;
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
 // Without a control: the median of the burst's last five against the
@@ -262,7 +295,8 @@ export function delayVerdict(rounds) {
 export async function canary() {
   const hits = [];
   const server = http.createServer((req, res) => {
-    hits.push(req.url);
+    // What the app requests is only compared, never parsed; at most 1000.
+    if (hits.length < 1000) hits.push(req.url);
     const m = req.url.match(/^\/r\/([\w-]+)/);
     if (m) { res.writeHead(302, { location: `/t/${m[1]}` }); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/plain', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });

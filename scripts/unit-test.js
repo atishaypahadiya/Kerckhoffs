@@ -29,8 +29,9 @@ import { liveKeysIn } from '../checks/live-key-in-tests.js';
 import { satisfies, osvCovers } from '../lib/semver.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { createServer } from 'node:http';
-import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie } from '../lib/live.js';
-import { unsafeScripts, probe } from '../checks/live.js';
+import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
+import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
+import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
 import { wildcardReach } from '../checks/csrf.js';
 import { createHash } from 'node:crypto';
@@ -581,7 +582,7 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   // headers and a wait), and a project declaring its routes. Requests in
   // flight are counted: bursts are one at a time.
   let most = 0;
-  const probeLimits = async (name, posts, gets, respond, only = ['auth-rate-limit']) => {
+  const probeLimits = async (name, posts, gets, respond, only = ['auth-rate-limit'], rateBudget = RATE_BUDGET) => {
     const seen = new Map();
     let inFlight = 0;
     const server = createServer((req, res) => {
@@ -609,7 +610,7 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), [...posts.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`), ...gets.map((x) => `app.get('${x}', async (req, res) => res.json(200, { ok: true }));`)].join('\n') + '\n');
-    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only });
+    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only, rateBudget });
     await new Promise((done) => server.close(done));
     const on = (path, check = 'auth-rate-limit') => p.findings.filter((f) => f.check === check && f.where.endpoints?.[0]?.route === path);
     const one = (path, severity, re, check) => on(path, check).length === 1 && on(path, check)[0].severity === severity && re.test(on(path, check)[0].message);
@@ -663,7 +664,90 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     const { p, one, msg } = await probeLimits('live-limits-covered', ['/api/session/capped'], ['/api/health'], () => ({ status: 200, wait: ramp(++all, 10, 100) }));
     ok('live: a control slowed by the same delay is not used, and the note says so', one('/api/session/capped', 'info', /^Timing unreliable: .*the control GET \/api\/health slowed too/) && p.notes.some((n) => /the control GET \/api\/health slowed too/.test(n)), msg('/api/session/capped'));
   }
+  {
+    // A request budget, not a route cap: a limited route costs what it
+    // sent, and a route the budget does not reach is named, never dropped.
+    const { p, seen, on, one, msg } = await probeLimits('live-limits-budget', ['/api/token/counted', '/api/login/none', '/api/otp/untested'], [], (url, who, n, total) => (url === '/api/token/counted' ? { headers: { 'ratelimit-limit': '1000', 'ratelimit-remaining': String(1000 - total) } } : {}), ['auth-rate-limit'], 216);
+    const f = on('/api/otp/untested')[0];
+    ok('live: a sign-in route the request budget does not reach is info "Not tested", naming it and the routes before it, with no request sent to it',
+      one('/api/otp/untested', 'info', /^Not tested: POST \/api\/otp\/untested was sent no sign-in attempts\. The rate-limit probe's budget of 216 requests \(at most 113 a route\) had 109 left after the 2 sign-in routes before it \(POST \/api\/token\/counted, POST \/api\/login\/none\)/)
+      && f.kerckhoffs.live.requests.length === 0 && ![...seen.keys()].some((k) => k.startsWith('/api/otp/untested ')) && one('/api/login/none', 'error', /nothing limits guessing/), msg('/api/otp/untested'));
+    ok('live: a "not tested" finding is a valid finding/1 with its extension', validate('finding-kerckhoffs', f).length === 0, JSON.stringify(validate('finding-kerckhoffs', f)).slice(0, 300));
+    ok('live: the default budget is the old five routes at their most', RATE_BUDGET === 5 * ROUTE_MOST && ROUTE_MOST === 1 + 5 * 22 + 2);
+  }
   ok('live: sign-in bursts are sent one request at a time', most === 1, `${most} in flight at once`);
+
+  // A hostile target: what it sends is data, never keys, patterns that
+  // backtrack, or file paths, and a request it makes unreadable fails alone.
+  {
+    const MB = 1024 * 1024;
+    const server = createServer((req, res) => {
+      if (req.url === '/proto') { res.writeHead(200, { 'content-type': 'application/json', __proto__: 'x', constructor: 'y', 'set-cookie': ['s=1; __proto__=x; constructor; HttpOnly'] }); res.end('{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}},"token":"t"}'); return; }
+      if (req.url === '/big-header') { res.writeHead(200, { 'x-big': 'a'.repeat(MB) }); res.end('ok'); return; }
+      if (req.url === '/big-body') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        const chunk = Buffer.alloc(64 * 1024, 'a');
+        let sent = 0;
+        const pump = () => { while (sent < 50 * MB) { sent += chunk.length; if (!res.write(chunk)) { res.once('drain', pump); return; } } res.end(); };
+        res.on('close', () => { sent = 50 * MB; });
+        pump();
+        return;
+      }
+      if (req.url === '/trickle') { res.writeHead(200, { 'content-type': 'text/plain' }); const t = setInterval(() => res.write('a'), 50); res.on('close', () => clearInterval(t)); return; }
+      res.writeHead(404); res.end();
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { target } = parseTarget(`http://127.0.0.1:${server.address().port}`);
+    const http = client(target, { timeoutMs: 1000 });
+    const p = await http.request({ path: '/proto' });
+    ok('live: header names __proto__ and constructor are plain keys on an object with no prototype, and nothing is polluted',
+      Object.getPrototypeOf(p.headers) === null && p.headers.constructor === 'y' && ({}).polluted === undefined && Object.getPrototypeOf(p.cookies[0].attrs) === null && p.cookies[0].attrs.httponly === true && typeof p.cookies[0].attrs.constructor !== 'function' && ({}).polluted === undefined,
+      JSON.stringify(Object.keys(p.headers)));
+    ok('live: JSON keys __proto__ and constructor stay data', Object.hasOwn(p.json, '__proto__') && ({}).polluted === undefined && Object.getPrototypeOf(csp('__proto__ a; constructor b')) === null && csp('__proto__ a').__proto__[0] === 'a');
+    const t0 = Date.now();
+    const big = await http.request({ path: '/big-body' });
+    ok('live: a 50 MB body is read to 1 MB, marked cut and not parsed', big.cut === true && big.text.length === MAX_BODY && big.json === null && Date.now() - t0 < 5000, `${big.text.length} bytes, ${Date.now() - t0} ms`);
+    const err = await http.request({ path: '/big-header' }).then(() => null, (e) => e);
+    ok('live: a 1 MB header value is an error for that request only, saying so without the value', err?.code === 'HPE_HEADER_OVERFLOW' && /headers are over 16 KB/.test(err.message) && !err.message.includes('aaaa'), err?.message);
+    const t1 = Date.now();
+    const slow = await http.request({ path: '/trickle' }).then(() => null, (e) => e);
+    ok('live: a body trickled a byte at a time ends at the deadline', /no complete answer in 1 s/.test(slow?.message ?? '') && Date.now() - t1 < 3000, `${slow?.message}, ${Date.now() - t1} ms`);
+    ok('live: the client still answers after each of these', (await http.request({ path: '/proto' })).status === 200);
+    await new Promise((done) => server.close(done));
+
+    // Every pattern run on what the target sent, on the inputs that make
+    // the patterns before the sweep quadratic (seconds on 64 KB, kept here
+    // to show the inputs bite): each now well under a second on 1 MB.
+    const time = (fn) => { const s = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - s) / 1e6; };
+    const K64 = 64 * 1024;
+    const before = {
+      stack: /\n\s+at [^\n]*(?:\(|\s)(?:\/|[A-Za-z]:\\|node:|file:)[^\n]*:\d+:\d+\)?/,
+      env: /^\s*(?:export\s+)?[A-Z][A-Z0-9_]*\s*=/m,
+      meta: /<meta[^>]+http-equiv=["']?content-security-policy/i,
+    };
+    const blank = '\n'.repeat(MB);
+    const slashes = `\n  at${' /'.repeat(MB / 2)}`;
+    const metas = '<meta '.repeat(MB / 6);
+    const oldMs = time(() => before.stack.test(blank.slice(0, K64))) + time(() => before.env.test(blank.slice(0, K64))) + time(() => before.meta.test(metas.slice(0, K64)));
+    const cases = [
+      ['hasStack, 1 MB of blank lines', () => hasStack(blank)],
+      ['hasStack, "at" and 1 MB of " /"', () => hasStack(slashes)],
+      ['hasStack, one line of 1 MB', () => hasStack(`\n  at ${'a'.repeat(MB)}`)],
+      ['the .env pattern, 1 MB of blank lines', () => ENV_LINE.test(blank)],
+      ['the .env pattern, 1 MB of " \\n"', () => ENV_LINE.test(' \n'.repeat(MB / 2))],
+      ['the .env pattern, long almost-lines', () => ENV_LINE.test(`export ${'A'.repeat(1016)}\n`.repeat(MB / 1024))],
+      ['the driver pattern, 1 MB of \'relation "\'', () => DRIVER.test('relation "'.repeat(MB / 10))],
+      ['metaCsp, 1 MB of "<meta" with no ">"', () => metaCsp(metas)],
+      ['metaCsp, 1 MB of short meta tags', () => metaCsp('<meta a>'.repeat(MB / 8))],
+      ['textOf, a JSON body nested 100 000 deep', () => textOf({ text: '', json: JSON.parse('['.repeat(100000) + ']'.repeat(100000)) })],
+      ['shown, a 1 MB value', () => shown('a'.repeat(MB))],
+    ];
+    for (const [what, fn] of cases) { const ms = time(fn); ok(`live: ${what}: linear (${ms.toFixed(0)} ms)`, ms < 1000); }
+    ok('live: the patterns before the sweep are slow on 64 KB of the same input (the inputs bite)', oldMs > 1000, `${oldMs.toFixed(0)} ms`);
+    ok('live: a stack frame is still found, with or without parentheses, and a line of "at" with no location is not', hasStack('Error: x\n    at handler (/app/server.js:12:5)') && hasStack('Error\n    at /app/a b/x.js:1:2') && hasStack('E\n\tat async Promise.all (index 0)\n    at async run (file:///app/x.mjs:9:3)') && hasStack('E\n    at f (node:internal/x:1:2)') && hasStack('E\n    at f (C:\\app\\x.js:3:4)') && !hasStack('meet us\n    at the station') && !hasStack('at /x.js:1:2') && ENV_LINE.test('# c\nexport API_KEY=x') && ENV_LINE.test('\tDB_URL =x') && !ENV_LINE.test('export\nA=1'.replace('A=1', 'a=1')));
+    ok('live: a meta Content-Security-Policy is still found, and one outside a meta tag is not', metaCsp('<head><META http-equiv="Content-Security-Policy" content="x">') && metaCsp("<meta http-equiv=content-security-policy content=x>") && !metaCsp('<p>http-equiv="content-security-policy"</p><meta charset=utf-8>'));
+    ok('live: a header value reaches a message only as short printable ASCII', shown('Express') === 'Express' && shown('a'.repeat(81)) === '(a value of 81 characters, not shown)' && shown('x\u0000y') === '(a value of 3 characters, not shown)');
+  }
   ok('live: Set-Cookie attributes are read case-insensitively', parseSetCookie(['session=x; Path=/; HTTPONLY; SameSite=Lax'])[0].attrs.httponly === true);
   ok('live: script policies: unsafe-inline without a nonce is unsafe; with a nonce or strict-dynamic it is not; unsafe-eval always is', unsafeScripts("script-src 'self' 'unsafe-inline'") && !unsafeScripts("script-src 'self' 'unsafe-inline' 'nonce-abc'") && !unsafeScripts("default-src 'self'") && unsafeScripts("default-src 'self' 'unsafe-eval'"));
 }

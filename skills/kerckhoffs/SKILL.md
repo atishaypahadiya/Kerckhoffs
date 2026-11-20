@@ -38,7 +38,7 @@ Always pass `--out`: without it the report goes inside this folder. Two optional
 
 `--live http://127.0.0.1:<port>` also sends requests to the owner's app running on this machine. **Ask the user
 before using it**, and say what it sends: up to 105 wrong sign-in attempts to each sign-in route, one at a time
-(at most five routes), writes to records that do not exist, records created as test account `a` from the brief's examples, a
+(at most 565 requests in all), writes to records that do not exist, records created as test account `a` from the brief's examples, a
 cross-site write with `a`'s session, and requests that point the app at a listener KERCKHOFFS runs on 127.0.0.1. It
 never changes a record it did not create.
 
@@ -62,7 +62,7 @@ never changes a record it did not create.
   defined in `reference/` (such as `AUZ-07`). `error` and `warning` fail a run; `info` never does.
 - An info finding "Routes in <framework> are not read" means nothing was judged there, not that it is safe. Say so
   to the user when it appears. "Timing unreliable" on a sign-in route means the same: run live mode again before
-  judging it.
+  judging it, and "Not tested" means the probe's request budget did not reach that sign-in route.
 - A finding never holds a secret's value. Do not go and read the value either: the location is enough to fix it.
 
 ## Fixing
