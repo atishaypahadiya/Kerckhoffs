@@ -17,7 +17,7 @@
 // handler calls.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
-import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddleware } from '../lib/routes.js';
+import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddleware, CALLER } from '../lib/routes.js';
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -69,9 +69,18 @@ export function run(root) {
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line, column: tokens[w].column };
       const locations = write.line === route.line ? [route] : [route, write];
-      const how = reads
-        ? 'the handler reads the session but checks it only in a branch (if (session) { ... }), so a request with no session skips the check'
-        : 'nothing on the route authenticates the caller';
+      if (r.uncovered) locations.push(r.uncovered);
+      // The first if before the write that tests the caller: the check a
+      // request with no session skips, and where the fix goes.
+      const branch = flat(tokens, from, w).find((t, k, all) => isName(t, 'if') && isPunct(all[k + 1], '(') && all.slice(k + 2, k + 12).some((x) => x.type === 'name' && CALLER.test(x.value)));
+      const branches = !!branch;
+      if (reads && branch && branch.line !== route.line && branch.line !== write.line) locations.push({ file, line: branch.line, column: branch.column });
+      const how = [
+        reads && branches ? 'the handler reads the session but checks it only in a branch (if (session) { ... }, if (session && ...)), so a request with no session skips the check'
+          : reads ? 'the handler reads the session and never refuses a request without one'
+            : 'nothing on the route authenticates the caller',
+        r.uncovered ? `; ${r.uncovered.file} authenticates the paths its matcher lists, and the matcher (line ${r.uncovered.line}) leaves ${r.path} out` : '',
+      ].join('');
       findings.push(finding({
         specialist: 'kerckhoffs',
         check: CHECK,

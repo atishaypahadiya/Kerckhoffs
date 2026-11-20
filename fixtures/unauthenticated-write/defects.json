@@ -41,6 +41,40 @@
           "line": 19
         }
       ]
+    },
+    {
+      "id": "k07Na",
+      "check": "unauthenticated-write",
+      "title": "App Router: DELETE /api/reviews/:id checks the author only when there is a session (session && ...): a request with none skips the check and deletes",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/api/reviews/[id]/route.ts",
+          "line": 15,
+          "column": 12
+        },
+        {
+          "file": "next-shop/app/api/reviews/[id]/route.ts",
+          "line": 14
+        }
+      ]
+    },
+    {
+      "id": "k07Nb",
+      "check": "unauthenticated-write",
+      "title": "App Router: PATCH /api/profile counts on middleware.ts to refuse anonymous requests, and the matcher leaves /api/profile out",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/api/profile/route.ts",
+          "line": 10,
+          "column": 12
+        },
+        {
+          "file": "next-shop/middleware.ts",
+          "line": 11
+        }
+      ]
     }
   ],
   "decoys": [
@@ -90,6 +124,30 @@
       "where": {
         "file": "server.js",
         "line": 37
+      }
+    },
+    {
+      "id": "x07N-01",
+      "title": "App Router: a write under a path middleware.ts's matcher covers (/api/cart/:path*)",
+      "where": {
+        "file": "next-shop/app/api/cart/items/[id]/route.ts",
+        "line": 8
+      }
+    },
+    {
+      "id": "x07N-02",
+      "title": "App Router: a newsletter sign-up, open by design, which never reads a session",
+      "where": {
+        "file": "next-shop/app/api/newsletter/route.ts",
+        "line": 7
+      }
+    },
+    {
+      "id": "x07N-03",
+      "title": "App Router: a server action that refuses a missing session before its write",
+      "where": {
+        "file": "next-shop/app/reviews/actions.ts",
+        "line": 8
       }
     }
   ]
