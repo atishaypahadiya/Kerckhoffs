@@ -506,11 +506,14 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   await c.request({ path: '/' });
   ok('live: the host is resolved again before every request', lookups === 3, `${lookups} lookups for 3 requests`);
   ok('live: a redirect off loopback is never followed: the 302 is the answer', away.status === 302 && hits === 3, `status ${away.status}, ${hits} requests reached the server`);
-  const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'K_A_USER', password: 'K_A_PASS' } } }, { K_A_USER: 'a@example.test', K_A_PASS: 'fixture' });
+  const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_T_USER', password: 'KERCKHOFFS_LIVE_T_PASS' } } }, { KERCKHOFFS_LIVE_T_USER: 'a@example.test', KERCKHOFFS_LIVE_T_PASS: 'fixture{username}' });
   const me = await c.request({ path: '/', as: 'a' });
   ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
-  const missing = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: {} }, accounts: { b: { username: 'K_B_USER', password: 'K_B_PASS' } } }, {});
-  ok('live: an account whose variables are not set is not signed in, and the reason names the variable', !missing.ok && /K_B_USER is not set/.test(missing.why), missing.why);
+  const missing = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: {} }, accounts: { b: { username: 'KERCKHOFFS_LIVE_B_USER', password: 'KERCKHOFFS_LIVE_B_PASS' } } }, {});
+  ok('live: an account whose variables are not set is not signed in, and the reason names the variable', !missing.ok && /KERCKHOFFS_LIVE_B_USER is not set/.test(missing.why), missing.why);
+  const before2 = hits;
+  const other = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: { p: '{password}' } }, accounts: { b: { username: 'KERCKHOFFS_LIVE_B_USER', password: 'AWS_SECRET_ACCESS_KEY' } } }, { KERCKHOFFS_LIVE_B_USER: 'b', AWS_SECRET_ACCESS_KEY: 'x' });
+  ok('live: a brief naming a variable outside KERCKHOFFS_LIVE_ is not read, and nothing is sent', !other.ok && /AWS_SECRET_ACCESS_KEY does not start with KERCKHOFFS_LIVE_/.test(other.why) && hits === before2, other.why);
   ok('live: the request log holds method, path, caller and status only', c.log.every((x) => Object.keys(x).sort().join() === 'as,method,path,status'));
   // localhost resolving off loopback: refused before anything is sent.
   const before = hits;
