@@ -20,7 +20,8 @@
 //                              res.redirect to a value from the request
 //                              with no same-site check
 //   dynamic-eval       INJ-05  eval, new Function, Function, setTimeout or
-//                              setInterval with a string, vm.runIn*Context
+//                              setInterval with a string (not a function
+//                              written in place), vm.runIn*Context
 //                              and new vm.Script given anything but a
 //                              literal
 // A hole is safe when it can only be a value the code fixed: a literal, a
@@ -97,6 +98,23 @@ function safeHole(h, literals) {
     return false;
   }
   return true;
+}
+
+// Whether a call argument [a, b] is a function written in place:
+// function () {}, async function () {}, x => ..., (x, y) => ..., async () => ...
+function isFunctionArg(tokens, [a, b]) {
+  let k = a;
+  if (isName(tokens[k], 'async') && k < b) k++;
+  if (isName(tokens[k], 'function')) return true;
+  if (tokens[k]?.type === 'name' && isPunct(tokens[k + 1], '=>')) return true;
+  if (!isPunct(tokens[k], '(')) return false;
+  let depth = 0;
+  for (let j = k; j <= b; j++) {
+    if (tokens[j].type !== 'punct') continue;
+    if (['(', '[', '{'].includes(tokens[j].value)) depth++;
+    else if ([')', ']', '}'].includes(tokens[j].value) && --depth === 0) return isPunct(tokens[j + 1], '=>');
+  }
+  return false;
 }
 
 // Whether a call argument [a, b] is built with an unsafe hole: a template,
@@ -256,8 +274,10 @@ function tokenChecks(file, text, tokens, push) {
     if (isEval || isFunction || isTimer || isVm) {
       const code = isFunction ? args : [args[0]];
       const literal = (x) => x[0] === x[1] && (tokens[x[0]].type === 'str' || (tokens[x[0]].type === 'tpl' && !tokens[x[0]].holes.length));
-      // A timer is judged only when given a built string: a name is usually a function.
-      if (isTimer) { const built = builtFrom(tokens, args[0], literals); if (!built || built.variable) continue; }
+      // A timer is judged only when given a built string: a name is usually
+      // a function, and a function written in place is code, whatever
+      // templates its body builds.
+      if (isTimer) { if (!args[0] || isFunctionArg(tokens, args[0])) continue; const built = builtFrom(tokens, args[0], literals); if (!built || built.variable) continue; }
       if (code.every(literal)) continue;
       push('dynamic-eval', file, at, `${file}:${t.line} runs code built at run time (${isFunction ? 'new Function' : t.value}${isTimer ? ' with a string' : ''}). If any part of it comes from a request, a stored record or a third party, that party runs arbitrary JavaScript on the ${/(?:^|\/)(?:src|app|pages|components|public)\//.test(file) && !/server|api\//.test(file) ? 'page' : 'server'}. Replace it with data the code interprets: a fixed table of functions keyed by name, or JSON.parse for data.`,
         'Remove the dynamic evaluation: map each allowed rule or expression to a function in a fixed object and look it up by name; parse data with JSON.parse; pass functions, not strings, to setTimeout and setInterval.');
