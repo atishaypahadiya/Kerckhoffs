@@ -168,7 +168,7 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
 }
 
 // The commit of this checkout, from git, and whether tracked files differ
-// from it: 'kerckhoffs 0.3.0 <sha>', with ' (uncommitted changes)' after it
+// from it: 'kerckhoffs 0.3.1 <sha>', with ' (uncommitted changes)' after it
 // when they do, or 'commit unknown' outside a git checkout. Only --version
 // runs git; a scan never starts a process.
 // The exit code for a report: info findings never fail a run.

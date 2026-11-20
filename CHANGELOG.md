@@ -2,6 +2,42 @@
 
 Each section is the release's notes, as published.
 
+## 0.3.1 (2026-11-19)
+
+Refines the `allowedOrigins` check from 0.3.0 and stops silence on backends in other languages. Each change is built and fixture-tested.
+
+### Baseline-affecting
+
+- **`csrf`'s `allowedOrigins` finding is now one per wildcard entry**, fingerprinted by the entry. A 0.3.0 baseline sees its one finding as gone and the per-entry ones as new.
+- **New info notes** for projects in Python, Go, Ruby or PHP (below). A baseline sees them as new.
+
+### Changed
+
+- **`allowedOrigins` severity follows what an entry admits.**
+  - Warning: the wildcard sits directly under a public suffix (`*.vercel.app`, `**.co.uk`, `*.com`), two wildcard labels deep under a suffix the list covers with a wildcard rule (`**.ck`), or has no fixed label (`*.*`).
+  - Info: under an ordinary domain; anyone who can create a subdomain there is trusted.
+  - Info: entries Next.js matches to no host (`*`, `**`, `app-*.example.com`), saying the entry does nothing.
+- Public suffixes come from the Public Suffix List, both sections, bundled at a pinned commit in `vendor/publicsuffix/` (MPL-2.0). It is never fetched; its README says what the bundled copy leaves out.
+
+### Added
+
+- **"Routes in <language> are not read"** for Python, Go, Ruby and PHP backends, from each route check, as info.
+
+### Fixed
+
+- 0.3.0 said `'**'` admits any host. Next.js has never matched a bare `*` or `**`.
+
+### Exit codes on existing projects
+
+- A wildcard under an ordinary domain, or a bare `*` or `**`, was a warning in 0.3.0 and is info now: a run can go from 1 to 0.
+- A wildcard with no fixed label (`*.*`) is now a warning: a run can go from 0 to 1.
+- The language notes never fail a run.
+
+### Contract changes
+
+- The routes table lists Python, Go, Ruby and PHP as not read, and says how a project in each is recognised.
+- The `csrf` entry for server actions gives the three outcomes above.
+
 ## 0.3.0 (2026-11-19)
 
 Adds 42 checks across all eleven threat classes, a live mode for the owner's own app on loopback, and reading of TypeScript and the Next.js App Router. Each new check is built and fixture-tested: it catches the defects planted in its fixture and stays quiet on the clean twin and the decoys. Fixtures are not real projects, so this says nothing about how often a check is right on yours. Below 1.0 a minor bump marks a breaking change, and this one breaks four things: projects that passed can now fail, the security-header fingerprints changed, suggested fixes use a new edit format, and an unknown option exits 64.
