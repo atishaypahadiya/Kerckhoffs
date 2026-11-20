@@ -24,6 +24,17 @@ trap cleanup EXIT
 
 node "$ROOT/scripts/live-check.js" prepare
 
+# The timing lock judges a burst only on a quiet machine (one-minute load
+# below half the CPUs). LIVE_QUIET_WAIT seconds (CI sets it) are spent
+# waiting for that before the servers start; the lock itself is unchanged.
+quiet() { node -e 'const os = require("os"); process.exit(os.loadavg()[0] < os.cpus().length / 2 ? 0 : 1)'; }
+waited=0
+while [ "$waited" -lt "${LIVE_QUIET_WAIT:-0}" ] && ! quiet; do
+  sleep 5
+  waited=$((waited + 5))
+done
+echo "live-check: load $(node -e 'const os = require("os"); console.log(os.loadavg()[0].toFixed(2) + " on " + os.cpus().length + " CPUs")') after waiting ${waited}s"
+
 # Starts one twin in the background and sets PORT to the port it listens on.
 # Not called in a subshell, so its pid reaches PIDS and the trap.
 start() {

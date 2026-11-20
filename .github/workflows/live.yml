@@ -29,4 +29,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      # Up to four minutes for the runner to go quiet after setup, so the
+      # timing lock can judge the rate-limit burst (scripts/live-check.sh).
       - run: bash scripts/live-check.sh
+        env:
+          LIVE_QUIET_WAIT: '240'
