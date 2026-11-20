@@ -17,9 +17,9 @@
 // header table (vercel.json, netlify.toml, _headers, firebase.json
 // hosting, next.config headers()) or a server in the code. A project with
 // neither gets a note: its host may set headers KERCKHOFFS cannot read,
-// and the local replay (docs/decisions.md D1) would confirm. The CSP checks
+// and live mode (--live) shows what is actually served. The CSP checks
 // apply to projects that serve HTML. A header set anywhere in the project
-// counts as set: whether every route gets it is the local replay's to say.
+// counts as set: live mode shows whether the routes it requests get it.
 // HSTS is only judged where it is set: hosts that serve HTTPS add their
 // own, and browsers ignore it over plain HTTP.
 

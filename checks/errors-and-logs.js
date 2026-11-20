@@ -28,7 +28,7 @@
 //                          or session id, not passed through a function
 //                          named for masking (mask, redact, hash, scrub,
 //                          truncate) and not only tested (x ? ... : ...).
-// The local replay (Q1) would confirm what a server actually returns.
+// Live mode (--live) shows what a running server actually returns.
 // Messages name the token that matched (NODE_ENV=development, next dev),
 // never the whole script or line: other inline assignments may be secrets.
 

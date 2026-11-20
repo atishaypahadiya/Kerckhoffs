@@ -25,6 +25,9 @@ const ok = (name, cond, detail = '') => { if (!cond) failed++; console.log(`${co
 const spec = (check) => JSON.parse(readFileSync(join(ROOT, 'fixtures', check, 'defects.json'), 'utf8'));
 const report = (check, twin) => JSON.parse(readFileSync(join(ROOT, 'dist', 'fixtures', check, twin, 'report.json'), 'utf8'));
 const fps = (r) => r.findings.map((f) => f.fingerprint);
+// The fingerprints of what a check judged, without its notes that routes
+// in a framework or language are not read.
+const judged = (r) => fps(r).filter((x) => !x.includes('|not-read|'));
 
 // A copy of a twin as the fixture test scanned it (renamed manifests, JWTs
 // in place), or as it is tracked (`tracked: true`).
@@ -482,11 +485,25 @@ for (const signup of [true, false]) {
   const d = copy(DD, 'outside', { twin: 'clean' });
   const f = join(d, 'admin', 'server.js');
   writeFileSync(f, readFileSync(f, 'utf8').replace("app.listen(3001", `${route}app.listen(3001`));
-  ok('deny by default: a route added outside the one /admin mount starts open, and the mount is reported', fps(scan(d, { only: [DD] })).join() === `${DD}|admin/server.js|mounts|/admin`, fps(scan(d, { only: [DD] })).join(', '));
+  ok('deny by default: a route added outside the one /admin mount starts open, and the mount is reported', judged(scan(d, { only: [DD] })).join() === `${DD}|admin/server.js|mounts|/admin`, fps(scan(d, { only: [DD] })).join(', '));
+  // Languages not read: the fallbacks when no framework is declared.
+  const l = copy(DD, 'languages', { twin: 'clean' });
+  rmSync(join(l, 'php-site', 'composer.json'));
+  rmSync(join(l, 'rb-api', 'Gemfile'));
+  writeFileSync(join(l, 'rb-api', 'config.ru'), "require_relative 'app'\nrun Sinatra::Application\n");
+  mkdirSync(join(l, 'go-cli', 'vendor', 'example.com', 'srv'), { recursive: true });
+  writeFileSync(join(l, 'go-cli', 'vendor', 'example.com', 'srv', 'srv.go'), 'package srv\n\nimport "net/http"\n\nfunc Run() { http.ListenAndServe(":0", nil) }\n');
+  const notes = scan(l, { only: [DD] }).findings.filter((f) => f.fingerprint.includes('|not-read|')).map((f) => `${f.where.locations[0].file}:${f.where.locations[0].line} ${f.message.split(', and ')[0]}`).sort();
+  ok('languages not read: PHP files with no composer.json and a Rack config.ru are noted where they serve; vendored Go code is not the project\'s', notes.join(' / ') === [
+    'go-api/main.go:6 Routes in Go are not read: go-api/main.go:6 imports net/http and serves it',
+    'php-site/public/index.php:1 Routes in PHP are not read: php-site/public/index.php:1 is served by PHP directly',
+    'py-api/requirements.txt:2 Routes in Python are not read: py-api/requirements.txt:2 depends on fastapi',
+    'rb-api/config.ru:1 Routes in Ruby are not read: rb-api/config.ru:1 is a Rack application',
+  ].join(' / '), notes.join(' / '));
   const g = copy(DD, 'outside-guarded', { twin: 'clean' });
   const h = join(g, 'admin', 'server.js');
   writeFileSync(h, readFileSync(h, 'utf8').replace("app.listen(3001", `${route.replace("'/reports/sales', ", "'/reports/sales', requireAdmin, ")}app.listen(3001`));
-  ok('deny by default: the same route with its own requireAdmin leaves nothing open', fps(scan(g, { only: [DD] })).length === 0, fps(scan(g, { only: [DD] })).join(', '));
+  ok('deny by default: the same route with its own requireAdmin leaves nothing open', judged(scan(g, { only: [DD] })).length === 0, fps(scan(g, { only: [DD] })).join(', '));
 }
 
 // ---- secret-in-repo (k12) ----

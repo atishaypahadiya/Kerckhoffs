@@ -16,7 +16,7 @@
 //     Access-Control-Allow-Credentials: true in the same table.
 // cors() with no options sends '*' without credentials: browsers send no
 // cookies with it, so it is not judged (HDR-08 asks that '*' cover only
-// public responses, which the local replay, Q1, would check).
+// public responses, which only a reading of every route's data could say).
 
 import { jsFiles, readJs } from '../lib/routes.js';
 import { headersOf, valuesOf } from '../lib/headers.js';

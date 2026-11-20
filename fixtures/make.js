@@ -192,7 +192,7 @@ export const LIVE_KEY_PLACEHOLDER = 'KERCKHOFFS_STRIPE_LIVE_PLACEHOLDER'.padEnd(
 // supabase/. Deepest first, so a renamed directory's contents are found.
 // A fixture's .gitignore is stored under another name, so this repository's
 // git does not apply it to the fixture's own files.
-const REAL_NAMES = { 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase', 'firebase.fixture.json': 'firebase.json', 'gitignore.fixture': '.gitignore' };
+const REAL_NAMES = { 'requirements.fixture.txt': 'requirements.txt', 'go.fixture.mod': 'go.mod', 'Gemfile.fixture': 'Gemfile', 'composer.fixture.json': 'composer.json', 'package.fixture.json': 'package.json', 'package-lock.fixture.json': 'package-lock.json', 'supabase.fixture': 'supabase', 'firebase.fixture.json': 'firebase.json', 'gitignore.fixture': '.gitignore' };
 const stored = (path) => path.replace(/(^|\/)supabase\//, '$1supabase.fixture/').replace(/(^|\/)firebase\.json$/, '$1firebase.fixture.json').replace(/(^|\/)\.gitignore$/, '$1gitignore.fixture');
 export function realNames(dir) {
   const entries = readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -2383,6 +2383,87 @@ const DENY_APPS = [{
       '',
       "app.listen(3002, '127.0.0.1');",
     ],
+  },
+}, {
+  // Backends in languages KERCKHOFFS does not read: each gets an info note,
+  // never silence. Their manifests carry .fixture names so no tool takes
+  // them for real ones; the test copy has the real names.
+  dir: 'py-api',
+  files: {
+    'requirements.fixture.txt': [
+      '# KERCKHOFFS fixture. Local only, never deployed, never installed.',
+      { line: 'fastapi==0.115.0', expected: 'n41-python', severity: 'info', title: 'Routes in Python are not read: a FastAPI service' },
+      'uvicorn==0.30.6',
+    ],
+    'app/main.py': [
+      '# KERCKHOFFS fixture. Local only, never deployed.',
+      'from fastapi import FastAPI',
+      '',
+      'app = FastAPI()',
+      '',
+      '@app.delete("/api/orders/{order_id}")',
+      'def delete_order(order_id: str):',
+      '    return {"deleted": order_id}',
+    ],
+  },
+}, {
+  dir: 'go-api',
+  files: {
+    'go.fixture.mod': ['// KERCKHOFFS fixture. Local only, never deployed.', 'module example.com/kerckhoffs-fixture/go-api', '', 'go 1.24'],
+    'main.go': [
+      '// KERCKHOFFS fixture. Local only, never deployed.',
+      'package main',
+      '',
+      'import (',
+      '\t"encoding/json"',
+      { line: '\t"net/http"', expected: 'n41-go', severity: 'info', title: 'Routes in Go are not read: a server on net/http with no framework' },
+      ')',
+      '',
+      'func main() {',
+      '\thttp.HandleFunc("DELETE /api/orders/{id}", func(w http.ResponseWriter, r *http.Request) {',
+      '\t\tjson.NewEncoder(w).Encode(map[string]string{"deleted": r.PathValue("id")})',
+      '\t})',
+      '\thttp.ListenAndServe("127.0.0.1:3003", nil)',
+      '}',
+    ],
+  },
+}, {
+  dir: 'rb-api',
+  files: {
+    'Gemfile.fixture': [
+      '# KERCKHOFFS fixture. Local only, never deployed, never installed.',
+      "source 'https://rubygems.org'",
+      '',
+      { line: "gem 'sinatra', '4.1.1'", expected: 'n41-ruby', severity: 'info', title: 'Routes in Ruby are not read: a Sinatra app' },
+    ],
+    'app.rb': ['# KERCKHOFFS fixture. Local only, never deployed.', "require 'sinatra'", '', "delete '/api/orders/:id' do", "  { deleted: params['id'] }.to_s", 'end'],
+  },
+}, {
+  dir: 'php-site',
+  files: {
+    'composer.fixture.json': [
+      '{',
+      '  "name": "kerckhoffs-fixture/php-site",',
+      '  "description": "KERCKHOFFS fixture. Local only, never deployed, never installed.",',
+      '  "require": {',
+      { line: '    "slim/slim": "4.14.0"', expected: 'n41-php', severity: 'info', title: 'Routes in PHP are not read: a Slim app' },
+      '  }',
+      '}',
+    ],
+    'public/index.php': ['<?php', '// KERCKHOFFS fixture. Local only, never deployed.', "$app->delete('/api/orders/{id}', fn ($request, $response, $args) => $response);"],
+  },
+}, {
+  // Not backends: a Python reporting script and a Go command-line tool.
+  dir: 'py-tools',
+  files: {
+    'requirements.fixture.txt': ['# KERCKHOFFS fixture. Local only, never deployed, never installed.', { line: 'pandas==2.2.3', decoy: 'x41-04', title: 'A Python manifest with no web framework: no routes, no note' }],
+    'report.py': ['# KERCKHOFFS fixture. Local only, never deployed.', 'import pandas as pd', '', 'print(pd.read_csv("orders.csv").total_cents.sum())'],
+  },
+}, {
+  dir: 'go-cli',
+  files: {
+    'go.fixture.mod': ['// KERCKHOFFS fixture. Local only, never deployed.', 'module example.com/kerckhoffs-fixture/go-cli', '', 'go 1.24'],
+    'main.go': ['// KERCKHOFFS fixture. Local only, never deployed.', 'package main', '', { line: 'import "fmt"', decoy: 'x41-05', title: 'A Go command-line tool: no net/http, no routes, no note' }, '', 'func main() { fmt.Println("orders exported") }'],
   },
 }];
 

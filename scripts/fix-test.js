@@ -14,7 +14,8 @@
 //     the key, and the original line a source map leads to, must be listed,
 //     and nothing listed may be build output;
 //   - all together: every auto fix in the report applied to one copy; only
-//     guided or exempt findings may be left.
+//     guided or exempt findings may be left, and the info notes that routes
+//     in a framework or language are not read, which no fix can address.
 // Copies go to dist/fix/.
 //
 // Usage: node scripts/fix-test.js            exit 0 when every fix holds
@@ -139,7 +140,7 @@ function main() {
     const all = join(OUT, c.check, 'all');
     cpSync(base, all, { recursive: true });
     const autos = before.findings.filter((f) => f.kerckhoffs?.fix?.kind === 'auto');
-    const allowed = new Set(before.findings.filter((f) => f.kerckhoffs?.fix?.kind === 'guided' || EXEMPT[f.check]).map((f) => f.fingerprint));
+    const allowed = new Set(before.findings.filter((f) => f.kerckhoffs?.fix?.kind === 'guided' || EXEMPT[f.check] || (f.severity === 'info' && f.fingerprint.includes('|not-read|'))).map((f) => f.fingerprint));
     try {
       apply(all, autos.map((f) => f.kerckhoffs.fix));
       if (autos.some((f) => f.kerckhoffs.fix.rebuild)) rebuild(all);

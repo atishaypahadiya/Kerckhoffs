@@ -1,13 +1,14 @@
 // Dependencies (DEP-02 offline half, DEP-03, DEP-04), read from files; no
-// registry is contacted (docs/decisions.md D3 holds the lookup back). Three
+// registry is ever contacted (docs/decisions.md D3: the offline sign is the
+// whole of missing-package). Three
 // checks, per project (each package.json outside build output):
 //   missing-package   DEP-02  a dependency the manifest declares that the
 //                             committed lockfile never resolved: what a name
 //                             that does not exist looks like after a failed
 //                             install, or a name added by hand and never
 //                             installed. Anyone can register a name that
-//                             does not exist. A warning: the lookup that
-//                             would confirm it is not made.
+//                             does not exist. A warning: a registry lookup
+//                             would confirm it, and is never made.
 //   lockfile-missing  DEP-03  an application with dependencies and no
 //                             lockfile (package-lock.json, npm-shrinkwrap.
 //                             json, yarn.lock, pnpm-lock.yaml, bun.lock,

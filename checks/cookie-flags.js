@@ -20,8 +20,7 @@
 // Every cookie needs SameSite, and SameSite=None needs Secure (HDR-12): a
 // warning when that is all that is missing. An attribute set to anything
 // but a literal false (secure: process.env.NODE_ENV === 'production')
-// counts as set; the local replay (docs/decisions.md D1) would confirm what is
-// sent. Options the code builds elsewhere (a spread, a variable not
+// counts as set; live mode (--live) shows what is sent. Options the code builds elsewhere (a spread, a variable not
 // declared in the file as an object) leave the cookie unjudged, with a
 // note. A cookie being cleared (maxAge: 0, clearCookie) is not judged.
 

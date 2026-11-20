@@ -53,6 +53,64 @@
         "file": "support/server.js",
         "line": 15
       }
+    },
+    {
+      "id": "x41-04",
+      "title": "A Python manifest with no web framework: no routes, no note",
+      "where": {
+        "file": "py-tools/requirements.txt",
+        "line": 2
+      }
+    },
+    {
+      "id": "x41-05",
+      "title": "A Go command-line tool: no net/http, no routes, no note",
+      "where": {
+        "file": "go-cli/main.go",
+        "line": 4
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "n41-go",
+      "check": "deny-by-default",
+      "title": "Routes in Go are not read: a server on net/http with no framework",
+      "severity": "info",
+      "where": {
+        "file": "go-api/main.go",
+        "line": 6
+      }
+    },
+    {
+      "id": "n41-php",
+      "check": "deny-by-default",
+      "title": "Routes in PHP are not read: a Slim app",
+      "severity": "info",
+      "where": {
+        "file": "php-site/composer.json",
+        "line": 5
+      }
+    },
+    {
+      "id": "n41-python",
+      "check": "deny-by-default",
+      "title": "Routes in Python are not read: a FastAPI service",
+      "severity": "info",
+      "where": {
+        "file": "py-api/requirements.txt",
+        "line": 2
+      }
+    },
+    {
+      "id": "n41-ruby",
+      "check": "deny-by-default",
+      "title": "Routes in Ruby are not read: a Sinatra app",
+      "severity": "info",
+      "where": {
+        "file": "rb-api/Gemfile",
+        "line": 4
+      }
     }
   ]
 }
