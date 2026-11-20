@@ -28,6 +28,10 @@ import { apply } from '../lib/fix.js';
 import { liveKeysIn } from '../checks/live-key-in-tests.js';
 import { satisfies, osvCovers } from '../lib/semver.js';
 import { lockedPackages } from '../lib/lockfile.js';
+import { createServer } from 'node:http';
+import { parseTarget, resolveLoopback, client, timingLock, parseSetCookie } from '../lib/live.js';
+import { unsafeScripts } from '../checks/live.js';
+import { scanLive } from '../bin/kerckhoffs.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -468,6 +472,63 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   ok('lockfile: pnpm 9 and 6 keys, scoped names, peer suffixes', names('pnpm-lock.yaml', pnpm9) === 'lodash@4.17.20:5 @scope/pkg@1.2.3:8' && names('pnpm-lock.yaml', pnpm6) === 'lodash@4.17.20:5', `${names('pnpm-lock.yaml', pnpm9)} | ${names('pnpm-lock.yaml', pnpm6)}`);
   ok('lockfile: yarn berry and v1, scoped names', names('yarn.lock', berry) === 'lodash@4.17.20:4' && names('yarn.lock', v1) === '@scope/a@1.1.0:4', `${names('yarn.lock', berry)} | ${names('yarn.lock', v1)}`);
   ok('lockfile: package-lock v1 nested dependencies', names('package-lock.json', lockV1) === 'lodash@4.17.20:4 minimist@1.2.5:7', names('package-lock.json', lockV1));
+}
+
+// ---- Live mode's transport (lib/live.js; docs/decisions.md D1) ----
+{
+  const t = (u) => { const r = parseTarget(u); return r.target ? 'ok' : r.refuse ? 'refuse' : 'usage'; };
+  const cases = [['http://127.0.0.1:3000', 'ok'], ['http://[::1]:3000/app', 'ok'], ['https://localhost:8443', 'ok'], ['http://127.0.0.2', 'refuse'], ['http://0.0.0.0:80', 'refuse'], ['http://[::ffff:127.0.0.1]', 'refuse'], ['http://10.0.0.1', 'refuse'], ['http://localhost.example.com', 'refuse'], ['http://2130706433', 'ok'], ['file:///etc/passwd', 'refuse'], ['http://a:b@127.0.0.1', 'refuse'], ['127.0.0.1:3000', 'usage'], ['not a url', 'usage'], ['', 'usage'], ['--out', 'usage']];
+  const wrong = cases.filter(([u, want]) => t(u) !== want);
+  ok('live: a target is http(s) on 127.0.0.1, ::1 or localhost; anything else is refused, and a non-URL is bad usage', !wrong.length, wrong.map(([u, w]) => `${u}: ${t(u)}, not ${w}`).join('; '));
+  // 2130706433 is 127.0.0.1 written as a number: URL parsing normalises it,
+  // and it is loopback. 127.0.0.1:3000 has no scheme: not a URL.
+  const fake = (addrs) => async () => addrs.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+  let threw = null;
+  try { await resolveLoopback('localhost', fake(['127.0.0.1', '10.0.0.5'])); } catch (e) { threw = e.message; }
+  ok('live: localhost resolving to anything but 127.0.0.1 or ::1 is refused', /not only 127\.0\.0\.1/.test(threw ?? ''), threw);
+  ok('live: an IP literal is never resolved', await resolveLoopback('127.0.0.1', async () => { throw new Error('resolved'); }) === '127.0.0.1');
+
+  // A local server: counts requests, redirects /away off loopback.
+  let hits = 0;
+  const server = createServer((req, res) => {
+    hits++;
+    if (req.url === '/away') { res.writeHead(302, { location: 'http://example.invalid/stolen' }); res.end(); return; }
+    if (req.url === '/login') { res.writeHead(200, { 'set-cookie': 'session=s1; Path=/; HttpOnly', 'content-type': 'application/json' }); res.end('{"ok":true}'); return; }
+    res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ cookie: req.headers.cookie ?? null }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  let lookups = 0;
+  const counting = async () => { lookups++; return [{ address: '127.0.0.1', family: 4 }]; };
+  const c = client(parseTarget(`http://localhost:${port}`).target, { resolver: counting });
+  const away = await c.request({ path: '/away' });
+  await c.request({ path: '/' });
+  await c.request({ path: '/' });
+  ok('live: the host is resolved again before every request', lookups === 3, `${lookups} lookups for 3 requests`);
+  ok('live: a redirect off loopback is never followed: the 302 is the answer', away.status === 302 && hits === 3, `status ${away.status}, ${hits} requests reached the server`);
+  const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'K_A_USER', password: 'K_A_PASS' } } }, { K_A_USER: 'a@example.test', K_A_PASS: 'fixture' });
+  const me = await c.request({ path: '/', as: 'a' });
+  ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
+  const missing = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: {} }, accounts: { b: { username: 'K_B_USER', password: 'K_B_PASS' } } }, {});
+  ok('live: an account whose variables are not set is not signed in, and the reason names the variable', !missing.ok && /K_B_USER is not set/.test(missing.why), missing.why);
+  ok('live: the request log holds method, path, caller and status only', c.log.every((x) => Object.keys(x).sort().join() === 'as,method,path,status'));
+  // localhost resolving off loopback: refused before anything is sent.
+  const before = hits;
+  const r = await scanLive(join(ROOT, 'fixtures', 'csrf', 'clean'), `http://localhost:${port}`, { resolver: fake(['192.0.2.10']) });
+  ok('live: a target that resolves off loopback refuses the scan, and nothing is sent', r.status === 'refused' && hits === before, `${r.status}, ${hits - before} requests`);
+  await new Promise((done) => server.close(done));
+
+  const quiet = () => ({ avg: 0.5, cpus: 8 });
+  let i = 0;
+  const steady = await timingLock(async () => 10 + (i++ % 2) * 0.5, { load: quiet });
+  i = 0;
+  const jumpy = await timingLock(async () => [10, 30, 12, 25, 9, 40, 11, 33, 8, 27][i++], { load: quiet });
+  const busy = await timingLock(async () => 10, { load: () => ({ avg: 6, cpus: 8 }) });
+  ok('live: the timing lock holds three measurements within 10% on a quiet machine', steady.reliable && steady.values.length === 3);
+  ok('live: measurements that spread more than 10% are unreliable, after ten tries', !jumpy.reliable && jumpy.values.length === 10 && /spread/.test(jumpy.why), jumpy.why);
+  ok('live: a load average at or above half the CPUs is unreliable', !busy.reliable && /busy/.test(busy.why), busy.why);
+  ok('live: Set-Cookie attributes are read case-insensitively', parseSetCookie(['session=x; Path=/; HTTPONLY; SameSite=Lax'])[0].attrs.httponly === true);
+  ok('live: script policies: unsafe-inline without a nonce is unsafe; with a nonce or strict-dynamic it is not; unsafe-eval always is', unsafeScripts("script-src 'self' 'unsafe-inline'") && !unsafeScripts("script-src 'self' 'unsafe-inline' 'nonce-abc'") && !unsafeScripts("default-src 'self'") && unsafeScripts("default-src 'self' 'unsafe-eval'"));
 }
 
 // ---- live-key-in-tests (k44): values assembled in memory, never written ----

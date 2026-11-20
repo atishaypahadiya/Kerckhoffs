@@ -54,9 +54,50 @@
       "description": "Realtime Database: keyed by path, as users/$uid, with $ wildcards as the rules write them.",
       "propertyNames": { "pattern": "^(?:[^./#$\\[\\]]+|\\$[A-Za-z_][A-Za-z0-9_]*)(?:/(?:[^./#$\\[\\]]+|\\$[A-Za-z_][A-Za-z0-9_]*))*$" },
       "additionalProperties": { "$ref": "#/$defs/firebasePath" }
+    },
+    "live": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Live mode (--live <url>): how the probes sign in, the two test accounts they sign in as, and example requests. Accounts name environment variables holding the credentials, never the credentials themselves. Requests are non-destructive: reads, and writes only to records the probe itself creates.",
+      "properties": {
+        "signIn": {
+          "type": "object",
+          "required": ["method", "path", "body"],
+          "additionalProperties": false,
+          "description": "The sign-in request. In body, the strings {username} and {password} are replaced with the account's values from the environment.",
+          "properties": {
+            "method": { "enum": ["POST", "PUT"] },
+            "path": { "type": "string", "pattern": "^/" },
+            "body": { "type": "object", "additionalProperties": { "type": "string" } },
+            "token": { "type": "string", "minLength": 1, "description": "A field of the JSON response holding a bearer token. Without it, the session is the cookies the response sets." }
+          }
+        },
+        "accounts": {
+          "type": "object",
+          "required": ["a", "b"],
+          "additionalProperties": false,
+          "description": "Two ordinary (non-admin) test accounts that own different records.",
+          "properties": { "a": { "$ref": "#/$defs/liveAccount" }, "b": { "$ref": "#/$defs/liveAccount" } }
+        },
+        "examples": {
+          "type": "object",
+          "description": "Valid requests for creation routes the probes cannot invent a body for, keyed \"METHOD /route/template\". Each is sent as account a, with one field changed per probe (mass-assignment, client-derived-value, input-bounds), creating records the probe owns.",
+          "propertyNames": { "pattern": "^(?:POST|PUT|PATCH) /" },
+          "additionalProperties": { "type": "object", "required": ["body"], "additionalProperties": false, "properties": { "body": { "type": "object" } } }
+        }
+      }
     }
   },
   "$defs": {
+    "liveAccount": {
+      "type": "object",
+      "required": ["username", "password"],
+      "additionalProperties": false,
+      "properties": {
+        "username": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$", "description": "An environment variable's name, never a value." },
+        "password": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$", "description": "An environment variable's name, never a value." }
+      }
+    },
     "firebasePath": {
       "oneOf": [
         { "title": "owner", "$ref": "#/$defs/firebaseOwner" },

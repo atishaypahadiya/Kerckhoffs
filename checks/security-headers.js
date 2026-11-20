@@ -29,7 +29,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'hsts', 'nosniff', 'referrer-policy', 'stack-headers'];
-const META = {
+export const META = {
   'csp-missing': { rule: 'HDR-01', strength: 'SHOULD', severity: 'warning', cwe: ['CWE-693'], asvs: ['v5.0.0-3.4.3'], top10: ['A06:2025'] },
   'csp-unsafe': { rule: 'HDR-02', strength: 'SHOULD', severity: 'warning', cwe: [], top10: [] },
   'frame-ancestors': { rule: 'HDR-03', strength: 'SHOULD', severity: 'warning', cwe: ['CWE-1021'], asvs: ['v5.0.0-3.4.6'], top10: ['A06:2025'] },

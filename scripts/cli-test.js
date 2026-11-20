@@ -172,5 +172,19 @@ for (const [label, args] of [['no arguments', []], ['--out with no file', [clean
   ok(`bad usage (${label}): exit 64 and the usage line, nothing written`, r.status === 64 && /^usage: /.test(r.stderr) && !existsSync(join(OUT, 'x.json')), `exit ${r.status}`);
 }
 
+// --live: a malformed option is bad usage (64); a URL that is not http(s) on
+// loopback is refused (2), with the refusal written and nothing sent.
+for (const [label, args] of [['--live with no URL', [clean, '--live']], ['--live not a URL', [clean, '--live', 'not a url', '--out', join(OUT, 'x.json')]], ['an unknown option', [clean, '--online', '--out', join(OUT, 'x.json')]]]) {
+  const r = cli(...args);
+  ok(`bad usage (${label}): exit 64 and the usage line, nothing written`, r.status === 64 && /^usage: /.test(r.stderr) && !existsSync(join(OUT, 'x.json')), `exit ${r.status}`);
+}
+for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0.2:8080', 'http://0.0.0.0:3000', 'ftp://127.0.0.1/', 'http://owner:hunter2@127.0.0.1:3000']) {
+  const at = join(OUT, 'live-refused.json');
+  rmSync(at, { force: true });
+  const r = cli(clean, '--live', url, '--out', at);
+  const rep = json(at);
+  ok(`--live ${url.replace('hunter2', '***')}: refused, exit 2, nothing sent, and no credential in the report`, r.status === 2 && rep?.status === 'refused' && rep.findings.length === 0 && /nothing was sent/.test(rep.reason) && !JSON.stringify(rep).includes('hunter2'), `exit ${r.status}: ${rep?.reason ?? r.stderr}`);
+}
+
 console.log(failed ? `\n${failed} CLI case(s) failed` : '\nevery documented invocation behaves');
 process.exit(failed ? 1 : 0);

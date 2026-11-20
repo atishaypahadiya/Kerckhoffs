@@ -88,7 +88,8 @@ function runCheck(name) {
 
 export function run() {
   const stale = diff().map((d) => `fixtures out of date: ${d} (run node fixtures/make.js)`);
-  const checks = CHECKS.map((c) => runCheck(c.check));
+  // A live pair runs only against its running servers (scripts/live-check.sh).
+  const checks = CHECKS.filter((c) => !c.live).map((c) => runCheck(c.check));
   const result = { checks, problems: stale };
   mkdirSync(OUT, { recursive: true });
   writeFileSync(join(OUT, 'result.json'), JSON.stringify(result, null, 2) + '\n');

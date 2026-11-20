@@ -39,7 +39,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
-const META = {
+export const META = {
   'error-detail': { rule: 'ERR-01', cwe: ['CWE-209'], asvs: ['v5.0.0-16.5.1'], top10: ['A10:2025'] },
   'debug-mode': { rule: 'ERR-02', cwe: ['CWE-489'], asvs: ['v5.0.0-13.4.2'], top10: ['A02:2025'] },
   'secret-in-log': { rule: 'ERR-03', cwe: ['CWE-532'], asvs: ['v5.0.0-16.2.5'], top10: ['A09:2025'] },

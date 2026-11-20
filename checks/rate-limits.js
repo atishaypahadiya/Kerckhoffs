@@ -38,7 +38,7 @@ const COSTLY = [
   [/^(?:completions|responses|embeddings)\.create$|^images\.generate$/, 'calls a paid AI API'],
   [/^(?:generateText|streamText|generateObject|generateContent)$/, 'calls a paid AI API'],
 ];
-const META = {
+export const META = {
   'auth-rate-limit': { rule: 'LIM-01', strength: 'MUST', severity: 'error', cwe: ['CWE-307'], asvs: ['v5.0.0-6.1.1', 'v5.0.0-6.3.1'], top10: ['A07:2025'] },
   'limiter-unmounted': { rule: 'LIM-02', strength: 'MUST', severity: 'error', cwe: ['CWE-307'], top10: ['A07:2025'] },
   'limiter-spoofable-key': { rule: 'LIM-03', strength: 'MUST', severity: 'error', cwe: ['CWE-307'], top10: ['A07:2025'] },

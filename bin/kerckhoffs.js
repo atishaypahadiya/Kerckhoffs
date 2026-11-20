@@ -30,6 +30,9 @@ import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
+import { parseTarget, resolveLoopback } from '../lib/live.js';
+import { briefFor } from '../lib/brief.js';
+import { probe as liveProbe } from '../checks/live.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
 import * as rlsDisabled from '../checks/rls-disabled.js';
@@ -82,7 +85,7 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // per file (lib/isolate.js); an error that still escapes a check stops that
 // check only: the report is partial, naming the check, and the others run.
 // `modules` replaces the list of check modules (for the controls).
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, refuse = null } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -92,6 +95,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
   } catch (e) {
     return report({ ...base, status: 'refused', reason: `${subjectOf(given)} cannot be read as a directory (${e.code ?? e.message})` });
   }
+  if (refuse) return report({ ...base, status: 'refused', reason: refuse });
   const scope = readScope(root);
   if (scope.error) return report({ ...base, status: 'refused', reason: `${scope.error}; what is in scope is unknown, so nothing was scanned` });
   const findings = [];
@@ -99,9 +103,53 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS 
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
   try { runChecks(root, { only, modules, findings, incomplete, run, started }); } finally { leave(); }
+  if (live) {
+    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
+    run.live = { target: live.target, requests: live.requests, notes: live.notes };
+    incomplete.push(...live.gaps);
+  }
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
   return report({ ...base, findings, run });
+}
+
+// A live finding on the same check and endpoint as a static one is that
+// finding, confirmed (finding/1: detection is not part of the fingerprint):
+// it keeps the static fingerprint and location, gains "live" and the
+// requests, and the more severe of the two severities. Others are added.
+const RANK = { info: 0, warning: 1, error: 2 };
+export function mergeLive(findings, live) {
+  for (const lf of live) {
+    const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
+    const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`))) : null;
+    if (!f || lf.severity === 'info') { findings.push(lf); continue; }
+    f.detection = [...new Set([...f.detection, 'live'])];
+    if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
+    f.message = `${f.message} Confirmed live: ${lf.message}`;
+    f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
+  }
+}
+
+// Live mode: the probes, then the static scan they merge into. The target is
+// checked before anything is sent: a URL that is not http(s) on loopback is
+// refused (exit 2). parseTarget's usage errors are the CLI's to report (64).
+export async function scanLive(dir, url, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver } = {}) {
+  const t = parseTarget(url);
+  if (t.usage) throw new Error(t.usage);
+  if (t.refuse) return scan(dir, { started, refuse: t.refuse });
+  try { await resolveLoopback(t.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live ${t.target.hostHeader}: ${e.message}; KERCKHOFFS sends requests only to the owner's app on this machine, and nothing was sent` }); }
+  let root;
+  try { root = realpathSync(resolve(dir)); } catch { return scan(dir, { started }); }
+  const scope = readScope(root);
+  if (scope.error) return scan(dir, { started });
+  const { brief, gaps: briefGaps } = briefFor(root, '.');
+  enter(root, scope.exclude);
+  let live;
+  try {
+    const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver });
+    live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
+  } finally { leave(); }
+  return scan(dir, { started, only, modules, live });
 }
 
 // Each check gets the root and the scan's start time (rules that compare
@@ -145,12 +193,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   const outAt = args.indexOf('--out');
   const out = outAt >= 0 ? args[outAt + 1] : null;
-  const dir = args.find((a, i) => !a.startsWith('--') && (outAt < 0 || i !== outAt + 1));
-  if (!dir || (outAt >= 0 && !out) || args.includes('--version')) {
-    console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] | --version');
-    process.exit(64);
-  }
-  const r = scan(dir);
+  const liveAt = args.indexOf('--live');
+  const liveUrl = liveAt >= 0 ? args[liveAt + 1] : null;
+  const values = new Set([outAt, liveAt].filter((i) => i >= 0).map((i) => i + 1));
+  const dir = args.find((a, i) => !a.startsWith('--') && !values.has(i));
+  const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] | --version'); if (why) console.error(why); process.exit(64); };
+  if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live'].includes(a) && !values.has(i))) usage();
+  if (liveAt >= 0 && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const r = liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir);
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   write(path, r);
   for (const f of r.findings) {

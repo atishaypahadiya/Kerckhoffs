@@ -107,6 +107,36 @@
         "role": { "type": "string", "minLength": 1, "description": "For a JWT: its role claim, read without verifying the signature." },
         "length": { "type": "integer", "minimum": 1 }
       }
+    },
+    "live": {
+      "type": "object",
+      "required": ["requests"],
+      "additionalProperties": false,
+      "description": "For a finding observed live: the requests that show it (method, concrete path, who sent them, the status), never bodies, cookies or tokens.",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["method", "path", "as", "status"],
+            "additionalProperties": false,
+            "properties": {
+              "method": { "type": "string", "pattern": "^[A-Z]+$" },
+              "path": { "type": "string", "pattern": "^/" },
+              "as": { "enum": ["anonymous", "a", "b"] },
+              "status": { "type": "integer" },
+              "header": { "type": "string", "description": "A request header the probe set to show the defect, name and value, such as Origin: http://kerckhoffs-probe.invalid." }
+            }
+          }
+        },
+        "timing": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "For a timing-based finding: the measurements (ms) and their relative spread.",
+          "properties": { "values": { "type": "array", "items": { "type": "number" } }, "spread": { "type": "number" } }
+        }
+      }
     }
   }
 }

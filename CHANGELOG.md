@@ -13,6 +13,8 @@ Changes that affect a baseline (a stored set of fingerprints, or a consumer of f
 
 - `known-vuln-dependency` (k36): lockfiles checked against advisory files the owner's own tooling wrote (`npm audit --json`, `osv-scanner --format json`), named under `advisories` in `kerckhoffs.config.json`. Without one, an info finding says dependencies were not checked against advisories. KERCKHOFFS never fetches advisories. A project with a lockfile and no advisory file gains that info finding (it never fails a run).
 - `kerckhoffs.config.json` accepts `advisories`.
+- Live mode: `--live <url>` sends non-destructive requests to the owner's app on loopback (127.0.0.1, ::1 or localhost only; anything else refused with exit 2) and reports what it observes with `detection: ["live"]`, merged into the static finding on the same check and endpoint. The brief gains an optional `live` section (sign-in request, two test accounts named by environment variables, example bodies), and findings an optional `kerckhoffs.live` (the requests that show it). New check `served-dotfiles` (live only). docs/CONTRACT.md, Live mode.
+- An unknown option is now bad usage (64).
 - Checks for every unblocked row in fixtures/PLAN.md: authorisation (k06–k09, k41, k42), secrets (k12, k13, k43, k44), input (k15–k17, k45), SSRF (k18), CSRF (k19), security headers (k20–k26), cookies (k27), rate limits (k28–k30, k46), injection (k31–k35), dependencies (k36, k37, k48, k49), CORS (k38), errors and logs (k39, k40, k47). The full list of check names is in docs/CONTRACT.md.
 
 ## 0.2.0 (2026-11-19)

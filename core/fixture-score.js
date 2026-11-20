@@ -28,7 +28,11 @@ const at = (loc, w) => loc.file === w.file
   && (w.line === undefined || loc.line === w.line)
   && (w.column === undefined || loc.column === w.column)
   && (w.symbol === undefined || loc.symbol === w.symbol);
-const names = (f, where) => [where].flat().every((w) => (f.where?.locations ?? []).some((loc) => at(loc, w)));
+// A place is a location in code, or an endpoint (live rows): { endpoint:
+// { method, route } } matches a finding that names that endpoint.
+const names = (f, where) => [where].flat().every((w) => (w.endpoint
+  ? (f.where?.endpoints ?? []).some((e) => e.method === w.endpoint.method && e.route === w.endpoint.route)
+  : (f.where?.locations ?? []).some((loc) => at(loc, w))));
 export const catches = (f, d) => f.check === d.check && names(f, d.where) && (!d.severity || f.severity === d.severity);
 
 // A report that did not run every check cannot vouch for a clean result.

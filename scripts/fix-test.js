@@ -112,7 +112,7 @@ function main() {
     console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
   };
   rmSync(OUT, { recursive: true, force: true });
-  for (const c of CHECKS) {
+  for (const c of CHECKS.filter((x) => !x.live)) {
     const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', c.check, 'defects.json'), 'utf8'));
     const only = spec.checks ?? [c.check];
     const base = join(OUT, c.check, 'base');
