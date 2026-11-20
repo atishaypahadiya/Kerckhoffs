@@ -4,7 +4,13 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   experimental: {
     serverActions: {
-      allowedOrigins: ['*.vercel.app'],
+      allowedOrigins: [
+        '*.vercel.app',
+        '**.co.uk',
+        '**.preview.example.com',
+        '*',
+        '**',
+      ],
     },
   },
 };

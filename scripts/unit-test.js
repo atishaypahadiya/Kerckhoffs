@@ -31,6 +31,9 @@ import { lockedPackages } from '../lib/lockfile.js';
 import { createServer } from 'node:http';
 import { parseTarget, resolveLoopback, client, timingLock, parseSetCookie } from '../lib/live.js';
 import { unsafeScripts, probe } from '../checks/live.js';
+import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
+import { wildcardReach } from '../checks/csrf.js';
+import { createHash } from 'node:crypto';
 import { scanLive } from '../bin/kerckhoffs.js';
 import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
 import { unreadFrameworks } from '../lib/route-frameworks.js';
@@ -527,6 +530,18 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     const before = paths.length;
     const p = await probe(two, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
     ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
+  }
+  {
+    // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.
+    const readme = readFileSync(join(dirname(PSL_FILE), 'README.md'), 'utf8');
+    const hash = createHash('sha256').update(readFileSync(PSL_FILE)).digest('hex');
+    ok('psl: the bundled list has the SHA-256 its README records', readme.includes(hash), hash);
+    const cases = [['com', true, 'icann'], ['co.uk', true, 'icann'], ['vercel.app', true, 'private'], ['github.io', true, 'private'], ['example.com', false, null], ['foo.ck', true, 'icann'], ['www.ck', false, null], ['localhost', true, null], ['VERCEL.APP', true, 'private']];
+    const bad = cases.filter(([d, p, sec]) => isPublicSuffix(d) !== p || pslSection(d) !== sec);
+    ok("psl: exact, wildcard (*.ck) and exception (!www.ck) rules, both sections, the default rule, and case", bad.length === 0, bad.map((x) => x[0]).join(', '));
+    const reach = [['*', 'none'], ['**', 'none'], ['app-*.example.com', 'none'], ['app.**.example.com', 'none'], ['*.vercel.app', 'public'], ['**.co.uk', 'public'], ['*.com', 'public'], ['*.example.com', 'domain'], ['*.my-proxy.com:8443', 'domain'], ['*.localhost', 'domain']];
+    const wrong = reach.filter(([e, k]) => wildcardReach(e).kind !== k);
+    ok("csrf: allowedOrigins wildcards read as Next.js matches them (bare and malformed match nothing; a public suffix's hosts are anyone's)", wrong.length === 0, wrong.map(([e]) => `${e}: ${wildcardReach(e).kind}`).join(', '));
   }
   const missing = await c.signIn('b', { signIn: { method: 'POST', path: '/login', body: {} }, accounts: { b: { username: 'KERCKHOFFS_LIVE_B_USER', password: 'KERCKHOFFS_LIVE_B_PASS' } } }, {});
   ok('live: an account whose variables are not set is not signed in, and the reason names the variable', !missing.ok && /KERCKHOFFS_LIVE_B_USER is not set/.test(missing.why), missing.why);

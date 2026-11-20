@@ -51,11 +51,51 @@
     {
       "id": "k19Nc",
       "check": "csrf",
-      "title": "App Router: next.config lets every *.vercel.app site call the server actions with the visitor's cookie",
+      "title": "App Router: next.config lets every *.vercel.app site call the server actions with the visitor's cookie (vercel.app is a public suffix, private section)",
       "severity": "warning",
       "where": {
         "file": "next-shop/next.config.ts",
-        "line": 7
+        "line": 8
+      }
+    },
+    {
+      "id": "k19Nd",
+      "check": "csrf",
+      "title": "App Router: a wildcard directly under co.uk, a public suffix (ICANN section): anyone who registers a .co.uk name is trusted",
+      "severity": "warning",
+      "where": {
+        "file": "next-shop/next.config.ts",
+        "line": 9
+      }
+    },
+    {
+      "id": "k19Ne",
+      "check": "csrf",
+      "title": "App Router: a wildcard under an ordinary domain: anyone who can create a subdomain of preview.example.com is trusted",
+      "severity": "info",
+      "where": {
+        "file": "next-shop/next.config.ts",
+        "line": 10
+      }
+    },
+    {
+      "id": "k19Nf",
+      "check": "csrf",
+      "title": "App Router: a bare * in allowedOrigins, which Next.js never matches: the entry does nothing",
+      "severity": "info",
+      "where": {
+        "file": "next-shop/next.config.ts",
+        "line": 11
+      }
+    },
+    {
+      "id": "k19Ng",
+      "check": "csrf",
+      "title": "App Router: a bare ** in allowedOrigins, which Next.js never matches: the entry does nothing",
+      "severity": "info",
+      "where": {
+        "file": "next-shop/next.config.ts",
+        "line": 12
       }
     }
   ],

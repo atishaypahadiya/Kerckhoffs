@@ -25,9 +25,17 @@
 // experimental.serverActions.allowedOrigins out or lists specific hosts.
 // An entry with a wildcard (* stands for one label of the host, ** for one
 // or more [S67]) lets every host it matches call the actions with the
-// visitor's cookie, sites other people run included: a warning naming the
-// setting, in a cookie-authenticated project with server actions. Entries
-// that are not string literals are not read, and a note says so.
+// visitor's cookie. In a cookie-authenticated project with server actions,
+// one finding per wildcard entry, naming the setting:
+//   warning  the wildcard sits directly under a public suffix the Public
+//            Suffix List names, either section (*.vercel.app, **.co.uk,
+//            *.com): anyone can create a host there (lib/psl.js);
+//   info     it sits under an ordinary domain (*.staging.example.com):
+//            anyone who can create a subdomain there is trusted;
+//   info     it matches no host: Next.js never lets a wildcard stand for a
+//            whole domain (a bare * or **), compares a label with * inside
+//            it (app-*) literally, and takes ** only first [S68].
+// Entries that are not string literals are not read, and a note says so.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
@@ -39,6 +47,7 @@ import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { section as suffixSection } from '../lib/psl.js';
 
 export const CHECK = 'csrf';
 // Next.js: cookies() from next/headers, request.cookies, and the session
@@ -102,12 +111,27 @@ function allowedOrigins(root, project, notes) {
   return null;
 }
 
-// What a wildcard entry admits, in words.
-function admits(entry) {
-  if (entry === '*' || entry === '**') return 'any host';
-  if (entry.startsWith('**.')) return `any host under ${entry.slice(3)}`;
-  if (entry.startsWith('*.')) return `any host one label under ${entry.slice(2)}`;
-  return `every host matching ${entry}`;
+// How Next.js reads a wildcard entry [S67, S68]: { kind, suffix } with
+// kind 'none' (it matches no host), 'public' (the hosts it admits are
+// under a public suffix: anyone can create one) or 'domain' (under an
+// ordinary domain); suffix is what follows the last wildcard label, port
+// aside, and pslSection the list's section for a public one.
+export function wildcardReach(entry) {
+  const host = entry.toLowerCase().replace(/:\d+$/, '');
+  const labels = host.split('.');
+  if (labels.length < 2 || labels.some((l) => l === '') || labels.some((l) => l.includes('*') && l !== '*' && l !== '**') || labels.slice(1).includes('**')) return { kind: 'none', suffix: null };
+  let last = -1;
+  labels.forEach((l, k) => { if (l === '*' || l === '**') last = k; });
+  const suffix = labels.slice(last + 1).join('.');
+  if (!suffix) return { kind: 'none', suffix: null };
+  const pslSection = suffixSection(suffix);
+  return { kind: pslSection ? 'public' : 'domain', suffix, pslSection };
+}
+
+// Which hosts a wildcard entry admits, in words.
+function admits(entry, suffix) {
+  const lead = entry.toLowerCase().replace(/:\d+$/, '').split('.');
+  return lead[0] === '**' && lead.filter((l) => l === '*' || l === '**').length === 1 ? `any host under ${suffix}` : `hosts ${lead.slice(0, lead.length - suffix.split('.').length).length === 1 ? 'one label' : 'some labels'} under ${suffix}`;
 }
 
 export function run(root) {
@@ -174,23 +198,43 @@ export function run(root) {
     }));
   });
   // A wildcard in serverActions.allowedOrigins hands Next.js's Origin check
-  // to every host it matches.
+  // to every host it matches: one finding per wildcard entry.
   for (const [proj, acts] of actions) perFile(gaps, proj === '.' ? 'next.config' : `${proj}/next.config`, () => {
     const cfg = allowedOrigins(root, proj, notes);
-    const wild = cfg ? cfg.entries.filter((e) => e.value.includes('*')) : [];
-    if (!wild.length) return;
-    const locations = wild.map((e) => ({ file: cfg.file, line: e.line, column: e.column }));
+    if (!cfg) return;
     const names = acts.map((r) => r.handler?.name ?? r.path).filter((n, k, a) => a.indexOf(n) === k);
     const listed = names.slice(0, 6).join(', ') + (names.length > 6 ? `, and ${names.length - 6} more` : '');
-    findings.push(finding({
-      specialist: 'kerckhoffs', check: CHECK, severity: 'warning',
-      fingerprint: fingerprint(CHECK, cfg.file, 'serverActions.allowedOrigins'),
-      message: `${cfg.file}:${wild[0].line} lists ${wild.map((e) => `'${e.value}' (${admits(e.value)})`).join(', ')} in experimental.serverActions.allowedOrigins. Next.js accepts a server action from any host that matches an entry, so a page on any of those hosts, including ones other people run, can call this app's server actions with the visitor's cookie: ${listed}. List the specific hosts the app is served from, or have the proxy forward the public host in x-forwarded-host and drop the entry.`,
-      floor: 'security', detection: ['static'], rules: ['HDR-13'],
-      where: { endpoints: acts.map((r) => ({ method: 'POST', route: r.path })), locations },
-      extension: extension(locations, "Replace each wildcard with the exact hosts the app is served from (allowedOrigins: ['shop.example.com']), or drop the setting when the proxy forwards x-forwarded-host."),
-    }));
+    const endpoints = acts.map((r) => ({ method: 'POST', route: r.path }));
+    for (const e of cfg.entries.filter((x) => x.value.includes('*'))) {
+      const reach = wildcardReach(e.value);
+      const locations = [{ file: cfg.file, line: e.line, column: e.column }];
+      const at = `${cfg.file}:${e.line} lists '${e.value}' in experimental.serverActions.allowedOrigins`;
+      let severity;
+      let message;
+      let note;
+      if (reach.kind === 'public') {
+        severity = 'warning';
+        message = `${at}. ${reach.suffix} is a public suffix (Public Suffix List, ${reach.pslSection === 'private' ? 'private' : 'ICANN'} section): anyone can create a host under it, and Next.js accepts a server action from ${admits(e.value, reach.suffix)}. A page on any of those hosts, run by anyone, can call this app's server actions with the visitor's cookie: ${listed}. List the specific hosts the app is served from, or have the proxy forward the public host in x-forwarded-host and drop the entry.`;
+        note = "Replace the wildcard with the exact hosts the app is served from (allowedOrigins: ['shop.example.com']), or drop the setting when the proxy forwards x-forwarded-host.";
+      } else if (reach.kind === 'domain') {
+        severity = 'info';
+        message = `${at}: Next.js accepts a server action from ${admits(e.value, reach.suffix)}, so anyone who can create a subdomain there is trusted to call this app's server actions with the visitor's cookie: ${listed}. If only you can create them (no user content, no preview deployments run by others, no dangling DNS), this is as intended; otherwise list the hosts.`;
+        note = 'Keep the wildcard only while no one else can create a host under it; otherwise list the hosts the app is served from.';
+      } else {
+        severity = 'info';
+        message = `${at}, and it matches no host: Next.js never lets a wildcard stand for a whole domain, compares a label with * inside it literally, and takes ** only as the first label. The entry does nothing. If it was meant to admit a proxy or a preview host, list that host, or have the proxy forward the public host in x-forwarded-host.`;
+        note = 'Remove the entry, or replace it with the host it was meant to admit.';
+      }
+      findings.push(finding({
+        specialist: 'kerckhoffs', check: CHECK, severity,
+        fingerprint: fingerprint(CHECK, cfg.file, 'serverActions.allowedOrigins', e.value),
+        message, floor: 'security', detection: ['static'], rules: ['HDR-13'],
+        where: { endpoints, locations },
+        extension: extension(locations, note),
+      }));
+    }
   });
+
   findings.push(...notReadFindings(root, CHECK, { rule: 'HDR-13', strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] }, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes }, incomplete: gaps };
 }
