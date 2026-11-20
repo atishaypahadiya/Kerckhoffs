@@ -15,13 +15,15 @@
 //   Every report names the config and each excluded path (run.scope); a
 //   config that cannot be read refuses the scan. See lib/scope.js and
 //   schema/config.schema.json.
-// Exit codes: 0 complete with no failing findings, 1 failing findings
-// (whether or not the report is also partial), 2 refused, 3 partial with no
-// failing findings (a file could not be read, so the silence vouches for
-// nothing; the report's reason names each file and why), 64 bad usage
-// (EX_USAGE in sysexits.h). Errors and warnings fail a run; info findings
-// are reported and never move the exit code. The shared proposal is in
-// research/finding1-requirements.md.
+// Exit codes, shared by every specialist: 0 complete with no failing
+// findings, 1 failing findings (whether or not the report is also partial),
+// 2 refused, 3 partial with no failing findings (a file could not be read,
+// or a check stopped, so the silence vouches for nothing; the report's
+// reason names each), 64 bad usage (EX_USAGE in sysexits.h), 70 an internal
+// failure outside the checks (EX_SOFTWARE), 75 reserved for "temporarily
+// blocked, nothing judged" (EX_TEMPFAIL), which KERCKHOFFS never exits with.
+// Precedence 70, 1, 75, 3, 0. Errors and warnings fail a run; info findings
+// are reported and never move the exit code.
 
 import { readFileSync, statSync, realpathSync } from 'node:fs';
 import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
@@ -167,7 +169,8 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
   }
 }
 
-// The exit code for a report: info findings never fail a run.
+// The exit code for a report: info findings never fail a run. 70 is not a
+// report's: it is exited with when no report can be relied on.
 export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
 export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
 
@@ -208,6 +211,12 @@ export function installedFrom(root = ROOT) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // 70 (EX_SOFTWARE): a failure outside the checks, a bug in the command
+  // itself or a report that cannot be written. A check that throws never
+  // reaches here: it is contained, and the report is partial and names it.
+  const internal = (e, during = 'the run') => { console.error(`kerckhoffs: internal failure during ${during} (${describe(e)}), so no report can be relied on`); process.exit(70); };
+  process.on('uncaughtException', internal);
+  process.on('unhandledRejection', internal);
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--version') {
     console.log(versionLine());
@@ -222,9 +231,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] | --version'); if (why) console.error(why); process.exit(64); };
   if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live'].includes(a) && !values.has(i))) usage();
   if (liveAt >= 0 && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
-  const r = liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir);
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
-  write(path, r);
+  let r;
+  try { r = liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   for (const f of r.findings) {
     const loc = f.where.locations?.[0];
     console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);

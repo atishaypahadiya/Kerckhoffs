@@ -19,7 +19,6 @@ import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { loadavg, cpus } from 'node:os';
 
 export const LOOPBACK = new Set(['127.0.0.1', '::1']);
 export const LIVE_VAR = /^KERCKHOFFS_LIVE_[A-Z0-9_]+$/;
@@ -148,30 +147,38 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
   return { request, signIn, log, target };
 }
 
-// The timing lock (CONTRACT.md, Live): a timing-based finding stands only
-// when at least three measurements agree within 10% (relative spread:
-// (max - min) / median of the last three) and the one-minute load average is
-// below half the CPUs before and after. measure() returns a number (ms);
-// up to `tries` (10) measurements are taken until the last three agree.
-// load is for tests.
-export async function timingLock(measure, { tries = 10, load = () => ({ avg: loadavg()[0], cpus: cpus().length }) } = {}) {
-  const before = load();
-  const values = [];
-  let spread = Infinity;
-  for (let i = 0; i < tries; i++) {
-    values.push(await measure());
-    if (values.length >= 3) {
-      const last = values.slice(-3);
-      const sorted = [...last].sort((a, b) => a - b);
-      spread = (sorted[2] - sorted[0]) / (sorted[1] || 1);
-      if (spread <= 0.1) break;
-    }
-  }
-  const after = load();
-  const quiet = before.avg < before.cpus / 2 && after.avg < after.cpus / 2;
-  const reliable = values.length >= 3 && spread <= 0.1 && quiet;
-  const why = values.length < 3 ? 'fewer than three measurements' : spread > 0.1 ? `the measurements spread ${(spread * 100).toFixed(0)}%, more than 10%` : !quiet ? `the machine was busy (load ${before.avg.toFixed(2)} then ${after.avg.toFixed(2)} on ${before.cpus} CPUs)` : null;
-  return { reliable, values, spread, why };
+// What a response says about a limit, before any timing (CONTRACT.md,
+// Live): Retry-After, and RateLimit-Limit, RateLimit-Remaining and
+// RateLimit-Reset or their X-RateLimit- spellings. Numbers are whole
+// numbers or null; retryAfter is the header as sent, or null.
+export function limitHeaders(headers = {}) {
+  const num = (v) => (/^\s*\d+\s*$/.test(String(v ?? '')) ? Number(v) : null);
+  const one = (name) => headers[name] ?? headers[`x-${name}`];
+  const retryAfter = headers['retry-after'];
+  return { limit: num(one('ratelimit-limit')), remaining: num(one('ratelimit-remaining')), reset: num(one('ratelimit-reset')), retryAfter: retryAfter == null || retryAfter === '' ? null : String(retryAfter) };
+}
+
+// The shared timing rule: a relative timing is judged only over at least
+// five alternating repeats; all clearing is a finding, all failing is the
+// other verdict, and a mix is "timing unreliable". For auth-rate-limit a
+// repeat is one round: a first attempt, then a burst of 20, one request at
+// a time, all with a name used in no other round. The round is slowed when
+// the median of the burst's last five attempts exceeds 1.5 times the
+// round's first attempt plus 50 ms.
+export const ROUNDS = 5;
+export const BURST = 20;
+export const SLOW = { factor: 1.5, plus: 50 };
+export function roundTiming(first, burst) {
+  const last = burst.slice(-5).sort((a, b) => a - b);
+  const median = last.length ? last[Math.floor(last.length / 2)] : first;
+  return { first, median, slowed: median > first * SLOW.factor + SLOW.plus };
+}
+// 'none' when every round cleared, 'delay' when every round slowed,
+// 'mixed' otherwise, and null with fewer than ROUNDS rounds (not judged).
+export function delayVerdict(rounds) {
+  if (rounds.length < ROUNDS) return null;
+  const slowed = rounds.filter((r) => r.slowed).length;
+  return slowed === 0 ? 'none' : slowed === rounds.length ? 'delay' : 'mixed';
 }
 
 // An HTTP listener on 127.0.0.1 that records which paths were requested:

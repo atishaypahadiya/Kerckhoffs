@@ -18,7 +18,7 @@
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { csp } from '../lib/headers.js';
 import { projectOf } from '../lib/refs.js';
-import { client, canary, timingLock } from '../lib/live.js';
+import { client, canary, limitHeaders, roundTiming, delayVerdict, ROUNDS, BURST, SLOW } from '../lib/live.js';
 import { perFile } from '../lib/isolate.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -150,7 +150,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       where: { ...(endpoints.length ? { endpoints } : {}), ...(locations.length ? { locations } : {}) },
       extension: checked({
         strength: m.strength, cwe: m.cwe, ...(m.asvs ? { asvs: m.asvs } : {}), top10: m.top10,
-        live: { requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { values: timing.values.map((v) => Math.round(v * 10) / 10), spread: Math.round(timing.spread * 1000) / 1000 } } : {}) },
+        live: { requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { rounds: timing.map(({ first, median, slowed }) => ({ first: Math.round(first * 10) / 10, median: Math.round(median * 10) / 10, slowed })) } } : {}) },
         ...((locations.length || anchor) ? { fix: { kind: 'guided', locations: locations.length ? locations : [anchor], note } } : {}),
       }),
     }));
@@ -382,24 +382,40 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- auth-rate-limit and limiter-spoofable-key (k28, k30) ----
+  // Each sign-in route gets ROUNDS rounds: a first attempt, then a burst of
+  // BURST, one request at a time (never in parallel), each round under a
+  // name no other round uses. Counts decide first: a 429, a Retry-After, or
+  // a RateLimit-Remaining that falls is a limit. Only with none of those is
+  // the timing read: every round slowed is a delay (info), none slowed is
+  // no limit (a finding), a mix is "Timing unreliable" (info).
   if (wants('auth-rate-limit') || wants('limiter-spoofable-key')) await tryRun('rate limits', async () => {
     const auth = routes.filter((r) => r.method === 'POST' && AUTH_PATH.test(r.path) && !r.path.includes(':'));
     for (const r of auth.slice(0, 5)) {
-      const body = { email: 'kerckhoffs-probe@example.invalid', username: 'kerckhoffs-probe', password: 'kerckhoffs-probe-wrong-password' };
       let limited = null;
-      // One measurement: the median time of a burst's attempts, steadier
-      // than the burst's total.
-      const burst = async (size) => {
+      let fell = null;
+      let body = null;
+      let attempts = 0;
+      const rounds = [];
+      for (let i = 1; i <= ROUNDS && !limited && !fell; i++) {
+        body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
         const times = [];
-        for (let i = 0; i < size && !limited; i++) {
+        let remaining = null;
+        for (let k = 0; k <= BURST && !limited && !fell; k++) {
           const res = await send({ method: 'POST', path: r.path, body });
+          attempts++;
           times.push(res.ms);
-          if (res.status === 429 || (res.status === 503 && res.headers['retry-after'])) limited = res;
+          const h = limitHeaders(res.headers);
+          if (res.status === 429 || h.retryAfter !== null) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${h.retryAfter}` : undefined };
+          else if (h.remaining !== null && remaining !== null && h.remaining < remaining) fell = { from: remaining, to: h.remaining, limit: h.limit, reset: h.reset };
+          if (h.remaining !== null) remaining = h.remaining;
         }
-        times.sort((x, y) => x - y);
-        return times[Math.floor(times.length / 2)] ?? 0;
-      };
-      const lock = await timingLock(() => burst(20));
+        if (!limited && !fell) rounds.push(roundTiming(times[0], times.slice(1)));
+      }
+      const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
+      if (fell) {
+        notes.push(`live auth-rate-limit: POST ${r.path} is limited: RateLimit-Remaining fell from ${fell.from} to ${fell.to}${fell.limit !== null ? ` (limit ${fell.limit}${fell.reset !== null ? `, reset ${fell.reset}` : ''})` : ''}; whether a header lifts the limit (limiter-spoofable-key) is judged only after a 429, so it is not judged here`);
+        continue;
+      }
       if (limited) {
         if (!wants('limiter-spoofable-key')) continue;
         const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
@@ -410,16 +426,25 @@ export async function probe(root, { target, live = null, env = process.env, only
         continue;
       }
       if (!wants('auth-rate-limit')) continue;
-      const sent = http.log.filter((x) => x.path === r.path).length;
-      if (!lock.reliable) {
-        add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [{ method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 }], timing: lock,
-          message: `Timing unreliable: POST ${r.path} answered ${sent} attempts with no 429, but ${lock.why}, so whether it is limited is not judged.`,
-          note: 'Rerun on a quiet machine to judge the limit.' });
-        continue;
+      const verdict = delayVerdict(rounds);
+      const ms = (v) => `${v.toFixed(1)} ms`;
+      const each = rounds.map((x) => `${ms(x.median)} against ${ms(x.first)}`).join('; ');
+      const rule = `the median of its last five attempts over ${SLOW.factor} times its first plus ${SLOW.plus} ms`;
+      const how = `${attempts} wrong sign-in attempts, one at a time, in ${ROUNDS} rounds of ${BURST + 1} under a new name each`;
+      if (verdict === 'delay') {
+        add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [last], timing: rounds,
+          message: `POST ${r.path} answered ${how}, with no 429, no Retry-After and no falling RateLimit-Remaining, and slowed every round (${rule}; ${each}): it is limited by a delay. A delay slows a single client, but does not stop parallel ones.`,
+          note: 'Refuse attempts over the limit with 429, per account and per address, instead of only delaying them.' });
+      } else if (verdict === 'mixed') {
+        const n = rounds.filter((x) => x.slowed).length;
+        add('auth-rate-limit', { key: `${r.method} ${r.path}`, severity: 'info', endpoints: ep(r), locations: at(r), requests: [last], timing: rounds,
+          message: `Timing unreliable: POST ${r.path} answered ${how}, with no 429, no Retry-After and no falling RateLimit-Remaining, and ${n} of ${ROUNDS} rounds slowed (${rule}; ${each}), so whether it is limited is not judged.`,
+          note: 'Rerun to judge the limit; a limiter keyed on the address that stops growing its delay also gives a mix.' });
+      } else if (verdict === 'none') {
+        add('auth-rate-limit', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [last], timing: rounds,
+          message: `POST ${r.path} answered ${how}, with no 429, no Retry-After and no falling RateLimit-Remaining, and no round slowed (${each}): nothing limits guessing.`,
+          note: 'Limit attempts per account and per address (for example 5 a minute, then a growing delay), answering 429.' });
       }
-      add('auth-rate-limit', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 }], timing: lock,
-        message: `POST ${r.path} answered ${sent} wrong sign-in attempts in a row, in bursts of 20 (median ${lock.values.slice(-3).map((v) => `${v.toFixed(1)} ms`).join(', ')} an attempt), with no 429: nothing limits guessing.`,
-        note: 'Limit attempts per account and per address (for example 5 a minute, then a growing delay), answering 429.' });
     }
   });
 

@@ -1274,6 +1274,11 @@ const P = 'secret-public-prefix';
   const r = scan(copy(P, 'iso-net'), { modules: [thrower, ...modules], only: ['throws', P] });
   ok('isolation: a check that throws makes the report partial, names the check, and the others still run',
     r.status === 'partial' && r.reason.startsWith('not everything could be read: throws: stopped') && !r.reason.includes(ROOT) && !r.reason.includes(KEYS_SK) && plantedOf(P).every((fp) => fps(r).includes(fp)), r.reason);
+  // Contained, it moves the exit code as a partial report does: 1 when the
+  // other checks fail the run, 3 when they do not; never 70, which is for
+  // failures outside the checks.
+  const quiet = scan(copy(P, 'iso-net-clean', { twin: 'clean' }), { modules: [thrower, ...modules], only: ['throws', P] });
+  ok('isolation: a check that throws exits 1 beside failing findings and 3 without them, never 70', exitCode(r) === 1 && quiet.status === 'partial' && exitCode(quiet) === 3, `${exitCode(r)}, ${quiet.status} ${exitCode(quiet)}`);
 }
 
 // ---- scope: kerckhoffs.config.json ----

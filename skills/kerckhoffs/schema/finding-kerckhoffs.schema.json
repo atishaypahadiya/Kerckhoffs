@@ -133,8 +133,20 @@
         "timing": {
           "type": "object",
           "additionalProperties": false,
-          "description": "For a timing-based finding: the measurements (ms) and their relative spread.",
-          "properties": { "values": { "type": "array", "items": { "type": "number" } }, "spread": { "type": "number" } }
+          "description": "For a verdict read from timing (auth-rate-limit, when no 429, Retry-After or falling RateLimit-Remaining was seen): each round's first attempt and the median of its burst's last five attempts (ms), and whether the round slowed.",
+          "required": ["rounds"],
+          "properties": {
+            "rounds": {
+              "type": "array",
+              "minItems": 5,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["first", "median", "slowed"],
+                "properties": { "first": { "type": "number" }, "median": { "type": "number" }, "slowed": { "type": "boolean" } }
+              }
+            }
+          }
         }
       }
     }

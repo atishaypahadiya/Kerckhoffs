@@ -25,8 +25,8 @@ export const LIVE_ENV = {
 };
 
 // Only what was observed live is scored: the static half of each row has
-// its own pair. A timing-based observation the timing lock could not vouch
-// for (info, "Timing unreliable") is set aside: its row is not judged on
+// its own pair. A timing-based observation whose rounds disagreed (info,
+// "Timing unreliable") is set aside: its row is not judged on
 // this machine, said loudly, and neither caught nor a false positive.
 const UNRELIABLE = (f) => f.severity === 'info' && /^Timing unreliable/.test(f.message);
 const liveOnly = (r) => ({ ...r, findings: r.findings.filter((f) => f.detection.includes('live') && !UNRELIABLE(f)) });

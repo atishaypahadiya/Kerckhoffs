@@ -307,6 +307,30 @@
           "route": "/api/health"
         }
       }
+    },
+    {
+      "id": "xL-05",
+      "title": "A sign-in link limited per address, shown only by RateLimit-Remaining falling: limited, judged by count before any timing",
+      "where": {
+        "endpoint": {
+          "method": "POST",
+          "route": "/api/magic-link"
+        }
+      }
+    }
+  ],
+  "expected": [
+    {
+      "id": "k28Lb",
+      "check": "auth-rate-limit",
+      "title": "One-time codes are slowed per account (25 ms more an attempt) but never refused: limited by a delay, info, which a single client feels and parallel ones do not",
+      "severity": "info",
+      "where": {
+        "endpoint": {
+          "method": "POST",
+          "route": "/api/otp/verify"
+        }
+      }
     }
   ]
 }
