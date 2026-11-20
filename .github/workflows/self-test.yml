@@ -1,0 +1,31 @@
+# npm test: the unit tests, the Postgres RLS reader, the planted-row
+# controls, every suggested fix, the documented invocations, the Agent
+# Skill (skills/kerckhoffs matches the repository and runs from a copy) and
+# the scan of this repository. Needs only Node: no database, emulator or
+# server outside the runner.
+name: self-test
+
+on:
+  push:
+    # Every branch, so a branch is tested before main is moved to it. No
+    # path filter: the skill copies docs/CONTRACT.md, so a change to prose
+    # can break the skill check.
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm test
