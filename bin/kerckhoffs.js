@@ -167,22 +167,44 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
   }
 }
 
-// The commit of this checkout, from git, and whether tracked files differ
-// from it: 'kerckhoffs 0.3.1 <sha>', with ' (uncommitted changes)' after it
-// when they do, or 'commit unknown' outside a git checkout. Only --version
-// runs git; a scan never starts a process.
 // The exit code for a report: info findings never fail a run.
 export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
 export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
 
-export function versionLine() {
-  const git = (...a) => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  let commit = 'commit unknown';
+// The commit of this checkout, from git, and whether tracked files differ
+// from it: 'kerckhoffs 0.3.1 <sha>', with ' (uncommitted changes)' after it
+// when they do, or 'commit unknown' outside a git checkout. Only --version
+// runs git; a scan never starts a process.
+// A copy that is not its own checkout (the Agent Skill, installed into
+// another project's repository) must not name that repository's commit:
+// git is trusted only when its top level is this folder. gh skill install
+// records where a skill came from in SKILL.md's metadata (github-repo, and
+// github-ref: the tag or commit installed), and the line gives that.
+export function versionLine(root = ROOT) {
+  const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  let commit = null;
   try {
-    const sha = git('rev-parse', '--verify', 'HEAD');
-    commit = git('status', '--porcelain', '--untracked-files=no') ? `${sha} (uncommitted changes)` : sha;
+    if (realpathSync(git('rev-parse', '--show-toplevel')) === realpathSync(root)) {
+      const sha = git('rev-parse', '--verify', 'HEAD');
+      commit = git('status', '--porcelain', '--untracked-files=no') ? `${sha} (uncommitted changes)` : sha;
+    }
   } catch { /* not a git checkout, or no git */ }
-  return `${SPECIALIST} ${VERSION} ${commit}`;
+  if (!commit) {
+    const skill = installedFrom(root);
+    commit = skill ? `${skill.ref} (skill installed from ${skill.repo})` : 'commit unknown';
+  }
+  return `${SPECIALIST} ${version} ${commit}`;
+}
+
+// What gh skill install wrote into SKILL.md's frontmatter: { repo, ref }, or null.
+export function installedFrom(root = ROOT) {
+  let text;
+  try { text = readFileSync(join(root, 'SKILL.md'), 'utf8'); } catch { return null; }
+  const head = text.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '';
+  const get = (k) => head.match(new RegExp(`^\\s+${k}:\\s*["']?([^"'\\n]+)`, 'm'))?.[1]?.trim();
+  const ref = get('github-ref'), repo = get('github-repo');
+  return ref && repo ? { repo, ref } : null;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

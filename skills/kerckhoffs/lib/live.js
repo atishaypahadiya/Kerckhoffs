@@ -1,0 +1,196 @@
+// Live mode's transport (docs/decisions.md D1): requests to the owner's own app,
+// running on this machine, and nothing else.
+//
+// - The target is given explicitly (--live <url>), http or https, on
+//   127.0.0.1, ::1 or localhost. Any other host is refused (exit 2) before
+//   anything is sent; an IP literal is never resolved, and the only name
+//   resolved is localhost, through the system resolver (the hosts file),
+//   every address it gives having to be 127.0.0.1 or ::1.
+// - The host is resolved again before every request, and the request goes
+//   to that loopback address itself, so nothing between the check and the
+//   connection can point it elsewhere.
+// - No redirect is followed, on loopback or off it: a 3xx is a response
+//   like any other, and its Location is only ever read.
+// - Bodies are capped (1 MB) and every request times out (10 s).
+// The SSRF canary (canary()) listens on 127.0.0.1 only, on a port the
+// system picks, and is closed when the probe is done.
+
+import http from 'node:http';
+import https from 'node:https';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { loadavg, cpus } from 'node:os';
+
+export const LOOPBACK = new Set(['127.0.0.1', '::1']);
+export const LIVE_VAR = /^KERCKHOFFS_LIVE_[A-Z0-9_]+$/;
+const MAX_BODY = 1024 * 1024;
+const TIMEOUT = 10000;
+
+// { target } for a usable URL, { usage } for one that is not a URL at all
+// (exit 64), { refuse } for a URL KERCKHOFFS will not send to (exit 2).
+export function parseTarget(raw) {
+  if (typeof raw !== 'string' || !raw || raw.startsWith('--')) return { usage: '--live needs a URL' };
+  let url;
+  try { url = new URL(raw); } catch { return { usage: `--live ${raw} is not a URL` }; }
+  if (!['http:', 'https:'].includes(url.protocol)) return { refuse: `--live ${url.protocol}// is not http or https; nothing was sent` };
+  if (url.username || url.password) return { refuse: '--live: a URL with credentials in it is refused (the brief names environment variables for test accounts); nothing was sent' };
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host) ? !LOOPBACK.has(host === '0:0:0:0:0:0:0:1' ? '::1' : host) : host !== 'localhost') return { refuse: `--live ${url.host} is not loopback (127.0.0.1, ::1 or localhost); KERCKHOFFS sends requests only to the owner's app on this machine, and nothing was sent` };
+  const base = url.pathname.replace(/\/+$/, '');
+  return { target: { origin: url.origin, protocol: url.protocol, host, port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80), hostHeader: url.host, base, href: `${url.origin}${base}` } };
+}
+
+// The loopback address to connect to, checked now; throws when the host is
+// not (or no longer) loopback. resolver is for tests.
+export async function resolveLoopback(host, resolver = lookup) {
+  if (isIP(host)) {
+    if (!LOOPBACK.has(host)) throw new Error(`${host} is not loopback`);
+    return host;
+  }
+  if (host !== 'localhost') throw new Error(`${host} is not loopback`);
+  const all = await resolver(host, { all: true, verbatim: true });
+  const addrs = all.map((a) => a.address);
+  if (!addrs.length || addrs.some((a) => !LOOPBACK.has(a))) throw new Error(`localhost resolves to ${addrs.join(', ') || 'nothing'}, not only 127.0.0.1 or ::1`);
+  return addrs.includes('127.0.0.1') ? '127.0.0.1' : addrs[0];
+}
+
+// Set-Cookie headers to [{ name, value, attrs: { lowercased: value|true } }].
+export function parseSetCookie(lines) {
+  return [lines ?? []].flat().map((line) => {
+    const [pair, ...rest] = String(line).split(';');
+    const eq = pair.indexOf('=');
+    const attrs = {};
+    for (const a of rest) {
+      const i = a.indexOf('=');
+      const k = (i < 0 ? a : a.slice(0, i)).trim().toLowerCase();
+      if (k) attrs[k] = i < 0 ? true : a.slice(i + 1).trim();
+    }
+    return { name: (eq < 0 ? pair : pair.slice(0, eq)).trim(), value: eq < 0 ? '' : pair.slice(eq + 1).trim(), attrs };
+  }).filter((c) => c.name);
+}
+
+// A client for one target. Every request: { method, path, headers, body,
+// as } -> { status, headers, text, json, ms, cookies }. as names a session
+// (a cookie jar or a bearer token, from signIn); log records each request
+// (method, path, as, status), never bodies, cookies or tokens.
+export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) {
+  const sessions = new Map();
+  const log = [];
+  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false }) {
+    const address = await resolveLoopback(target.host, resolver);
+    const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };
+    const session = as ? sessions.get(as) : null;
+    if (session?.saved?.size) h.cookie = [...session.saved].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (session?.bearer) h.authorization = `Bearer ${session.bearer}`;
+    let payload = null;
+    if (body !== undefined) {
+      payload = Buffer.from(raw ? String(body) : JSON.stringify(body));
+      if (!Object.keys(h).some((k) => k.toLowerCase() === 'content-type')) h['content-type'] = 'application/json';
+      h['content-length'] = String(payload.length);
+    }
+    const lib = target.protocol === 'https:' ? https : http;
+    const started = process.hrtime.bigint();
+    const res = await new Promise((resolve, reject) => {
+      const req = lib.request({
+        host: address, port: target.port, method, path: `${target.base}${path}`, headers: h, agent: false,
+        timeout: timeoutMs, family: address.includes(':') ? 6 : 4,
+        // Certificates are verified as usual; a self-signed one on loopback
+        // is trusted through NODE_EXTRA_CA_CERTS, or the app served over http.
+        ...(target.protocol === 'https:' && target.host === 'localhost' ? { servername: 'localhost' } : {}),
+      }, (r) => {
+        const chunks = [];
+        let size = 0;
+        r.on('data', (c) => { size += c.length; if (size <= MAX_BODY) chunks.push(c); else r.destroy(); });
+        r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(chunks).toString('utf8') }));
+        r.on('close', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(chunks).toString('utf8') }));
+        r.on('error', reject);
+      });
+      req.on('timeout', () => req.destroy(new Error(`no answer in ${timeoutMs / 1000} s`)));
+      req.on('error', reject);
+      if (payload) req.write(payload);
+      req.end();
+    });
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    const cookies = parseSetCookie(res.headers['set-cookie']);
+    if (session) for (const c of cookies) { if (c.value && !/^(?:0|-\d+)$/.test(String(c.attrs['max-age'] ?? '1'))) session.saved.set(c.name, c.value); else session.saved.delete(c.name); }
+    let json = null;
+    if (/json/i.test(res.headers['content-type'] ?? '')) { try { json = JSON.parse(res.text); } catch { json = null; } }
+    log.push({ method, path, as: as ?? 'anonymous', status: res.status });
+    return { ...res, json, ms, cookies };
+  }
+  // Signs an account in: { ok, why? }. The credentials come from the
+  // environment variables the brief names; they are sent only to the target
+  // and never written anywhere.
+  async function signIn(name, live, env = process.env) {
+    const acct = live?.accounts?.[name];
+    if (!acct || !live.signIn) return { ok: false, why: 'the brief names no such account' };
+    // Only variables made for this: a brief comes with the code it
+    // describes and must not choose any other variable to send.
+    const bad = [acct.username, acct.password].find((n) => !LIVE_VAR.test(String(n)));
+    if (bad) return { ok: false, why: `${bad} does not start with KERCKHOFFS_LIVE_, so it is not read` };
+    const username = env[acct.username];
+    const password = env[acct.password];
+    if (!username || !password) return { ok: false, why: `${!username ? acct.username : acct.password} is not set` };
+    // One pass, so a value holding {password} is never filled in turn.
+    const fill = (v) => (typeof v === 'string' ? v.replace(/\{(username|password)\}/g, (_, k) => (k === 'username' ? username : password)) : v);
+    const body = Object.fromEntries(Object.entries(live.signIn.body).map(([k, v]) => [k, fill(v)]));
+    sessions.set(name, { saved: new Map() });
+    const r = await request({ method: live.signIn.method, path: live.signIn.path, body, as: name });
+    if (r.status < 200 || r.status >= 300) { sessions.delete(name); return { ok: false, why: `sign-in answered ${r.status}`, response: r }; }
+    if (live.signIn.token) {
+      const t = r.json?.[live.signIn.token];
+      if (typeof t !== 'string' || !t) { sessions.delete(name); return { ok: false, why: `the sign-in response has no ${live.signIn.token}` }; }
+      sessions.get(name).bearer = t;
+    }
+    if (!live.signIn.token && !sessions.get(name).saved.size) { sessions.delete(name); return { ok: false, why: 'the sign-in response set no cookie' }; }
+    return { ok: true, response: r };
+  }
+  return { request, signIn, log, target };
+}
+
+// The timing lock (CONTRACT.md, Live): a timing-based finding stands only
+// when at least three measurements agree within 10% (relative spread:
+// (max - min) / median of the last three) and the one-minute load average is
+// below half the CPUs before and after. measure() returns a number (ms);
+// up to `tries` (10) measurements are taken until the last three agree.
+// load is for tests.
+export async function timingLock(measure, { tries = 10, load = () => ({ avg: loadavg()[0], cpus: cpus().length }) } = {}) {
+  const before = load();
+  const values = [];
+  let spread = Infinity;
+  for (let i = 0; i < tries; i++) {
+    values.push(await measure());
+    if (values.length >= 3) {
+      const last = values.slice(-3);
+      const sorted = [...last].sort((a, b) => a - b);
+      spread = (sorted[2] - sorted[0]) / (sorted[1] || 1);
+      if (spread <= 0.1) break;
+    }
+  }
+  const after = load();
+  const quiet = before.avg < before.cpus / 2 && after.avg < after.cpus / 2;
+  const reliable = values.length >= 3 && spread <= 0.1 && quiet;
+  const why = values.length < 3 ? 'fewer than three measurements' : spread > 0.1 ? `the measurements spread ${(spread * 100).toFixed(0)}%, more than 10%` : !quiet ? `the machine was busy (load ${before.avg.toFixed(2)} then ${after.avg.toFixed(2)} on ${before.cpus} CPUs)` : null;
+  return { reliable, values, spread, why };
+}
+
+// An HTTP listener on 127.0.0.1 that records which paths were requested:
+// the target of SSRF probes. /r/<id> redirects to /t/<id>, to tell whether
+// the app follows redirects.
+export async function canary() {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    const m = req.url.match(/^\/r\/([\w-]+)/);
+    if (m) { res.writeHead(302, { location: `/t/${m[1]}` }); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'text/plain', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+    res.end('kerckhoffs canary\n');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    url: (path) => `http://127.0.0.1:${port}${path}`,
+    hit: (path) => hits.some((h) => h === path || h.startsWith(`${path}?`)),
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}

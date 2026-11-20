@@ -1,0 +1,150 @@
+# KERCKHOFFS contract
+
+What a caller can rely on when running KERCKHOFFS, version 0.3.1. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes).
+
+## Invocation
+
+```
+node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>]
+node bin/kerckhoffs.js --version
+```
+
+- Node.js 22 or later. No dependencies: nothing to install.
+- `<dir>`: the directory to scan, the owner's own code. `--out` may come before or after it.
+- `--out <file>`: where to write the report. Without it the report goes to `dist/reports/<basename of dir>/report.json` inside the KERCKHOFFS checkout, not the working directory.
+- `--version`: prints `kerckhoffs <version> <commit SHA>` and exits 0. The SHA is the full 40 characters of the checkout's HEAD, followed by ` (uncommitted changes)` when tracked files differ from it. A copy that is not its own git checkout (outside any checkout, or inside another repository, as the Agent Skill is once installed in a project) names no commit of git's: it prints `<ref> (skill installed from <repository>)` when `gh skill install` recorded its source in `SKILL.md`, and `commit unknown` otherwise. `--version` with anything else is bad usage.
+- `--live <url>`: also send requests to the app running at `<url>` (see [Live mode](#live-mode)). The URL must be `http://` or `https://` on `127.0.0.1`, `::1` or `localhost`; any other host, any other scheme, or credentials in the URL are refused (exit 2, the refusal written, nothing sent). A `--live` with no value or a value that is not a URL is bad usage (64).
+- Any other form (no directory, `--out` without a file, an unknown option) prints the usage line to stderr and exits 64, writing nothing.
+
+## As an Agent Skill
+
+`skills/kerckhoffs/` is KERCKHOFFS as an [Agent Skill](https://agentskills.io/specification): `SKILL.md`, which tells a coding agent when and how to run a scan and read the report, and copies of `bin/`, `checks/`, `lib/`, `core/`, `schema/`, `vendor/`, `reference/`, this contract and `package.json`. There is no setup script: KERCKHOFFS has no dependencies. One command installs it into a project, with the [GitHub CLI](https://cli.github.com/)'s `gh skill`, a preview command (tested with gh 2.103.3):
+
+```sh
+gh skill install atishaypahadiya/kerckhoffs kerckhoffs --pin <tag-or-commit>
+```
+
+It goes into `.agents/skills/kerckhoffs/` by default; `--agent` or `--dir` puts it elsewhere. Pin it: without `--pin`, `gh` takes the latest release, and releases up to 0.3.1 have no skill. The skill runs the version it was installed at; an update is a new install. The agent runs `node .agents/skills/kerckhoffs/bin/kerckhoffs.js <dir> --out <file>`, with everything in this contract unchanged.
+
+The copies are assembled from the repository (`node scripts/skill.js --write`), never edited by hand; `scripts/skill-test.js` (in `npm test`) fails when they differ, checks `SKILL.md`'s frontmatter against the specification, and runs a scan and `--version` from a copy.
+
+## Inputs
+
+- **A directory.** KERCKHOFFS reads code and build output. Without `--live` it needs no URL, no test logins, no seed data or seed size, no credentials and no environment variables. With `--live`, it also needs the app running on loopback, and, for the probes that act as a signed-in user, the brief's `live` section and the environment variables it names.
+- **Optional, inside the directory:**
+  - `kerckhoffs.config.json`: paths to leave out of the scan (`{ "exclude": ["fixtures/", "dist/"] }`, relative to `<dir>`), and advisory files to check the lockfiles against (`"advisories": ["audit.json"]`: the JSON of `npm audit --json` or `osv-scanner --format json`, written by the owner's own tooling; an npm audit file speaks for the lockfiles beside it, an osv-scanner file for the lockfile it names). `schema/config.schema.json`. If the config can't be read, the scan is refused; if an advisory file it names can't be read, the scan is partial. Without advisory files, an info finding says dependencies were not checked against advisories.
+  - `kerckhoffs.brief.json`: who may reach each Supabase table, Supabase Storage bucket and Firebase path, whether Firebase anonymous sign-in is on, and where Supabase migrations are when they are not in `supabase/migrations` (`schema/brief.schema.json`). An entry declares one access, or reads and writes separately (`{ "read": { "access": "public", ... }, "write": { "access": "owner", ... } }`), each judged for its own commands; `public-read` is read public, write server. `server` means no client can ever access this: not anonymous callers, not signed-in users, not an admin or staff role, which are clients too; only the server, with the secret key or the Admin SDK. If unsure, leave a table undeclared (a `brief-missing` warning) rather than guess `server`: a policy that admits clients on a server table or write half, under a condition KERCKHOFFS cannot evaluate, is a warning that the brief or the policy is wrong. An owner or tenant entry, or read half, may add `publicWhen` (`{ "column": "is_public", "equals": true }`, or `field` for a Cloud Firestore document): those rows or documents are public to read, never to write. Supabase Storage buckets go under `supabase.buckets`, keyed by bucket id: owner by a folder of the path (`"folder": 1`) or by `owner_id`, `public-read`, `public`, `server`, or halves; findings about one name it in `kerckhoffs.bucket`, with `table` `storage.objects`. Table and column names are written as Postgres stores them: an unquoted name in lower case, a quoted one with its case (`public.Post`, `authorId` for Prisma's `"Post"` and `"authorId"`), and compared exactly. Beside a project or in a directory above it. Without a brief, only what is open whatever the intent is judged, and each table or path the client can reach gets a `brief-missing` warning.
+- **What it reads:**
+  - Supabase migrations and `config.toml`;
+  - `firebase.json` and the rules files it deploys;
+  - `.env` files at a project's root beside its `package.json`;
+  - `package.json` and Vite config, to tell which environment-variable prefixes a framework exposes;
+  - source code, for reads of those variables, and for routes (below);
+  - built output (`dist/`, `build/`, `.next/` and the like) and its source maps.
+  - Symlinks below `<dir>` are never followed.
+- **Not run.** No code in `<dir>` is executed, imported or built.
+
+### Routes: frameworks read and not read
+
+The route checks (`object-ownership`, `unauthenticated-write`, `deny-by-default`, `client-only-auth`, `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`, `ssrf`, `csrf`, `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited` and `error-detail`) read JavaScript and TypeScript: `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` (not `.d.ts`), with JSX in `.jsx` and `.tsx`, and in a `.js` file that does not read without it.
+
+| Framework | Read | What is read |
+| --- | --- | --- |
+| Express, and routers registered the same way | yes | `app.METHOD(path, ...middleware, handler)`, `app.use(path?, ...middleware)` in the same file, handlers inline or declared in the file. |
+| Next.js App Router | yes | Route handlers: `app/**/route.{js,ts}` (also under `src/`) exporting `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` or `OPTIONS`; the path comes from the folders (`(group)` and `@slot` leave no segment, `[id]` is `:id`, `[...x]` and `[[...x]]` are `:x*`, `_private` folders hold no routes). `middleware.{js,ts}` (or `proxy.{js,ts}`) beside `app/` or in `src/`, with a literal `config.matcher` (read from the exported `config`; an entry with `has`, `missing` or `regexp` runs on only some requests and counts as matching nothing): it authenticates the route handlers it matches when it refuses a request with no session (a redirect, 401 or 403 in the branch that tests a session, token or session cookie, or a verified session let through and everything else refused), or is next-auth's `withAuth`, or calls Clerk's `protect()` unconditionally. Otherwise it authenticates nothing, and a note says why when it could not be read. Server actions: the exported async functions of a `'use server'` file, and functions whose body starts with `'use server'`; each is a POST anyone can send, named `server action NAME (FILE)`, and middleware never counts for it. `csrf` leaves server actions to Next.js's own Origin check while `experimental.serverActions.allowedOrigins` in `next.config` is absent or lists specific hosts; in a project that knows its user by a cookie, each entry with a wildcard is a finding that names the setting: a warning when the hosts it admits include names anyone can register (it sits directly under a public suffix, sits two wildcard labels deep under a suffix the list covers with a wildcard rule, or has no fixed label, as `*.*`; the Public Suffix List, ICANN and private sections, bundled at a pinned commit in `vendor/publicsuffix/`, never fetched; its README says what the bundled copy leaves out), info when it sits under an ordinary domain (anyone who can create a subdomain there is trusted), and info when Next.js matches it to no host (a bare `*` or `**`). In a handler, `params`, `request.json()`, `request.formData()` and `searchParams.get()` are read as the route's params, body and query; in an action, its form or argument is the body. |
+| Next.js Pages Router (`pages/api`) | no | |
+| Fastify, Koa, Hono, NestJS, hapi, Elysia, tRPC | no | |
+| SvelteKit (`src/routes`), Remix and React Router framework mode (`app/routes`), Nuxt (`server/`), Astro (`src/pages`) | no | |
+| Server code in Python, Go, Ruby or PHP | no | A project is the directory of a manifest (`requirements*.txt`, `pyproject.toml`, `Pipfile`, `setup.py`; `go.mod`; `Gemfile`; `composer.json`) that depends on a web framework (Django, Flask, FastAPI and others; Gin, Echo, chi, Fiber, gorilla/mux and others; Rails, Sinatra, Rack and others; Laravel, Symfony, Slim and others), or, with none, code that serves by itself: a Go file importing `net/http` that registers a handler or listens, a Rack `config.ru`, a `.php` file. `vendor/`, virtual environments and build output are not the project's own. |
+
+A project (a directory with a `package.json`) that uses a framework that is not read gets, from each route check, an info finding: `Routes in <framework> are not read`, at the dependency's line in `package.json`. A project in a language that is not read gets the same: `Routes in <language> are not read`, at the framework's line in its manifest, or at the file that serves. It never fails a run, and it says that nothing was judged there, not that it is safe. For the frameworks whose routes are files (SvelteKit, Remix, React Router, Nuxt, Astro, the Pages Router), only a project that has that folder gets it. Within a framework that is read, what is not read is listed in `lib/routes.js` and `lib/next.js` (a handler re-exported from another file, or made by a wrapper call, is not followed).
+
+**Projects are judged apart.** A scan of a directory holding several projects judges each against its own files: middleware, rate limiters, cookie sessions and response headers are a project's own; the SQL migrations `object-ownership` reads are the project's and those of the directories above it (a monorepo's shared schema), never a sibling's; and `client-only-auth` pairs a page with its own project's routes, or, for a project with no routes (a front end beside its API), with every project's. What one project holds never changes another's findings.
+
+## Output
+
+**The report file:** one JSON document, `report/1`, with every finding a `finding/1`. Both are pinned to ITTEN's schemas at release `v0.3.5` (`core/schema/`, with SHA-256 sums in `core/schema/README.md`). Each report is validated before it is written.
+
+- `schema` `"report/1"`, `specialist` `"kerckhoffs"`, `version`, `status`, `reason` (when not complete), `subject` (the directory, relative to the working directory, never an absolute path), `started` (UTC, to the second), `findings`.
+- `status`:
+  - `complete`: every check read everything in scope.
+  - `partial`: something could not be read. `reason` names each file and why. Findings may still be present.
+  - `refused`: nothing was judged (`<dir>` is not a readable directory, or the config is unreadable). `findings` is empty.
+- `kerckhoffs`: the run's own data, not part of the shared contract. It holds the scope (config, excluded paths) and, per check, what was read and its notes. Notes are things that are not findings, such as a test-mode rule whose date has passed, or a policy that reads `auth.users` and so fails closed.
+
+**Each finding:** `finding/1` fields, plus KERCKHOFFS's own fields under `kerckhoffs` (`schema/finding-kerckhoffs.schema.json`).
+
+- `check`: one of `rls-disabled`, `rls-permissive`, `brief-missing`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `service-key-in-request`, `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`, `secret-in-repo`, `secret-fallback`, `secret-in-url`, `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`, `ssrf`, `csrf`, `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy`, `stack-headers`, `cookie-flags`, `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`, `sql-concat`, `shell-exec`, `html-sink`, `unsafe-url-scheme`, `dynamic-eval`, `missing-package`, `lockfile-missing`, `sri-missing`, `cors-origin`, `error-detail`, `debug-mode`, `secret-in-log`, `live-key-in-tests`, `known-vuln-dependency`, and with `--live` only, `served-dotfiles`.
+- `severity`: `error`, `warning` or `info`. Info is a Firestore or Storage recursive catch-all that grants only reads, or whose writes are restricted to a role (a token claim compared with a fixed value, or another document; an email-domain match is not a role and stays a warning); or a read with no condition (`if true`, `true`) on a Firebase path the brief declares public or public-read; both are reported whatever the brief declares, with its reason (AUZ-07). Info is also a Supabase policy condition KERCKHOFFS cannot evaluate (a function call, a subquery it does not know) on an owner or tenant table or bucket, which may scope it right: "can't verify", with the reason in `kerckhoffs.unverified` and a guided fix; the same on a server table or write half (including a `public-read` table's writes) is a warning instead, since any client admitted contradicts the brief. Either has the fingerprint an error on that table and command would have, and neither makes the run partial: the policy was read, only its meaning could not be decided. Info never fails a run (see Exit codes).
+- `floor`: `security`.
+- `detection`: `static`, `config`, or `live` (observed with `--live`; a live observation of a static finding adds `live` to it).
+- `rules`: ids from `reference/`.
+- `where`: file locations, and the table or path a finding is about.
+- `fingerprint`: stable across runs of the same subject. Built only from what the subject declares (file paths, routes, table, path, variable and cookie names, rule scopes, ordinals of repeats), never from a value measured at run time, nor from a line number, which moves when the file is edited.
+- `measured`: always `[]`.
+- **No secret values.** A finding never contains a secret's value: a key is described by issuer, kind, prefix and length only, and a finding holding any value the check read is refused when it is built.
+
+**Standard output:** one line per finding (severity, check, `file:line`, message), then a summary line with the status, the count and the report's path. Standard error carries only the usage line.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | complete, no errors or warnings (info findings may be present) |
+| 1 | errors or warnings (whether or not the report is also partial) |
+| 2 | refused |
+| 3 | partial, no errors or warnings: something could not be read, so the silence vouches for nothing (info findings may be present) |
+| 64 | bad usage (`EX_USAGE`) |
+
+Info findings never fail a run: they are reported, in the report and on standard output, and never move the exit code. A run whose only findings are info exits 0 when complete and 3 when partial.
+
+A set of exit codes shared by every specialist is proposed for ITTEN 0.5 (`research/finding1-requirements.md`). Until it is released, these are KERCKHOFFS's own.
+
+## Network
+
+Without `--live`, none. With `--live`, requests to the owner's app on loopback only, and a listener on 127.0.0.1 for the SSRF probe ([Live mode](#live-mode)). A scan never contacts a third party: not an advisory database, not a package registry, not a deployment, a database, a bucket or an API. Without `--live` it opens no sockets, makes no DNS lookups and starts no processes; with it, the only lookup is `localhost` through the system resolver. Advisories come only from files the owner's own tooling wrote (`advisories` in `kerckhoffs.config.json`); whether a dependency name exists on the registry is judged offline, from the lockfile, and nothing else. What git tracks is read from `<dir>/.git/index` and `.gitignore` files under `<dir>`, as files; git is not run. `--version` runs the local `git` binary on the KERCKHOFFS checkout and nothing else.
+
+## Live mode
+
+`--live <url>` runs the local-deployment probes against the owner's app running on this machine (`checks/live.js`, `lib/live.js`), after which the static checks run as usual and the two are merged.
+
+- **Loopback only.** The target is given explicitly and must be `127.0.0.1`, `::1` or `localhost`; `localhost` must resolve to those addresses only. The host is resolved again before every request, and each request goes to that loopback address. No redirect is ever followed: a 3xx is an answer, read and not obeyed. Anything else is refused (exit 2) before a request is sent. Bodies are capped at 1 MB and each request times out after 10 s. Certificates are verified as usual; for a self-signed one on loopback, use `NODE_EXTRA_CA_CERTS` or serve over http.
+- **Test accounts.** The brief's optional `live` section says how to sign in (`signIn`: method, path, a JSON body with `{username}` and `{password}` in it, and optionally the response field that holds a bearer token) and names two ordinary test accounts, `a` and `b`, by the environment variables holding their credentials (`schema/brief.schema.json`). It never holds the credentials, and the variables' names must start with `KERCKHOFFS_LIVE_`: a brief comes with the code it describes, so it cannot choose any other variable to send to the target. A variable that is not set is a note; the probes that need that account do not run. Optional `examples` give a valid body for creation routes.
+- **Non-destructive.** Reads; writes only to ids that do not exist (`kerckhoffs-probe-0`) or creating records as account `a` through the brief's examples; never a request that would change a record the probe did not create. A write route with no id in its path is not sent to, and a note says so.
+- **What is observed:** files served from the app's directory (`served-dotfiles`); account `a` reading account `b`'s records (`object-ownership`, reads only); writes reaching their handler with no credentials (`unauthenticated-write`); privileged fields, client amounts and out-of-range quantities accepted on creation (`mass-assignment`, `client-derived-value`, `input-bounds`); requests the server makes to a URL it is given (`ssrf`, against a listener KERCKHOFFS runs on 127.0.0.1 and closes after); cross-site writes with the session cookie reaching their handler (`csrf`); response headers (`csp-missing`, `csp-unsafe`, `frame-ancestors`, `nosniff`, `referrer-policy`, `stack-headers`); `Set-Cookie` attributes (`cookie-flags`; `Secure` is judged over https only); an origin reflected with credentials (`cors-origin`); stack traces and driver errors in error responses (`error-detail`); and wrong sign-in attempts answered without a limit, or a limit a header lifts (`auth-rate-limit`, `limiter-spoofable-key`).
+- **Evidence.** A live finding carries `detection: ["live"]` and, in `kerckhoffs.live.requests`, each request that shows it: method, concrete path, who sent it (`anonymous`, `a`, `b`), the status, and any header the probe set to show the defect. Never a body, a cookie, a token or a credential. A live finding on the same check and endpoint as a static one is that finding: it keeps the static fingerprint and gains `live`. Others are fingerprinted by check, `live` and the route template or name, never by anything measured.
+- **Timing lock.** A timing-based finding (`auth-rate-limit`'s burst) stands only when at least three measurements (each the median time of a burst of 20 attempts) agree within 10% (relative spread, (max − min) / median) and the one-minute load average is below half the CPUs before and after. Otherwise it is info, "Timing unreliable", and never fails a run.
+- **One project.** The target serves one app. When the routes read under the scanned directory belong to more than one project, which one the target serves is not known: the route probes are not sent, and the run is marked incomplete with a message saying so (scan the directory of the project the target serves). Probes that need no route (headers, cookies, dotfiles) still run.
+- **Run data.** `kerckhoffs.live`: the target, how many requests were sent, and notes (what was not probed and why).
+- **Tested** by `scripts/live-check.sh`: each twin of `fixtures/live-shop` is started on 127.0.0.1, scanned with `--live`, and stopped (CI: `.github/workflows/live.yml`).
+
+## Writes
+
+Only the report file. Its parent directories are created if needed: at `--out`, which may be outside the working directory, or by default under the KERCKHOFFS checkout's `dist/reports/`. Nothing is written into `<dir>`, no fix is applied, and there are no caches or temporary files.
+
+## Determinism
+
+Given the same files and the same start time, two runs give the same report. Findings, their order, fingerprints, messages, notes and fixes are all the same, and `measured` is `[]`. Files are walked in sorted order and the checks run in a fixed order.
+
+What changes between runs:
+
+- `started`, which records the time of the run.
+- Results that depend on that time. Firebase test-mode rules (`request.time < timestamp.date(...)`) are judged against it, so the same rules are open before their date and a note after it.
+
+The subject is recorded relative to the working directory, so running from another directory changes `subject`.
+
+## Suggested fixes
+
+Every finding carries one, under `kerckhoffs.fix`, except `brief-missing` warnings: those ask for the brief to be completed. KERCKHOFFS never applies a fix itself.
+
+- **`auto`:** complete, safe edits to the source of truth (source, config, migrations), never to build output. Each edit is one of:
+  - a replacement (`file`, `line`, `column`, `length`, `replace`);
+  - a new file (`create`, `content`), such as a new migration that sorts after the existing ones; the file must not exist;
+  - a removal (`remove`), which deletes the file.
+
+  This is the shared edit unit of ITTEN's contract, adopted exactly: `line` and `column` are 1-based; `column` and `length` count UTF-16 code units; `file`, `create` and `remove` are relative to the project root (the scanned directory), with `/` separators. Two readings KERCKHOFFS adds where that definition is silent: lines end at `\n` (a `\r` before it belongs to the line), and a byte order mark is not counted, as editors do not show it. A replacement may run on over later lines. `lib/fix.js` applies edits this way, refusing a path that is absolute or climbs out of the root, a position outside the file, and a create over an existing file; `scripts/unit-test.js` tests each case. (Releases up to 0.2.0 put a new file's text under `text`; it is `content` from the next.)
+
+  `rebuild: true` means the finding was read in build output, so it clears after the next build. A `note` may explain.
+- **`guided`:** no edits. A `note` and every location a person must change, for fixes that need judgement, such as moving code to the server or rotating a key that has shipped.
+
+Every fix is tested by `scripts/fix-test.js` on the planted fixtures. Each auto fix is applied to a fresh copy: the finding must be gone, nothing new reported, and nothing left broken. Each guided fix must list every place that names its symbols.

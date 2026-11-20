@@ -12,9 +12,21 @@ node bin/kerckhoffs.js --version
 - Node.js 22 or later. No dependencies: nothing to install.
 - `<dir>`: the directory to scan, the owner's own code. `--out` may come before or after it.
 - `--out <file>`: where to write the report. Without it the report goes to `dist/reports/<basename of dir>/report.json` inside the KERCKHOFFS checkout, not the working directory.
-- `--version`: prints `kerckhoffs <version> <commit SHA>` and exits 0. The SHA is the full 40 characters of the checkout's HEAD, followed by ` (uncommitted changes)` when tracked files differ from it, or `commit unknown` outside a git checkout. `--version` with anything else is bad usage.
+- `--version`: prints `kerckhoffs <version> <commit SHA>` and exits 0. The SHA is the full 40 characters of the checkout's HEAD, followed by ` (uncommitted changes)` when tracked files differ from it. A copy that is not its own git checkout (outside any checkout, or inside another repository, as the Agent Skill is once installed in a project) names no commit of git's: it prints `<ref> (skill installed from <repository>)` when `gh skill install` recorded its source in `SKILL.md`, and `commit unknown` otherwise. `--version` with anything else is bad usage.
 - `--live <url>`: also send requests to the app running at `<url>` (see [Live mode](#live-mode)). The URL must be `http://` or `https://` on `127.0.0.1`, `::1` or `localhost`; any other host, any other scheme, or credentials in the URL are refused (exit 2, the refusal written, nothing sent). A `--live` with no value or a value that is not a URL is bad usage (64).
 - Any other form (no directory, `--out` without a file, an unknown option) prints the usage line to stderr and exits 64, writing nothing.
+
+## As an Agent Skill
+
+`skills/kerckhoffs/` is KERCKHOFFS as an [Agent Skill](https://agentskills.io/specification): `SKILL.md`, which tells a coding agent when and how to run a scan and read the report, and copies of `bin/`, `checks/`, `lib/`, `core/`, `schema/`, `vendor/`, `reference/`, this contract and `package.json`. There is no setup script: KERCKHOFFS has no dependencies. One command installs it into a project, with the [GitHub CLI](https://cli.github.com/)'s `gh skill`, a preview command (tested with gh 2.103.3):
+
+```sh
+gh skill install atishaypahadiya/kerckhoffs kerckhoffs --pin <tag-or-commit>
+```
+
+It goes into `.agents/skills/kerckhoffs/` by default; `--agent` or `--dir` puts it elsewhere. Pin it: without `--pin`, `gh` takes the latest release, and releases up to 0.3.1 have no skill. The skill runs the version it was installed at; an update is a new install. The agent runs `node .agents/skills/kerckhoffs/bin/kerckhoffs.js <dir> --out <file>`, with everything in this contract unchanged.
+
+The copies are assembled from the repository (`node scripts/skill.js --write`), never edited by hand; `scripts/skill-test.js` (in `npm test`) fails when they differ, checks `SKILL.md`'s frontmatter against the specification, and runs a scan and `--version` from a copy.
 
 ## Inputs
 

@@ -1,0 +1,238 @@
+#!/usr/bin/env node
+// Runs KERCKHOFFS's checks on a directory of the owner's own code and writes
+// one report/1.
+//
+// Usage: node bin/kerckhoffs.js <dir> [--out <file>]
+//        node bin/kerckhoffs.js --version
+//   The report goes to <file>, or dist/reports/<dir name>/report.json. The
+//   flag may come before or after <dir>. --version prints the version and
+//   the commit of this checkout. Every form is run by scripts/cli-test.js;
+//   the whole contract is docs/CONTRACT.md.
+// Scope: kerckhoffs.config.json at <dir> may exclude paths that are not part
+//   of the app, such as test fixtures and generated output:
+//     { "exclude": ["fixtures/", "dist/"] }
+//   Paths are relative to <dir>; a directory excludes everything under it.
+//   Every report names the config and each excluded path (run.scope); a
+//   config that cannot be read refuses the scan. See lib/scope.js and
+//   schema/config.schema.json.
+// Exit codes: 0 complete with no failing findings, 1 failing findings
+// (whether or not the report is also partial), 2 refused, 3 partial with no
+// failing findings (a file could not be read, so the silence vouches for
+// nothing; the report's reason names each file and why), 64 bad usage
+// (EX_USAGE in sysexits.h). Errors and warnings fail a run; info findings
+// are reported and never move the exit code. The shared proposal is in
+// research/finding1-requirements.md.
+
+import { readFileSync, statSync, realpathSync } from 'node:fs';
+import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { report, write } from '../core/report.js';
+import { describe } from '../lib/isolate.js';
+import { readScope, enter, leave } from '../lib/scope.js';
+import { parseTarget, resolveLoopback } from '../lib/live.js';
+import { briefFor } from '../lib/brief.js';
+import { probe as liveProbe } from '../checks/live.js';
+import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
+import * as secretInBundle from '../checks/secret-in-bundle.js';
+import * as rlsDisabled from '../checks/rls-disabled.js';
+import * as rlsPermissive from '../checks/rls-permissive.js';
+import * as publicKeyOpenTable from '../checks/public-key-open-table.js';
+import * as firebaseOpenRules from '../checks/firebase-open-rules.js';
+import * as firebaseRulesPermissive from '../checks/firebase-rules-permissive.js';
+import * as serviceKeyInRequest from '../checks/service-key-in-request.js';
+import * as objectOwnership from '../checks/object-ownership.js';
+import * as unauthenticatedWrite from '../checks/unauthenticated-write.js';
+import * as clientOnlyAuth from '../checks/client-only-auth.js';
+import * as jwtUnverified from '../checks/jwt-unverified.js';
+import * as denyByDefault from '../checks/deny-by-default.js';
+import * as secretInRepo from '../checks/secret-in-repo.js';
+import * as secretFallback from '../checks/secret-fallback.js';
+import * as secretInUrl from '../checks/secret-in-url.js';
+import * as massAssignment from '../checks/mass-assignment.js';
+import * as clientDerivedValue from '../checks/client-derived-value.js';
+import * as inputBounds from '../checks/input-bounds.js';
+import * as flowOrder from '../checks/flow-order.js';
+import * as ssrf from '../checks/ssrf.js';
+import * as csrf from '../checks/csrf.js';
+import * as securityHeaders from '../checks/security-headers.js';
+import * as cookieFlags from '../checks/cookie-flags.js';
+import * as rateLimits from '../checks/rate-limits.js';
+import * as injection from '../checks/injection.js';
+import * as dependencies from '../checks/dependencies.js';
+import * as corsOrigin from '../checks/cors-origin.js';
+import * as errorsAndLogs from '../checks/errors-and-logs.js';
+import * as liveKeyInTests from '../checks/live-key-in-tests.js';
+import * as knownVulnDependency from '../checks/known-vuln-dependency.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const SPECIALIST = 'kerckhoffs';
+export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+// Each module runs one or more checks: CHECKS when it has several, else CHECK.
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretFallback, secretInUrl, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency];
+const namesOf = (c) => c.CHECKS ?? [c.CHECK];
+
+// What the report names as its subject: the path relative to the working
+// directory, so a report never carries the owner's home directory.
+const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r === '' ? '.' : isAbsolute(r) ? basename(dir) : r; };
+
+// `only` limits the run to the named checks (the fixture test scans each
+// check's pair with that check alone); by default every check runs.
+// The root is resolved with realpath once, so a symlink at or above it is
+// followed; checks then refuse symlinks only below it.
+// A check returns { findings, run, incomplete? }: any incomplete entry makes
+// the report partial, with the entries as its reason. Checks isolate errors
+// per file (lib/isolate.js); an error that still escapes a check stops that
+// check only: the report is partial, naming the check, and the others run.
+// `modules` replaces the list of check modules (for the controls).
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, refuse = null } = {}) {
+  const given = resolve(dir);
+  const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
+  let root;
+  try {
+    root = realpathSync(given);
+    if (!statSync(root).isDirectory()) throw new Error('not a directory');
+  } catch (e) {
+    return report({ ...base, status: 'refused', reason: `${subjectOf(given)} cannot be read as a directory (${e.code ?? e.message})` });
+  }
+  if (refuse) return report({ ...base, status: 'refused', reason: refuse });
+  const scope = readScope(root);
+  if (scope.error) return report({ ...base, status: 'refused', reason: `${scope.error}; what is in scope is unknown, so nothing was scanned` });
+  const findings = [];
+  const incomplete = [];
+  const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
+  enter(root, scope.exclude);
+  try { runChecks(root, { only, modules, findings, incomplete, run, started }); } finally { leave(); }
+  if (live) {
+    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
+    run.live = { target: live.target, requests: live.requests, notes: live.notes };
+    incomplete.push(...live.gaps);
+  }
+  // Checks that share a reader report the same gaps; each is said once.
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
+  return report({ ...base, findings, run });
+}
+
+// A live finding on the same check and endpoint as a static one is that
+// finding, confirmed (finding/1: detection is not part of the fingerprint):
+// it keeps the static fingerprint and location, gains "live" and the
+// requests, and the more severe of the two severities. Others are added.
+const RANK = { info: 0, warning: 1, error: 2 };
+export function mergeLive(findings, live) {
+  for (const lf of live) {
+    const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
+    const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`))) : null;
+    if (!f || lf.severity === 'info') { findings.push(lf); continue; }
+    f.detection = [...new Set([...f.detection, 'live'])];
+    if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
+    f.message = `${f.message} Confirmed live: ${lf.message}`;
+    f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
+  }
+}
+
+// Live mode: the probes, then the static scan they merge into. The target is
+// checked before anything is sent: a URL that is not http(s) on loopback is
+// refused (exit 2). parseTarget's usage errors are the CLI's to report (64).
+export async function scanLive(dir, url, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver } = {}) {
+  const t = parseTarget(url);
+  if (t.usage) throw new Error(t.usage);
+  if (t.refuse) return scan(dir, { started, refuse: t.refuse });
+  try { await resolveLoopback(t.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live ${t.target.hostHeader}: ${e.message}; KERCKHOFFS sends requests only to the owner's app on this machine, and nothing was sent` }); }
+  let root;
+  try { root = realpathSync(resolve(dir)); } catch { return scan(dir, { started }); }
+  const scope = readScope(root);
+  if (scope.error) return scan(dir, { started });
+  const { brief, gaps: briefGaps } = briefFor(root, '.');
+  enter(root, scope.exclude);
+  let live;
+  try {
+    const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver });
+    live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
+  } finally { leave(); }
+  return scan(dir, { started, only, modules, live });
+}
+
+// Each check gets the root and the scan's start time (rules that compare
+// with the time, such as Firebase's test mode, are judged at that moment).
+function runChecks(root, { only, modules, findings, incomplete, run, started }) {
+  for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
+    let r;
+    try { r = c.run(root, { started }); } catch (e) {
+      incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
+      continue;
+    }
+    findings.push(...(only ? r.findings.filter((f) => only.includes(f.check)) : r.findings));
+    run.checks[namesOf(c).join('+')] = r.run;
+    incomplete.push(...(r.incomplete ?? []));
+  }
+}
+
+// The exit code for a report: info findings never fail a run.
+export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
+export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
+
+// The commit of this checkout, from git, and whether tracked files differ
+// from it: 'kerckhoffs 0.3.1 <sha>', with ' (uncommitted changes)' after it
+// when they do, or 'commit unknown' outside a git checkout. Only --version
+// runs git; a scan never starts a process.
+// A copy that is not its own checkout (the Agent Skill, installed into
+// another project's repository) must not name that repository's commit:
+// git is trusted only when its top level is this folder. gh skill install
+// records where a skill came from in SKILL.md's metadata (github-repo, and
+// github-ref: the tag or commit installed), and the line gives that.
+export function versionLine(root = ROOT) {
+  const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  let commit = null;
+  try {
+    if (realpathSync(git('rev-parse', '--show-toplevel')) === realpathSync(root)) {
+      const sha = git('rev-parse', '--verify', 'HEAD');
+      commit = git('status', '--porcelain', '--untracked-files=no') ? `${sha} (uncommitted changes)` : sha;
+    }
+  } catch { /* not a git checkout, or no git */ }
+  if (!commit) {
+    const skill = installedFrom(root);
+    commit = skill ? `${skill.ref} (skill installed from ${skill.repo})` : 'commit unknown';
+  }
+  return `${SPECIALIST} ${version} ${commit}`;
+}
+
+// What gh skill install wrote into SKILL.md's frontmatter: { repo, ref }, or null.
+export function installedFrom(root = ROOT) {
+  let text;
+  try { text = readFileSync(join(root, 'SKILL.md'), 'utf8'); } catch { return null; }
+  const head = text.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? '';
+  const get = (k) => head.match(new RegExp(`^\\s+${k}:\\s*["']?([^"'\\n]+)`, 'm'))?.[1]?.trim();
+  const ref = get('github-ref'), repo = get('github-repo');
+  return ref && repo ? { repo, ref } : null;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === '--version') {
+    console.log(versionLine());
+    process.exit(0);
+  }
+  const outAt = args.indexOf('--out');
+  const out = outAt >= 0 ? args[outAt + 1] : null;
+  const liveAt = args.indexOf('--live');
+  const liveUrl = liveAt >= 0 ? args[liveAt + 1] : null;
+  const values = new Set([outAt, liveAt].filter((i) => i >= 0).map((i) => i + 1));
+  const dir = args.find((a, i) => !a.startsWith('--') && !values.has(i));
+  const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] | --version'); if (why) console.error(why); process.exit(64); };
+  if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live'].includes(a) && !values.has(i))) usage();
+  if (liveAt >= 0 && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const r = liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir);
+  const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
+  write(path, r);
+  for (const f of r.findings) {
+    const loc = f.where.locations?.[0];
+    console.log(`${f.severity.padEnd(7)} ${f.check}  ${loc ? `${loc.file}:${loc.line ?? ''}` : ''}  ${f.message}`);
+  }
+  const info = r.findings.length - failing(r).length;
+  // Conditions that could not be evaluated, counted whatever their
+  // severity: "nothing found" and "nothing found, 3 unchecked" differ.
+  const unverified = r.findings.filter((f) => f.kerckhoffs?.unverified).length;
+  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition KERCKHOFFS can't evaluate` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  process.exit(exitCode(r));
+}

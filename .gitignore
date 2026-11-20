@@ -3,3 +3,4 @@ node_modules/
 .DS_Store
 .itten-private-terms
 .kerckhoffs-private-terms
+/skills/kerckhoffs/dist/
