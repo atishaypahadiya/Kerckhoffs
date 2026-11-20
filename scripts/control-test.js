@@ -382,7 +382,7 @@ for (const signup of [true, false]) {
   const r = scan(d, { only: [OO] });
   ok('object ownership: without the owner comparison, the invoice read by id is reported', fps(r).join() === `${OO}|server.js|GET /api/invoices/:id`, fps(r).join(', '));
   const m = copy(OO, 'no-migrations', { twin: 'clean' });
-  rmSync(join(m, 'db'), { recursive: true });
+  for (const db of ['db', 'next-shop/db']) rmSync(join(m, db), { recursive: true });
   ok('object ownership: with no migrations to show products have no owner, a signed-in product read by id is reported', fps(scan(m, { only: [OO] })).join() === `${OO}|server.js|GET /api/catalogue/:id`, fps(scan(m, { only: [OO] })).join(', '));
 }
 

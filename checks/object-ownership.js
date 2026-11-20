@@ -21,6 +21,7 @@
 // handler that names the caller for another purpose passes. lib/routes.js
 // says which routes are not read.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
@@ -34,6 +35,8 @@ export const CHECK = 'object-ownership';
 const ADMIN = /admin|staff|role/i;
 const ACCESS = /^(?:query|execute|exec|run|all|one|oneOrNone|many|from|eq|match|findById|findByPk|findUnique|findFirst|findOne|findMany|get|getOne|update|updateOne|deleteOne|delete|destroy|remove|select|where|doc)$/;
 const OWNER = /^(?:user_?id|owner_?id|owner|author_?id|author|account_?id|created_?by|customer_?id|member_?id|profile_?id|uid)$/i;
+// Conversions that keep a value what it was: String(req.body.id).
+const CONVERT = ['String', 'Number', 'parseInt', 'BigInt', 'decodeURIComponent'];
 const CALLER_ID = /^(?:id|sub|uid|userId|user_id)$/;
 const CALLER_ROOT = /^(?:user|session|currentUser|caller|viewer|me|claims|auth|account|principal|token)$/;
 
@@ -62,16 +65,19 @@ function requestIds(tokens, from, to, req) {
     const field = chain[2];
     const isId = (f) => f && (/^id$/i.test(f) || /Id$/.test(f) || /_id$/.test(f));
     if (field && isId(field)) {
-      // const x = req.params.id; or used directly.
-      const bound = isPunct(tokens[i - 1], '=') && tokens[i - 2]?.type === 'name' && isName(tokens[i - 3], ['const', 'let', 'var']) ? tokens[i - 2].value : null;
-      const at = bound ? tokens[i - 3] : tokens[i];
+      // const x = req.params.id; const x = String(req.body.xId) (a
+      // conversion is still the request's id); or used directly.
+      const conv = isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], CONVERT) && isPunct(tokens[closing(tokens, i - 1) + 1], ';') ? 2 : 0;
+      const bound = isPunct(tokens[i - 1 - conv], '=') && tokens[i - 2 - conv]?.type === 'name' && isName(tokens[i - 3 - conv], ['const', 'let', 'var']) ? tokens[i - 2 - conv].value : null;
+      const at = bound ? tokens[i - 3 - conv] : tokens[i];
       ids.set(bound ?? `${req}.${src}.${field}`, { line: at.line, column: bound ? at.column : undefined, field, direct: !bound });
     } else if (!field && isPunct(tokens[i - 1], '=') && isPunct(tokens[i - 2], '}')) {
       // const { id, orderId } = req.params;
       let k = i - 2;
       let depth = 0;
       for (; k >= from; k--) { if (isPunct(tokens[k], '}')) depth++; else if (isPunct(tokens[k], '{') && --depth === 0) break; }
-      for (let q = k + 1; q < i - 2; q++) if (tokens[q].type === 'name' && isId(tokens[q].value) && !isPunct(tokens[q + 1], ':')) ids.set(tokens[q].value, { line: tokens[q].line, field: tokens[q].value, direct: false });
+      const decl = isName(tokens[k - 1], ['const', 'let', 'var']) ? tokens[k - 1] : null;
+      for (let q = k + 1; q < i - 2; q++) if (tokens[q].type === 'name' && isId(tokens[q].value) && !isPunct(tokens[q + 1], ':')) ids.set(tokens[q].value, { line: decl?.line ?? tokens[q].line, ...(decl ? { column: decl.column } : {}), field: tokens[q].value, direct: false });
     }
     i = end;
   }
@@ -186,5 +192,6 @@ export function run(root) {
       }));
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-01', strength: 'MUST', cwe: ['CWE-639', 'CWE-566'], asvs: ['v5.0.0-8.2.2'], top10: ['A01:2025'] }, 'whether its routes reach records by an id from the request without checking the owner'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

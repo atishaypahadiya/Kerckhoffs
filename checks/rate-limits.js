@@ -18,6 +18,7 @@
 // mounted elsewhere (app.use('/api', router)) or by the host (a WAF, an
 // edge rule); name it at the route, or the route is reported.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf } from '../lib/routes.js';
 import { projectOf } from '../lib/refs.js';
 import { definitionsIn, usedIn, consumesIn, headersRead, spoofedNames, LIMIT_NAME, SPOOFABLE } from '../lib/limits.js';
@@ -144,5 +145,12 @@ export function run(root) {
       `${r.method} ${r.path} is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }]);
   }
+  const SAYS = {
+    'auth-rate-limit': 'whether its sign-in, sign-up and reset routes are rate-limited',
+    'limiter-unmounted': 'whether its limiters are applied to routes',
+    'limiter-spoofable-key': 'whether its routes key a limit on a header the client sets',
+    'costly-unlimited': 'whether its routes that send email or SMS or call a paid API are limited',
+  };
+  for (const c of CHECKS) findings.push(...notReadFindings(root, c, META[c], SAYS[c]));
   return { findings, run: { limiters: defs.length, notes }, incomplete: gaps };
 }

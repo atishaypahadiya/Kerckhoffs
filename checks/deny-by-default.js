@@ -18,6 +18,7 @@
 // Not seen: lists kept in another module, and routers mounted from other
 // files.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from '../lib/routes.js';
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
@@ -98,5 +99,6 @@ export function run(root) {
       }, file),
     }));
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-04', strength: 'MUST', cwe: ['CWE-862'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025'] }, 'whether its routes need a signed-in caller by default'));
   return { findings, run: { notes }, incomplete: gaps };
 }

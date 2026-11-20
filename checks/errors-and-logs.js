@@ -29,6 +29,7 @@
 // Messages name the token that matched (NODE_ENV=development, next dev),
 // never the whole script or line: other inline assignments may be secrets.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { walk, within } from '../lib/env.js';
@@ -44,7 +45,7 @@ export const META = {
   'debug-mode': { rule: 'ERR-02', cwe: ['CWE-489'], asvs: ['v5.0.0-13.4.2'], top10: ['A02:2025'] },
   'secret-in-log': { rule: 'ERR-03', cwe: ['CWE-532'], asvs: ['v5.0.0-16.2.5'], top10: ['A09:2025'] },
 };
-const CODE = /\.(?:[cm]?js|ts)$/;
+const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
 const outside = (f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p));
 const LEAKY = new Set(['stack', 'message', 'detail', 'sql', 'query', 'hint', 'where', 'sqlMessage', 'cause']);
@@ -76,7 +77,9 @@ export function run(root) {
     const text = decode(readFileSync(join(root, file)));
     if (!/catch|err|console|log|errorhandler/.test(text)) return;
     let tokens;
-    try { tokens = tokenize(text); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    try { tokens = tokenize(text, { jsx: /x$/.test(file) }); } catch (e) {
+      try { tokens = tokenize(text, { jsx: true }); } catch { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
+    }
     errorDetail(file, tokens, push);
     secretInLog(file, tokens, push);
     for (let i = 0; i < tokens.length; i++) {
@@ -88,6 +91,7 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
+  findings.push(...notReadFindings(root, 'error-detail', { ...META['error-detail'], strength: 'SHOULD' }, 'errors its routes send back other than through json(), send(), end() or new Response()'));
   return { findings, run: { notes }, incomplete: gaps };
 }
 

@@ -8,6 +8,7 @@ Changes that affect a baseline (a stored set of fingerprints, or a consumer of f
 
 - **Security-header fingerprints changed.** `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy` and `stack-headers` built their fingerprints from a file and line; they now use the file, the header rule's scope and an ordinal, so they stay put when a file is edited. A baseline recorded with the earlier fingerprints sees those findings as new once, and the old ones as gone.
 - **Fix edits follow ITTEN's shared edit unit.** A new file's text is `content`, not `text`; a create over an existing file is refused; `line` and `column` are 1-based, `column` and `length` count UTF-16 code units, and paths are relative to the project root (docs/CONTRACT.md, Suggested fixes).
+- **More files are read, so more may be found.** The route checks now read TypeScript and JSX (`.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`) and Next.js App Router route handlers and server actions; a project using a framework whose routes are not read gets an info finding per route check (`Routes in <framework> are not read`). A baseline taken before sees these as new.
 
 ### Added
 
@@ -15,6 +16,8 @@ Changes that affect a baseline (a stored set of fingerprints, or a consumer of f
 - `kerckhoffs.config.json` accepts `advisories`.
 - Live mode: `--live <url>` sends non-destructive requests to the owner's app on loopback (127.0.0.1, ::1 or localhost only; anything else refused with exit 2) and reports what it observes with `detection: ["live"]`, merged into the static finding on the same check and endpoint. The brief gains an optional `live` section (sign-in request, two test accounts named by environment variables, example bodies), and findings an optional `kerckhoffs.live` (the requests that show it). New check `served-dotfiles` (live only). docs/CONTRACT.md, Live mode.
 - An unknown option is now bad usage (64).
+- Next.js App Router: route handlers (`app/**/route.{js,ts}`), `middleware.{js,ts}` with its matcher, and server actions (`'use server'`) are read by the route checks; CONTRACT.md lists the frameworks read and not read.
+- `object-ownership` follows an id through `String()`, `Number()` and the like, and locates a destructured id at its declaration.
 - Checks for every unblocked row in fixtures/PLAN.md: authorisation (k06–k09, k41, k42), secrets (k12, k13, k43, k44), input (k15–k17, k45), SSRF (k18), CSRF (k19), security headers (k20–k26), cookies (k27), rate limits (k28–k30, k46), injection (k31–k35), dependencies (k36, k37, k48, k49), CORS (k38), errors and logs (k39, k40, k47). The full list of check names is in docs/CONTRACT.md.
 
 ## 0.2.0 (2026-11-19)

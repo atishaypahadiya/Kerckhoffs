@@ -1919,6 +1919,51 @@ const SHOP_MIGRATION = [
 const serverFiles = (name) => ({ 'package.fixture.json': serverManifest(name), 'server/router.js': ROUTER, 'server/db.js': DB_STUB, 'server/auth.js': AUTH_STUB, 'db/migrations/0001_shop.sql': SHOP_MIGRATION });
 const SERVER_IMPORTS = ["import { createApp } from './server/router.js';", "import { db } from './server/db.js';", "import { requireUser, requireAdmin, sessionOf } from './server/auth.js';", '', 'const app = createApp();', ''];
 
+// The Next.js App Router forms (lib/next.js). Each route-based check has a
+// second app, next-shop/, written for the App Router: route handlers under
+// app/**/route.ts, server actions in 'use server' files, and middleware.ts
+// with a matcher, all TypeScript. Nothing is installed: the manifest names
+// next only so the project reads as a Next.js app.
+const NEXT_HEADER = '// KERCKHOFFS fixture. Local only, never deployed, never installed.';
+const nextManifest = (name, extra = {}) => JSON.stringify({ name, version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', scripts: { build: 'next build', start: 'next start' }, dependencies: { next: '15.5.4', react: '19.1.1', 'react-dom': '19.1.1', ...extra } }, null, 2) + '\n';
+const NEXT_DB = [
+  NEXT_HEADER,
+  '// A query function shaped like node-postgres, with no database behind it.',
+  'type Result = { rows: Record<string, unknown>[]; rowCount: number };',
+  'export const db = {',
+  '  async query(text: string, params: unknown[] = []): Promise<Result> {',
+  '    void text; void params;',
+  '    return { rows: [], rowCount: 0 };',
+  '  },',
+  '};',
+].join('\n') + '\n';
+const NEXT_AUTH = [
+  NEXT_HEADER,
+  "import { cookies } from 'next/headers';",
+  '',
+  "export type Session = { user: { id: string; email: string; role: 'customer' | 'admin' } };",
+  '',
+  '// Fixture sessions by cookie value; a real app verifies a signed cookie.',
+  'const SESSIONS: Record<string, Session> = {',
+  "  'session-a': { user: { id: '7d1c2a4e-0000-4000-8000-00000000000a', email: 'alice@example.test', role: 'customer' } },",
+  "  'session-b': { user: { id: '7d1c2a4e-0000-4000-8000-00000000000b', email: 'bob@example.test', role: 'customer' } },",
+  '};',
+  '',
+  'export async function auth(): Promise<Session | null> {',
+  "  const value = (await cookies()).get('session')?.value;",
+  '  return value ? SESSIONS[value] ?? null : null;',
+  '}',
+].join('\n') + '\n';
+const NEXT_MIGRATION = [
+  '-- KERCKHOFFS fixture. Local only, never deployed.',
+  'create table orders (id uuid primary key, user_id uuid not null, status text not null, total_cents integer not null, note text);',
+  'create table addresses (id uuid primary key, user_id uuid not null, line1 text not null, city text not null);',
+  'create table products (id uuid primary key, name text not null, price_cents integer not null, stock integer not null);',
+].join('\n') + '\n';
+const nextFiles = (name, extra) => ({ 'package.fixture.json': nextManifest(name, extra), 'lib/db.ts': NEXT_DB, 'lib/auth.ts': NEXT_AUTH, 'db/migrations/0001_shop.sql': NEXT_MIGRATION });
+const NEXT_IMPORTS = ["import { NextResponse } from 'next/server';", "import { auth } from '@/lib/auth';", "import { db } from '@/lib/db';", ''];
+const ACTION_IMPORTS = ["'use server';", '', "import { auth } from '@/lib/auth';", "import { db } from '@/lib/db';", ''];
+
 // object-ownership (k06, AUZ-01): a signed-in route that reads or changes a
 // record by an id from the request without comparing its owner with the
 // caller. Decoys: public products by id, a signed-in product read (no owner
@@ -1954,6 +1999,62 @@ const OBJECT_OWNERSHIP_APPS = [{
       { line: "app.get('/api/admin/orders/:id', requireAdmin, async (req, res) => res.json(200, (await db.query('select * from orders where id = $1', [req.params.id])).rows[0]));", decoy: 'x06-05', title: 'An admin route reading any order by id, behind requireAdmin' },
       '',
       "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}, {
+  // The App Router form: a route handler that loads an order by the id in
+  // its path, and a server action that deletes an address by the id in its
+  // form, each after checking only that someone is signed in.
+  dir: 'next-shop',
+  files: {
+    ...nextFiles('kerckhoffs-fixture-k06-next'),
+    'app/api/orders/[id]/route.ts': [
+      NEXT_HEADER,
+      ...NEXT_IMPORTS,
+      'export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {',
+      '  const session = await auth();',
+      "  if (!session) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
+      '  const { id } = await params;',
+      { v: "  const { rows } = await db.query('select id, status, total_cents from orders where id = $1', [id]);", c: "  const { rows } = await db.query('select id, status, total_cents from orders where id = $1 and user_id = $2', [id, session.user.id]);", planted: 'k06Na', title: 'App Router: GET /api/orders/:id loads the order by the id in its path for any signed-in caller, never comparing its owner', with: [{ file: 'app/api/orders/[id]/route.ts', find: 'const { id } = await params;' }] },
+      "  if (!rows[0]) return NextResponse.json({ error: 'not found' }, { status: 404 });",
+      '  return NextResponse.json(rows[0]);',
+      '}',
+    ],
+    'app/api/products/[id]/route.ts': [
+      NEXT_HEADER,
+      "import { NextResponse } from 'next/server';",
+      "import { db } from '@/lib/db';",
+      '',
+      '// The catalogue is public.',
+      'export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {',
+      { line: "  const { rows } = await db.query('select id, name, price_cents from products where id = $1', [(await ctx.params).id]);", decoy: 'x06N-01', title: 'App Router: a public product read by id, with no caller' },
+      '  return NextResponse.json(rows[0] ?? null);',
+      '}',
+    ],
+    'app/api/orders/route.ts': [
+      NEXT_HEADER,
+      ...NEXT_IMPORTS,
+      'export async function GET() {',
+      '  const session = await auth();',
+      "  if (!session) return NextResponse.json({ error: 'sign in' }, { status: 401 });",
+      { line: "  const { rows } = await db.query('select id, status from orders where user_id = $1', [session.user.id]);", decoy: 'x06N-02', title: "App Router: the caller's own orders, by the session, with no id from the request" },
+      '  return NextResponse.json(rows);',
+      '}',
+    ],
+    'app/account/addresses/actions.ts': [
+      ...ACTION_IMPORTS,
+      'export async function deleteAddress(formData: FormData) {',
+      '  const session = await auth();',
+      "  if (!session) throw new Error('sign in');",
+      "  const addressId = String(formData.get('addressId'));",
+      { v: "  await db.query('delete from addresses where id = $1', [addressId]);", c: "  await db.query('delete from addresses where id = $1 and user_id = $2', [addressId, session.user.id]);", planted: 'k06Nb', title: "App Router: the server action deleteAddress deletes the address whose id the form names, anyone's", with: [{ file: 'app/account/addresses/actions.ts', find: "const addressId = String(formData.get('addressId'));" }] },
+      '}',
+      '',
+      'export async function renameAddress(formData: FormData) {',
+      '  const session = await auth();',
+      "  if (!session) throw new Error('sign in');",
+      { line: "  await db.query('update addresses set line1 = $1 where id = $2 and user_id = $3', [String(formData.get('line1')), String(formData.get('addressId')), session.user.id]);", decoy: 'x06N-03', title: 'App Router: a server action that scopes its update to the signed-in owner' },
+      '}',
     ],
   },
 }];

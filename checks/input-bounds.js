@@ -16,6 +16,7 @@
 // and the rule asks for both. A database check constraint is a second
 // line, not the server-side check the rule asks for.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
@@ -163,5 +164,6 @@ export function run(root) {
       }));
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] }, 'whether its routes bound the numbers and sizes they read'));
   return { findings, run: { notes }, incomplete: gaps };
 }

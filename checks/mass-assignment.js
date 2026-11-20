@@ -15,6 +15,7 @@
 // A body passed through a schema first is what the schema allows, and not
 // reported (lib/body.js).
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
@@ -125,5 +126,6 @@ export function run(root) {
         `${file}:${w.line} passes a whole form to ${w.call}, so whoever submits it chooses the columns. Insert only the fields the form is for, and enforce the rest on the server or in row-level security (WITH CHECK).`);
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] }, 'whether its routes write the request body whole'));
   return { findings, run: { notes }, incomplete: gaps };
 }

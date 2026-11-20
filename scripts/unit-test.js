@@ -32,6 +32,8 @@ import { createServer } from 'node:http';
 import { parseTarget, resolveLoopback, client, timingLock, parseSetCookie } from '../lib/live.js';
 import { unsafeScripts } from '../checks/live.js';
 import { scanLive } from '../bin/kerckhoffs.js';
+import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
+import { unreadFrameworks } from '../lib/route-frameworks.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -404,11 +406,12 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
     const dir = join(UNIT, 'jsx');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'page.js'), "export const Page = () => <p>Don't</p>;\n");
+    writeFileSync(join(dir, 'broken.js'), "export const Page = () => <p>{'unclosed}</p>;\n");
     writeFileSync(join(dir, 'server.js'), "app.get('/x', requireUser, async (req, res) => { res.end(`unclosed); });\n");
     const notes = [];
     let threw = null;
     try { readJs(dir, 'server.js', notes); } catch (e) { threw = e; }
-    ok('routes: a client file the tokenizer cannot read is noted and skipped; a server file stays unread', readJs(dir, 'page.js', notes) === null && notes.length === 1 && threw !== null, notes.join('; '));
+    ok('routes: JSX in a .js file is read; a client file the tokenizer cannot read is noted and skipped; a server file stays unread', readJs(dir, 'page.js', notes)?.tokens.some((t) => t.value === 'Page') && readJs(dir, 'broken.js', notes) === null && notes.length === 1 && threw !== null, notes.join('; '));
   }
   const last = tokenize('const user = await requireUser(req); db.write();');
   ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
@@ -573,6 +576,78 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   let outside = null;
   try { at('e.js', 'ab\n', [{ file: 'e.js', line: 1, column: 5, length: 1, replace: 'x' }]); } catch (e) { outside = e.message; }
   ok('edits: a column past its line is refused', /outside the file/.test(outside ?? ''), outside);
+}
+
+// Next.js App Router (lib/next.js).
+{
+  const paths = [
+    ['app/api/orders/[id]/route.ts', '/api/orders/:id', ''],
+    ['app/(shop)/api/cart/route.js', '/api/cart', ''],
+    ['app/@modal/(.)photo/[id]/route.ts', '/photo/:id', ''],
+    ['app/docs/[...slug]/route.ts', '/docs/:slug*', ''],
+    ['app/files/[[...path]]/route.mts', '/files/:path*', ''],
+    ['src/app/route.ts', '/', ''],
+    ['web/src/app/api/x/route.ts', '/api/x', 'web'],
+    ['app/_lib/route.ts', null, null],
+    ['app/api/page.tsx', null, null],
+    ['app/api/route.d.ts', null, null],
+  ];
+  const got = paths.map(([f]) => routeFileOf(f));
+  ok('next: route files map to route templates ((group), @slot and (.) leave no segment; [id], [...x], [[...x]]; _private and non-route files are not routes)', paths.every(([, path, project], i) => (path === null ? got[i] === null : got[i]?.path === path && got[i]?.project === project)), JSON.stringify(got));
+
+  const text = [
+    "import { NextResponse } from 'next/server';",
+    'export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<Response> {',
+    '  const { id } = await params;',
+    "  const expand = request.nextUrl.searchParams.get('expand');",
+    '  return NextResponse.json({ id, expand });',
+    '}',
+    'export const DELETE = async (req: Request, ctx: { params: Promise<{ id: string }> }) => {',
+    '  const body = await req.json();',
+    '  return Response.json([(await ctx.params).id, body]);',
+    '};',
+    'function helper() {}',
+  ].join('\n');
+  const n = readNext('app/api/orders/[id]/route.ts', tokenize(text));
+  const body = (r) => n.tokens.slice(r.handler.from, r.handler.to + 1).map((t) => t.value).join(' ');
+  ok('next: exported GET and const DELETE are routes, with TypeScript annotations', n.routes.map((r) => `${r.method} ${r.path} ${r.line}`).join(',') === 'GET /api/orders/:id 2,DELETE /api/orders/:id 7', n.routes.map((r) => `${r.method} ${r.path} ${r.line}`).join(','));
+  ok('next: await params, nextUrl.searchParams.get, await req.json() and (await ctx.params) become req.params, req.query.x and req.body', /= request \. params ;/.test(body(n.routes[0])) && /request \. query \. expand/.test(body(n.routes[0])) && /= req \. body ;/.test(body(n.routes[1])) && /req \. params \. id/.test(body(n.routes[1])), `${body(n.routes[0])} | ${body(n.routes[1])}`);
+  const p = n.tokens.find((t, i) => t.value === 'params' && n.tokens[i - 2]?.value === 'request');
+  ok('next: a rewritten token keeps the place of the token it stands for', p?.line === 3 && text.split('\n')[2].slice(p.column - 1).startsWith('params'), JSON.stringify({ line: p?.line, column: p?.column }));
+
+  const actions = [
+    "'use server';",
+    'export async function createOrder(prev: State, formData: FormData) {',
+    "  await db.insert({ qty: formData.get('quantity'), ...Object.fromEntries(formData) });",
+    '}',
+    'export async function rename({ id, name }: { id: string; name: string }) { await db.update(id, name); }',
+    'export function notAnAction() {}',
+  ].join('\n');
+  const a = readNext('app/actions.ts', tokenize(actions));
+  ok('next: a use server file\'s exported async functions are POST server actions; formData.get, Object.fromEntries(formData) and a destructured argument read req.body', a.routes.map((r) => r.path).join(',') === 'server action createOrder (app/actions.ts),server action rename (app/actions.ts)' && a.routes.every((r) => r.method === 'POST') && /req \. body \. quantity .* \.\.\. req \. body/.test(a.tokens.slice(a.routes[0].handler.from, a.routes[0].handler.to + 1).map((t) => t.value).join(' ')) && /^const \{ id , name \} = req \. body ;/.test(a.tokens.slice(a.routes[1].handler.from, a.routes[1].handler.to + 1).map((t) => t.value).join(' ')), a.routes.map((r) => a.tokens.slice(r.handler.from, r.handler.to + 1).map((t) => t.value).join(' ')).join(' | '));
+  const page = "export default function Page() {\n  async function add(formData: FormData) {\n    'use server';\n    await db.insert(formData.get('sku'));\n  }\n  return <form action={add}><input name=\"sku\" /></form>;\n}\n";
+  const ip = readNext('app/cart/page.tsx', tokenize(page, { jsx: true }));
+  ok('next: an inline use server function in a .tsx page is a server action, its body after the directive', ip.routes.length === 1 && ip.routes[0].path === 'server action add (app/cart/page.tsx)' && ip.tokens[ip.routes[0].handler.from].value === 'await', JSON.stringify(ip.routes.map((r) => r.path)));
+  ok('next: a file that is neither a route file nor uses server is not Next.js', readNext('lib/db.ts', tokenize('export async function GET() {}')) === null);
+
+  const m = (pat, path) => matcherRegex(pat).test(path);
+  ok('next: matchers: :path* matches the prefix and below; a negative lookahead excludes; a plain :id is one segment', m('/api/:path*', '/api') && m('/api/:path*', '/api/a/b') && !m('/api/:path*', '/apix') && m('/((?!_next/static|favicon.ico).*)', '/api/x') && !m('/((?!_next/static|favicon.ico).*)', '/_next/static/a.js') && m('/dashboard/:id', '/dashboard/x') && !m('/dashboard/:id', '/dashboard/x/y'));
+  const auth = readMiddleware('middleware.ts', "export function middleware(request) {\n  if (!request.cookies.get('session')) return NextResponse.redirect(new URL('/login', request.url));\n}\nexport const config = { matcher: ['/api/orders/:path*', { source: '/account/:path*' }] };\n");
+  const headersOnly = readMiddleware('middleware.ts', "export function middleware(request) {\n  const res = NextResponse.next();\n  res.headers.set('x-frame-options', 'DENY');\n  return res;\n}\n");
+  const dynamic = readMiddleware('middleware.ts', "export function middleware(request) { if (!request.cookies.get('s')) return NextResponse.redirect('/login'); }\nexport const config = { matcher: PATHS };\n");
+  ok('next: middleware that reads a session and redirects without one authenticates the routes its matcher covers, and only those', auth.auth && covers(auth, '/api/orders/:id') && covers(auth, '/account') && !covers(auth, '/api/products/:id'), JSON.stringify(auth));
+  ok('next: middleware that only sets headers authenticates nothing; no matcher means every path', !headersOnly.auth && headersOnly.matchers === null && covers(headersOnly, '/anything'));
+  ok('next: a matcher that is not a literal is noted and matches no route', !covers(dynamic, '/api/x') && /not a literal/.test(dynamic.note ?? ''), dynamic.note);
+
+  const dir = join(UNIT, 'frameworks-routes');
+  const proj = (name, deps, dirs = []) => { mkdirSync(join(dir, name), { recursive: true }); writeFileSync(join(dir, name, 'package.json'), JSON.stringify({ name, dependencies: deps }, null, 2)); for (const d of dirs) mkdirSync(join(dir, name, d), { recursive: true }); };
+  proj('api', { fastify: '^5.0.0' });
+  proj('pages', { next: '15.0.0' }, ['pages/api']);
+  proj('app', { next: '15.0.0' }, ['app/api']);
+  proj('kit', { '@sveltejs/kit': '^2.0.0' });
+  proj('kit-routes', { '@sveltejs/kit': '^2.0.0' }, ['src/routes']);
+  const u = unreadFrameworks(dir).map((x) => `${x.project}:${x.id}:${x.line}`).sort().join(',');
+  ok('frameworks: Fastify, the Pages Router (with pages/api) and SvelteKit (with src/routes) are named as not read; the App Router and a SvelteKit project with no routes are not', u === 'api:fastify:4,kit-routes:sveltekit:4,pages:next-pages:4', u);
 }
 
 rmSync(UNIT, { recursive: true, force: true });

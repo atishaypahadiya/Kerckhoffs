@@ -20,6 +20,7 @@
 // agent, ssrf-req-filter) set up elsewhere: name it in the handler, or
 // the route is reported.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
@@ -163,5 +164,6 @@ export function run(root) {
       }));
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INJ-06', strength: 'MUST', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] }, 'whether its routes fetch a URL the request names'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

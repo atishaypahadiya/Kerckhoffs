@@ -16,6 +16,7 @@
 // middleware whose name says nothing of auth, and a write in a helper the
 // handler calls.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddleware } from '../lib/routes.js';
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
@@ -95,5 +96,6 @@ export function run(root) {
       }));
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'] }, 'which of its routes change data with no sign-in'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

@@ -17,6 +17,7 @@
 // Not seen: a flag in a cookie or a state store, and calls whose path is
 // built elsewhere.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
@@ -144,5 +145,6 @@ export function run(root) {
       }
     }
   }
+  findings.push(...notReadFindings(root, CHECK, { rule: 'AUZ-03', strength: 'MUST', cwe: ['CWE-602'], asvs: ['v5.0.0-8.3.1'], top10: ['A06:2025'] }, 'whether the routes client code calls check the caller on the server'));
   return { findings, run: { clients: clients.length, notes }, incomplete: gaps };
 }

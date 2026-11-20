@@ -19,6 +19,7 @@
 //     protect: a link or an image tag sends it. One finding per route.
 // SameSite cookies are a second layer, not the control (HDR-13).
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt } from '../lib/routes.js';
@@ -101,5 +102,6 @@ export function run(root) {
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
     }));
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'HDR-13', strength: 'MUST', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] }, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes }, incomplete: gaps };
 }

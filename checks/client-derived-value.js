@@ -15,6 +15,7 @@
 // Not followed: a value passed through a helper or another variable
 // before the write.
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.js';
 import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
@@ -111,5 +112,6 @@ export function run(root) {
       }));
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-03', strength: 'MUST', cwe: ['CWE-602', 'CWE-639'], asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'], top10: ['A06:2025', 'A01:2025'] }, 'whether its routes trust a price, total or owner the client sends'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }

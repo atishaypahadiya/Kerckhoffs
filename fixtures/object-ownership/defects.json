@@ -34,6 +34,40 @@
           "line": 16
         }
       ]
+    },
+    {
+      "id": "k06Na",
+      "check": "object-ownership",
+      "title": "App Router: GET /api/orders/:id loads the order by the id in its path for any signed-in caller, never comparing its owner",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/api/orders/[id]/route.ts",
+          "line": 9,
+          "column": 3
+        },
+        {
+          "file": "next-shop/app/api/orders/[id]/route.ts",
+          "line": 10
+        }
+      ]
+    },
+    {
+      "id": "k06Nb",
+      "check": "object-ownership",
+      "title": "App Router: the server action deleteAddress deletes the address whose id the form names, anyone's",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/account/addresses/actions.ts",
+          "line": 9,
+          "column": 3
+        },
+        {
+          "file": "next-shop/app/account/addresses/actions.ts",
+          "line": 10
+        }
+      ]
     }
   ],
   "decoys": [
@@ -75,6 +109,30 @@
       "where": {
         "file": "server.js",
         "line": 28
+      }
+    },
+    {
+      "id": "x06N-01",
+      "title": "App Router: a public product read by id, with no caller",
+      "where": {
+        "file": "next-shop/app/api/products/[id]/route.ts",
+        "line": 7
+      }
+    },
+    {
+      "id": "x06N-02",
+      "title": "App Router: the caller's own orders, by the session, with no id from the request",
+      "where": {
+        "file": "next-shop/app/api/orders/route.ts",
+        "line": 9
+      }
+    },
+    {
+      "id": "x06N-03",
+      "title": "App Router: a server action that scopes its update to the signed-in owner",
+      "where": {
+        "file": "next-shop/app/account/addresses/actions.ts",
+        "line": 16
       }
     }
   ]

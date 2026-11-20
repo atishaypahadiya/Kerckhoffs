@@ -27,10 +27,24 @@ node bin/kerckhoffs.js --version
   - `firebase.json` and the rules files it deploys;
   - `.env` files at a project's root beside its `package.json`;
   - `package.json` and Vite config, to tell which environment-variable prefixes a framework exposes;
-  - source code, for reads of those variables;
+  - source code, for reads of those variables, and for routes (below);
   - built output (`dist/`, `build/`, `.next/` and the like) and its source maps.
   - Symlinks below `<dir>` are never followed.
 - **Not run.** No code in `<dir>` is executed, imported or built.
+
+### Routes: frameworks read and not read
+
+The route checks (`object-ownership`, `unauthenticated-write`, `deny-by-default`, `client-only-auth`, `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`, `ssrf`, `csrf`, `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited` and `error-detail`) read JavaScript and TypeScript: `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` (not `.d.ts`), with JSX in `.jsx` and `.tsx`, and in a `.js` file that does not read without it.
+
+| Framework | Read | What is read |
+| --- | --- | --- |
+| Express, and routers registered the same way | yes | `app.METHOD(path, ...middleware, handler)`, `app.use(path?, ...middleware)` in the same file, handlers inline or declared in the file. |
+| Next.js App Router | yes | Route handlers: `app/**/route.{js,ts}` (also under `src/`) exporting `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` or `OPTIONS`; the path comes from the folders (`(group)` and `@slot` leave no segment, `[id]` is `:id`, `[...x]` and `[[...x]]` are `:x*`, `_private` folders hold no routes). `middleware.{js,ts}` (or `proxy.{js,ts}`) beside `app/` or in `src/`, with a literal `config.matcher`: it authenticates the route handlers it matches when it reads a session, token or cookie and refuses without one (a redirect, 401 or 403), or wraps next-auth's `withAuth` or calls Clerk's `protect()`. Server actions: the exported async functions of a `'use server'` file, and functions whose body starts with `'use server'`; each is a POST anyone can send, named `server action NAME (FILE)`, and middleware never counts for it. In a handler, `params`, `request.json()`, `request.formData()` and `searchParams.get()` are read as the route's params, body and query; in an action, its form or argument is the body. |
+| Next.js Pages Router (`pages/api`) | no | |
+| Fastify, Koa, Hono, NestJS, hapi, Elysia, tRPC | no | |
+| SvelteKit (`src/routes`), Remix and React Router framework mode (`app/routes`), Nuxt (`server/`), Astro (`src/pages`) | no | |
+
+A project (a directory with a `package.json`) that uses a framework that is not read gets, from each route check, an info finding: `Routes in <framework> are not read`, at the dependency's line in `package.json`. It never fails a run, and it says that nothing was judged there, not that it is safe. For the frameworks whose routes are files (SvelteKit, Remix, React Router, Nuxt, Astro, the Pages Router), only a project that has that folder gets it. Within a framework that is read, what is not read is listed in `lib/routes.js` and `lib/next.js` (a handler re-exported from another file, or made by a wrapper call, is not followed).
 
 ## Output
 

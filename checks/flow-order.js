@@ -16,6 +16,7 @@
 // Not read: a confirmation in a helper the handler calls, and flows other
 // than payment (sign-up and approval steps).
 
+import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf, guardAt } from '../lib/routes.js';
 import { closing, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
@@ -101,5 +102,6 @@ export function run(root) {
       }));
     }
   });
+  findings.push(...notReadFindings(root, CHECK, { rule: 'INP-04', strength: 'MUST', cwe: ['CWE-841'], asvs: ['v5.0.0-2.3.1'], top10: ['A06:2025'] }, 'whether its routes mark an order paid without the payment provider saying so'));
   return { findings, run: { judged, notes }, incomplete: gaps };
 }
