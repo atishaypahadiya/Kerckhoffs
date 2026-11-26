@@ -57,7 +57,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 - `status`:
   - `complete`: every check read everything in scope.
   - `partial`: something could not be read. `reason` names each file and why. Findings may still be present.
-  - A file's encoding never makes a report partial. UTF-16 files are decoded as UTF-16; other text that is not UTF-8 (Latin-1, stray bytes) is read as UTF-8 with U+FFFD in place of the bytes that are not, so its code, keys, lines and columns are still right; a binary file under a text name (not UTF-8, with a NUL byte in its first 8000 bytes) is skipped, and `kerckhoffs.scope.notes` names it and says why.
+  - A file's encoding never makes a report partial. UTF-16 files are decoded as UTF-16; other text that is not UTF-8 (Latin-1, stray bytes) is read as UTF-8 with U+FFFD in place of the bytes that are not, so its code, keys, lines and columns are still right; a binary file under a text name (not UTF-8, with more than one byte in twenty a control character) is skipped, and `kerckhoffs.scope.notes` names it and says why.
   - `refused`: nothing was judged (`<dir>` is not a readable directory, or the config is unreadable). `findings` is empty.
 - `kerckhoffs`: the run's own data, not part of the shared contract. It holds the scope (config, excluded paths) and, per check, what was read and its notes. Notes are things that are not findings, such as a test-mode rule whose date has passed, or a policy that reads `auth.users` and so fails closed.
 
