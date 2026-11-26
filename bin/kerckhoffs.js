@@ -104,8 +104,10 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   enter(root, scope.exclude);
   takeSkipped();
   try { runChecks(root, { only, modules, findings, incomplete, run, started }); } finally { leave(); }
-  // Binary files under a text name: skipped and said, not a gap.
-  run.scope.notes = [...run.scope.notes, ...takeSkipped()];
+  // Binary files met while sweeping the tree: skipped and said, not a gap.
+  // One a targeted reader also met is a gap, said there and not here.
+  const skipped = takeSkipped().filter((n) => !incomplete.some((g) => g.startsWith(`${n.slice(0, n.indexOf(': skipped, '))}: not read`)));
+  if (skipped.length) { run.scope.notes = [...run.scope.notes, ...skipped]; run.scope.skipped = skipped.length; }
   if (live) {
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
     run.live = { target: live.target, requests: live.requests, notes: live.notes };
@@ -214,6 +216,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // Conditions that could not be evaluated, counted whatever their
   // severity: "nothing found" and "nothing found, 3 unchecked" differ.
   const unverified = r.findings.filter((f) => f.kerckhoffs?.unverified).length;
-  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition KERCKHOFFS can't evaluate` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  const skipped = r.kerckhoffs?.scope?.skipped ?? 0;
+  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition KERCKHOFFS can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
   process.exit(exitCode(r));
 }

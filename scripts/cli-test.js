@@ -11,7 +11,7 @@
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync, cpSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
@@ -72,6 +72,23 @@ for (const d of [clean, partial]) {
   const at = join(OUT, 'out-before.json');
   const r = cli('--out', at, vulnerable);
   ok('--out <file> <dir>: the flag may come first', r.status === 1 && json(at)?.findings.length > 0, `exit ${r.status}`);
+}
+{
+  // Binary files a sweep met are skipped: the run is complete, and the
+  // summary counts them.
+  const d = join(OUT, 'cli-skipped');
+  cpSync(clean, d, { recursive: true });
+  const blob = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]), Buffer.from(Array.from({ length: 600 }, (_, i) => (i * 131 + 7) % 256))]);
+  writeFileSync(join(d, 'blob.js'), blob);
+  writeFileSync(join(d, 'notes.md'), blob);
+  const at = join(OUT, 'skipped.json');
+  const r = cli(d, '--out', at);
+  const rep = json(at);
+  ok('<dir>: binary files under text names are skipped, the run is complete and exits 0, and the summary counts them', r.status === 0 && rep?.status === 'complete' && rep.kerckhoffs.scope.skipped === 2 && /^complete: 0 finding\(s\); 2 binary file\(s\) skipped, named in the report\. Report: /.test(r.stdout.trim().split('\n').at(-1)), `exit ${r.status}, ${r.stdout.trim().split('\n').at(-1)}`);
+  // The same bytes in an .env file: a check exists to read it, so a gap.
+  writeFileSync(join(d, '.env.local'), blob);
+  const p = cli(d, '--out', at);
+  ok('<dir>: a binary .env file is a gap: partial, exit 3, the file named', p.status === 3 && json(at)?.status === 'partial' && json(at).reason.includes('.env.local: not read, a binary file'), `exit ${p.status}, ${json(at)?.reason}`);
 }
 {
   const at = join(OUT, 'partial.json');

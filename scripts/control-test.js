@@ -1260,14 +1260,25 @@ const P = 'secret-public-prefix';
     const [a, b, c] = Object.values(dirs).map((dir) => scan(dir));
     ok('encoding: a server file in UTF-16 or Latin-1 gives the findings of the same file in UTF-8', a.findings.length > 0 && b.status === 'complete' && c.status === 'complete' && eq(fps(a), fps(b)) && eq(fps(a), fps(c)) && eq(a.findings.map((x) => x.where), b.findings.map((x) => x.where)) && eq(a.findings.map((x) => x.where), c.findings.map((x) => x.where)), `${a.findings.length}, ${b.findings.length}, ${c.findings.length} findings; ${b.status}, ${c.status}`);
   }
-  // Binary under a text name: skipped and noted, for each reader.
-  for (const [check, file] of [[P, '.env.local'], [R, `${MIG}/20260199000000_binary.sql`], [P, 'frameworks/next/src/blob.js']]) {
+  // Binary under a text name. A kind a check exists to read (.env files,
+  // migrations, Firebase rules, manifests) is a gap: the run is partial and
+  // names the file and the reason, with no note. A file a sweep of the tree
+  // met is skipped with a note and a count, and the run is as it was.
+  const skippedNotes = (r, file) => notesOf(r).filter((x) => x.startsWith(`${file}: skipped, a binary file`));
+  for (const [check, file] of [[P, '.env.local'], [P, 'frameworks/astro/.env.production'], [R, `${MIG}/20260199000000_binary.sql`], [P, 'frameworks/next/package.json'], [FO, 'apps/prototype/firestore.rules']]) {
     const d = copy(check, `enc-binary-${file.replace(/\W+/g, '-')}`);
     writeFileSync(join(d, file), BINARY);
     const r = scan(d);
+    const named = (r.reason ?? '').split('; ').filter((x) => x.replace(/^not everything could be read: /, '').startsWith(`${file}: not read, a binary file`));
+    ok(`encoding: a binary ${file} is a gap: the run is partial and names it`, r.status === 'partial' && named.length === 1 && skippedNotes(r, file).length === 0 && !r.reason.includes(ROOT), `${r.status}: ${r.reason ?? ''}`.slice(0, 300));
+  }
+  for (const [check, file] of [[P, 'frameworks/next/src/blob.js'], [P, 'docs/notes.md'], [R, 'public/index.html']]) {
+    const d = copy(check, `enc-binary-${file.replace(/\W+/g, '-')}`);
+    mkdirSync(dirname(join(d, file)), { recursive: true });
+    writeFileSync(join(d, file), BINARY);
+    const r = scan(d);
     const base = scan(copy(check, 'enc-binary-base'));
-    const note = notesOf(r).filter((x) => x.startsWith(`${file}: skipped, a binary file`));
-    ok(`encoding: a binary ${file} is skipped with a note, and is no gap`, r.status === base.status && r.reason === base.reason && note.length === 1 && eq(fps(r), fps(base)), `${r.status}: ${r.reason ?? ''}; notes ${JSON.stringify(notesOf(r))}`.slice(0, 300));
+    ok(`encoding: a binary ${file} is skipped with a note and counted, and is no gap`, r.status === base.status && r.reason === base.reason && skippedNotes(r, file).length === 1 && r.kerckhoffs.scope.skipped === 1 && base.kerckhoffs.scope.skipped === undefined && eq(fps(r), fps(base)), `${r.status}: ${r.reason ?? ''}; notes ${JSON.stringify(notesOf(r))}`.slice(0, 300));
   }
 }
 

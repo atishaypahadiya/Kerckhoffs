@@ -57,7 +57,8 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 - `status`:
   - `complete`: every check read everything in scope.
   - `partial`: something could not be read. `reason` names each file and why. Findings may still be present.
-  - A file's encoding never makes a report partial. UTF-16 files are decoded as UTF-16; other text that is not UTF-8 (Latin-1, stray bytes) is read as UTF-8 with U+FFFD in place of the bytes that are not, so its code, keys, lines and columns are still right; a binary file under a text name (not UTF-8, with more than one byte in twenty a control character) is skipped, and `kerckhoffs.scope.notes` names it and says why.
+  - `complete` means every file a check depends on in particular was read. A file's encoding alone never makes a report partial: UTF-16 files are decoded as UTF-16, and other text that is not UTF-8 (Latin-1, stray bytes) is read as UTF-8 with U+FFFD in place of the bytes that are not, so its code, keys, lines and columns are still right. A binary file under a text name (not UTF-8, with more than one byte in twenty a control character) depends on its kind. A kind a check exists to read (an `.env` file, a migration, a Firebase rules file, a `package.json` or a lockfile) is unread: the report is partial and names it. Any other file the checks sweep (source, markup, documents) is skipped: the report stays complete, `kerckhoffs.scope.notes` names each one and says why, `kerckhoffs.scope.skipped` counts them, and so does the summary line.
+  - Known limit: a file is taken as UTF-16 when at least nine of its byte pairs in ten fit (every pair, when the bytes are also valid UTF-8). Up to a tenth of an accepted file can therefore be bytes in another encoding, which are read as the wrong characters and not scanned as what they are.
   - `refused`: nothing was judged (`<dir>` is not a readable directory, or the config is unreadable). `findings` is empty.
 - `kerckhoffs`: the run's own data, not part of the shared contract. It holds the scope (config, excluded paths) and, per check, what was read and its notes. Notes are things that are not findings, such as a test-mode rule whose date has passed, or a policy that reads `auth.users` and so fails closed.
 
@@ -73,7 +74,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 - `measured`: always `[]`.
 - **No secret values.** A finding never contains a secret's value: a key is described by issuer, kind, prefix and length only, and a finding holding any value the check read is refused when it is built.
 
-**Standard output:** one line per finding (severity, check, `file:line`, message), then a summary line with the status, the count and the report's path. Standard error carries only the usage line.
+**Standard output:** one line per finding (severity, check, `file:line`, message), then a summary line with the status, the count, how many binary files were skipped when any were, and the report's path. Standard error carries only the usage line.
 
 ## Exit codes
 
