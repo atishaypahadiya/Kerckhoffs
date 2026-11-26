@@ -11,7 +11,7 @@
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
@@ -32,7 +32,9 @@ const partial = join(OUT, 'cli-partial');
 copyTwin('secret-public-prefix', 'clean', clean);
 copyTwin('secret-public-prefix', 'vulnerable', vulnerable);
 copyTwin('secret-public-prefix', 'clean', partial);
-writeFileSync(join(partial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+// A file that cannot be opened: a gap. (Bytes that are not UTF-8 are no gap.)
+writeFileSync(join(partial, '.env.local'), 'V=1\n');
+chmodSync(join(partial, '.env.local'), 0o000);
 // k11's clean twin is clean for k11; a clean project also keeps its .env
 // files out of git (secret-in-repo).
 for (const d of [clean, partial]) writeFileSync(join(d, '.gitignore'), '.env*\n');
@@ -90,7 +92,8 @@ for (const [d, extra] of [[infoOnly, ''], [infoPartial, ''], [infoAndError, '   
   writeFileSync(join(d, 'kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "products/{productId}": { "access": "public-read", "reason": "The catalogue is public." }, "orders/{orderId}": { "access": "server", "reason": "Written by the server." } } }\n');
   writeFileSync(join(d, 'firestore.rules'), `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /products/{productId} {\n      allow read: if true;\n    }\n${extra}  }\n}\n`);
 }
-writeFileSync(join(infoPartial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+writeFileSync(join(infoPartial, '.env.local'), 'V=1\n');
+chmodSync(join(infoPartial, '.env.local'), 0o000);
 // A catch-all write behind a condition KERCKHOFFS cannot decide: a role
 // check is info and passes; an email-domain match is no role check and
 // fails the run.

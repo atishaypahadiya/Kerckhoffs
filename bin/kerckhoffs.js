@@ -28,7 +28,7 @@ import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:pat
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
-import { describe } from '../lib/isolate.js';
+import { describe, takeSkipped } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { briefFor } from '../lib/brief.js';
@@ -102,7 +102,10 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
+  takeSkipped();
   try { runChecks(root, { only, modules, findings, incomplete, run, started }); } finally { leave(); }
+  // Binary files under a text name: skipped and said, not a gap.
+  run.scope.notes = [...run.scope.notes, ...takeSkipped()];
   if (live) {
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
     run.live = { target: live.target, requests: live.requests, notes: live.notes };
