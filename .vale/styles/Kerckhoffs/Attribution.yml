@@ -1,0 +1,15 @@
+# The work is not attributed to an automated tool or a model, in any words.
+extends: existence
+message: "'%s' attributes the work to a tool; describe what the project does instead."
+level: error
+ignorecase: true
+tokens:
+  - 'co-authored-by'
+  - '(?:generated|written|built|made|created|authored|drafted|produced) (?:by|with|using) (?:an? |the )?(?:AI|LLM|language model|model|assistant|agent|chatbot|bot)'
+  - '(?:AI|LLM|agent|assistant|model)[- ](?:generated|written|authored|assisted|made|built)'
+  - 'Cl[a]ude'
+  - 'Anthrop[i]c'
+  - 'Chat ?GPT'
+  - 'Open ?A[I]'
+  - 'Copil[o]t'
+  - 'Gemin[i]'

@@ -1,0 +1,9 @@
+# No mention of an agent's private instructions file.
+extends: existence
+message: "'%s' names a private instructions file."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - 'C[L]AUDE(?:\.local)?\.md'
+  - '\bA[G]ENTS\.md'
