@@ -219,6 +219,12 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
     const v = spawnSync(cmd, [...pre, '--version'], { cwd: ROOT, env: npmEnv, encoding: 'utf8' });
     ok(`${label}: --version prints the version line`, v.status === 0 && /^kerckhoffs \d+\.\d+\.\d+ /.test(v.stdout), `exit ${v.status}: ${v.stdout.trim() || '(nothing printed)'}`);
   }
+  // The fixture generator, run through the symlinked checkout: its --check
+  // must run (and say the fixtures match), not exit 0 having done nothing.
+  for (const [label, path] of [['directly', join(ROOT, 'fixtures', 'make.js')], ['through a symlinked checkout', join(links, 'checkout', 'fixtures', 'make.js')]]) {
+    const m = spawnSync(process.execPath, [path, '--check'], { cwd: ROOT, encoding: 'utf8' });
+    ok(`fixtures/make.js --check ${label}: runs and says the fixtures match the table`, m.status === 0 && /^fixtures match the table in fixtures\/make\.js/m.test(m.stdout), `exit ${m.status}: ${m.stdout.trim() || m.stderr.trim() || '(nothing printed)'}`);
+  }
   rmSync(links, { recursive: true, force: true });
 }
 

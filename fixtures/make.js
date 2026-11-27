@@ -9,7 +9,7 @@
 //   fixtures/<check>/defects.json   where each planted defect and decoy is
 //
 // Usage: node fixtures/make.js           write everything
-//        node fixtures/make.js --check   exit 1 if anything on disk differs
+//        node fixtures/make.js --check   exit 1 if anything on disk differs, and say so when nothing does
 //
 // Local only, never installed or deployed. Every secret-shaped value is an
 // issuer-documented prefix followed by KERCKHOFFS_FIXTURE_NOT_A_KEY, a value
@@ -20,7 +20,7 @@
 // gives them their real names there (realNames). defects.json uses the real
 // names, the paths the scanned copy has.
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync, realpathSync } from 'node:fs';
 import { join, dirname, relative, sep, posix } from 'node:path';
 import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -4809,10 +4809,15 @@ function writeAll() {
   return built;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Run as a script by any path to this file (bin/kerckhoffs.js does the
+// same): Node gives the main module its real path, so argv[1] as invoked,
+// through a symlinked checkout, is compared by its real path too.
+const invoked = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && invoked()) {
   if (process.argv.includes('--check')) {
     const d = diff();
     for (const s of d) console.error(s);
+    if (!d.length) console.log('fixtures match the table in fixtures/make.js');
     process.exit(d.length ? 1 : 0);
   }
   for (const { check, spec } of writeAll()) console.log(`wrote fixtures/${check}/: ${spec.defects.length} planted, ${spec.decoys.length} decoys`);
