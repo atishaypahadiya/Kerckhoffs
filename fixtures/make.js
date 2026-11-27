@@ -2064,7 +2064,9 @@ const OBJECT_OWNERSHIP_APPS = [{
 // the research: the ownership check runs only inside if (session), so an
 // anonymous request skips it. Decoys: open sign-up and contact forms, a
 // webhook, a top-level guard, middleware, an app.use prefix, and a write
-// made only for signed-in callers.
+// made only for signed-in callers. In next-shop, server actions wrapped in
+// try: guards that throw to a catch that returns are decoys, and k07Nc's
+// guard throws to a catch that only logs.
 const UNAUTH_WRITE_APPS = [{
   dir: '',
   files: {
@@ -2183,6 +2185,45 @@ const UNAUTH_WRITE_APPS = [{
       '  const session = await auth();',
       { line: "  if (!session) throw new Error('sign in');", decoy: 'x07N-03', title: 'App Router: a server action that refuses a missing session before its write' },
       "  await db.query('insert into reviews (product_id, user_id, body) values ($1, $2, $3)', [String(formData.get('productId')), session.user.id, String(formData.get('body'))]);",
+      '}',
+    ],
+    // Server actions that wrap their body in try: a guard that throws
+    // refuses only when the catch leaves too.
+    'app/billing/actions.ts': [
+      ...ACTION_IMPORTS,
+      'export async function cancelPlan() {',
+      '  try {',
+      '    const session = await auth();',
+      { line: "    if (!session) throw new Error('sign in');", decoy: 'x07N-04', title: 'App Router: a server action whose whole body is in a try; the guard throws to a catch that returns, so a missing session never reaches the write' },
+      "    await db.query('update plans set cancelled_at = now() where user_id = $1', [session.user.id]);",
+      '    return { ok: true };',
+      '  } catch {',
+      "    return { error: 'could not cancel the plan' };",
+      '  }',
+      '}',
+      '',
+      'export async function renameTeam(formData: FormData) {',
+      '  let session: Awaited<ReturnType<typeof auth>> = null;',
+      '  try {',
+      '    session = await auth();',
+      { line: "    if (!session) throw new Error('sign in');", decoy: 'x07N-05', title: 'App Router: a guard in a try that throws to a catch that returns, before a write after the try' },
+      '  } catch {',
+      "    return { error: 'sign in' };",
+      '  }',
+      "  await db.query('update teams set name = $1 where owner_id = $2', [String(formData.get('name')), session.user.id]);",
+      '  return { ok: true };',
+      '}',
+      '',
+      'export async function chooseCurrency(formData: FormData) {',
+      '  let session: Awaited<ReturnType<typeof auth>> = null;',
+      '  try {',
+      '    session = await auth();',
+      { v: "    if (!session) throw new Error('sign in');", c: "    if (!session) return { error: 'sign in' };", planted: 'k07Nc', title: 'App Router: a guard in a try throws to a catch that only logs, so a request with no session falls through to the write after the try', with: [{ file: 'app/billing/actions.ts', find: "query('update accounts set currency" }] },
+      '  } catch (error) {',
+      '    console.error(error);',
+      '  }',
+      "  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session?.user.id ?? null]);",
+      '  return { ok: true };',
       '}',
     ],
   },
