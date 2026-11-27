@@ -345,7 +345,7 @@ const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckho
 ok('exit 64: no directory given', cli() === 64, `got ${cli()}`);
 ok('exit 64: --out without a file', cli(join(UNIT, 'empty'), '--out') === 64);
 ok('exit 2: a directory that does not exist is refused', cli(join(UNIT, 'missing'), '--out', join(UNIT, 'missing.json')) === 2);
-ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 0);
+ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 3);
 // pretty: SQL as written, for messages; strings untouched.
 {
   const cases = [

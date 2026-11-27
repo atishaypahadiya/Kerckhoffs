@@ -10,6 +10,7 @@ node bin/kerckhoffs.js --version
 ```
 
 - Node.js 22 or later. No dependencies: nothing to install.
+- The command runs by any path to `bin/kerckhoffs.js`: directly, through a symlinked checkout or a symlink to the file, or through the bin link `npm link` and a global install make (`scripts/cli-test.js` runs each).
 - `<dir>`: the directory to scan, the owner's own code. `--out` may come before or after it.
 - `--out <file>`: where to write the report. Without it the report goes to `dist/reports/<basename of dir>/report.json` inside the KERCKHOFFS checkout, not the working directory.
 - `--version`: prints `kerckhoffs <version> <commit SHA>` and exits 0. The SHA is the full 40 characters of the checkout's HEAD, followed by ` (uncommitted changes)` when tracked files differ from it, or `commit unknown` outside a git checkout. `--version` with anything else is bad usage.
@@ -56,7 +57,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 - `schema` `"report/1"`, `specialist` `"kerckhoffs"`, `version`, `status`, `reason` (when not complete), `subject` (the directory, relative to the working directory, never an absolute path), `started` (UTC, to the second), `findings`.
 - `status`:
   - `complete`: every check read everything in scope.
-  - `partial`: something could not be read. `reason` names each file and why. Findings may still be present.
+  - `partial`: something could not be read. `reason` names each file and why. Findings may still be present. A run that read no file at all, because the directory is empty or every file in it is excluded, is partial too, with a reason saying so: it judged nothing, so it never exits 0.
   - `refused`: nothing was judged (`<dir>` is not a readable directory, or the config is unreadable). `findings` is empty.
 - `kerckhoffs`: the run's own data, not part of the shared contract. It holds the scope (config, excluded paths) and, per check, what was read and its notes. Notes are things that are not findings, such as a test-mode rule whose date has passed, or a policy that reads `auth.users` and so fails closed.
 

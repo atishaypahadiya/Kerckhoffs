@@ -30,6 +30,7 @@ import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
+import { walk } from '../lib/env.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { briefFor } from '../lib/brief.js';
 import { probe as liveProbe } from '../checks/live.js';
@@ -102,7 +103,15 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
   enter(root, scope.exclude);
-  try { runChecks(root, { only, modules, findings, incomplete, run, started }); } finally { leave(); }
+  let read = 0;
+  try {
+    read = walk(root).length;
+    runChecks(root, { only, modules, findings, incomplete, run, started });
+  } finally { leave(); }
+  // A run that read no file judged nothing, so its silence is partial, never
+  // complete: an empty directory, or one whose every file is excluded. With
+  // --live, the probes were still sent, and their observations stand.
+  if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings);
     run.live = { target: live.target, requests: live.requests, notes: live.notes };
@@ -185,7 +194,14 @@ export function versionLine() {
   return `${SPECIALIST} ${VERSION} ${commit}`;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as the command by any path to this file. Node resolves symlinks for
+// the main module, so import.meta.url is always the real path, while argv[1]
+// is the path as invoked: a symlinked checkout, a symlink to the file, or the
+// bin link npm link and a global install make. Comparing real paths runs the
+// command through each of them, where comparing argv[1] as given ran
+// nothing and exited 0.
+const invoked = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && invoked()) {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === '--version') {
     console.log(versionLine());
