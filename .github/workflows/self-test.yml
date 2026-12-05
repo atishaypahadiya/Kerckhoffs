@@ -2,7 +2,7 @@
 # controls, every suggested fix, the documented invocations, the Agent
 # Skill (skills/kerckhoffs matches the repository and runs from a copy), the
 # scan of this repository, and the documentation: docs/reference/ matches
-# the code, the README's numbers and commands hold, and the README and docs/
+# the code, the numbers and commands in the README and docs/ hold, and they
 # pass markdownlint, Vale, lychee and GitHub's renderer
 # (scripts/docs-check.sh). No database, emulator or server outside the
 # runner; the doc tools are installed at pinned versions, checked against

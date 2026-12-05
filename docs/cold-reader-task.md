@@ -25,7 +25,7 @@ Give the link to the README and start the timer.
 
 ## Where they got stuck
 
-Write one line for each moment the reader stopped for more than 30 seconds, went back, reread a section, left the README for another page, or said they were unsure. For each one, write the time, what they were trying to do, the README section they were in, and what they did next.
+Write one line for each moment the reader stopped for more than 30 seconds, went back, reread a section, left the README and the tutorial for another page, or said they were unsure. For each one, write the time, what they were trying to do, the page and section they were in, and what they did next.
 
 | Time | Trying to | Section | What they did next |
 |---|---|---|---|
@@ -40,4 +40,4 @@ Ask the reader these questions and write their answers in their words:
 - Was there anything you wanted to know that the page did not say?
 - Would you run this on your project again? Why or why not?
 
-The result is passed when the reader reaches a real finding unaided within 30 minutes. Every row under "Where they got stuck" becomes a change to the README or a reason recorded for not making one.
+The result is passed when the reader reaches a real finding unaided within 30 minutes. Every row under "Where they got stuck" becomes a change to the README or the tutorial, or a reason recorded for not making one.
