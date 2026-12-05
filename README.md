@@ -1,6 +1,6 @@
 # Kerckhoffs
 
-Security review for apps on Supabase and Firebase.
+Security verification for apps on Supabase and Firebase.
 
 Kerckhoffs reads your source, your build and your access rules, and shows you what an attacker could reach.
 
@@ -15,7 +15,7 @@ node bin/kerckhoffs.js ./my-app
 
 **Fix.** Every finding comes with its fix: the place, the rule and the change to make.
 
-Tested on 64 cases it had never seen. It caught 48.
+Tested on 64 held-out cases. Given your access rules, it caught 48.
 
 ## Get started
 
@@ -33,7 +33,7 @@ node ~/kerckhoffs/bin/kerckhoffs.js ~/code/your-app --out ~/your-app-report.json
 
 ## A real result
 
-Here Kerckhoffs scans a small web app with three planted token defects, and finds all three. The test suite reruns this command and compares its output line by line.
+Here Kerckhoffs scans a small Express app with three planted token defects, and finds all three. The test suite reruns this command and compares its output line by line.
 
 <!-- run: output-of="node bin/kerckhoffs.js fixtures/jwt-unverified/vulnerable" -->
 ```text
@@ -50,7 +50,7 @@ Run it on apps you own.
 
 ## Part of a set
 
-Three reviewers for every web app. [Itten](https://github.com/atishaypahadiya/Itten) reviews the design. Kerckhoffs reviews the security. [Erlang](https://github.com/atishaypahadiya/Erlang) reviews the load. Run one, or run all three. One format. One step in CI.
+Three verifiers for your web app. [Itten](https://github.com/atishaypahadiya/Itten) verifies the design. Kerckhoffs verifies the security. [Erlang](https://github.com/atishaypahadiya/Erlang) verifies the load. Run one, or run all three. One format. One step in CI.
 
 ## Documentation
 

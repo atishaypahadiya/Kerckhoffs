@@ -94,13 +94,13 @@ if (!seen.size) problems.push('no marked number found: <!--n:key-->value<!--/n--
 for (const id of allIds) if (!all.includes(`\`${id}\``)) problems.push(`check ${id} is named on no page`);
 
 // The README's held-out sentence and the evidence page's first row say the
-// same thing: "Tested on N cases ... It caught M." and "M of N".
+// same thing: "Tested on N held-out cases. ... it caught M." and "M of N".
 if (!given.length) {
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
   const evidence = readFileSync(join(ROOT, 'docs', 'explanation', 'evidence.md'), 'utf8');
-  const said = readme.match(/Tested on (\d+) cases[^.]*\. It caught (\d+)\./);
+  const said = readme.match(/Tested on (\d+) held-out cases\.[^.]*\bit caught (\d+)\./);
   const row = evidence.match(/^\| Recall, strict \| Brief \| (\d+) of (\d+) /m);
-  if (!said || !row) problems.push(`the held-out figures: ${!said ? 'no "Tested on N cases ... It caught M." in README.md' : 'no "Recall, strict | Brief" row in docs/explanation/evidence.md'}`);
+  if (!said || !row) problems.push(`the held-out figures: ${!said ? 'no "Tested on N held-out cases. ... it caught M." in README.md' : 'no "Recall, strict | Brief" row in docs/explanation/evidence.md'}`);
   else if (said[1] !== row[2] || said[2] !== row[1]) problems.push(`the held-out figures: README.md says ${said[2]} of ${said[1]}, docs/explanation/evidence.md says ${row[1]} of ${row[2]}`);
 }
 

@@ -24,4 +24,3 @@ These are not in version 0.3.1, and nothing here promises when they ship.
 - No advisory database is ever fetched, so `known-vuln-dependency` knows only what an `npm audit` or `osv-scanner` file you supply says.
 - Live mode tests one app on loopback. Its rate-limit measurement is reported as info, not as a failure, when the machine is too busy to time it, as [the live-mode explanation](live-mode.md) describes.
 - The only output is the JSON report and the lines on standard output. There is no SARIF or other format, and no built-in baseline of accepted findings.
-- `brief-missing` warnings carry no `kerckhoffs.fix`: they ask for the brief to be completed. Every other finding carries one.

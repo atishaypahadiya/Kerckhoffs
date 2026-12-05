@@ -40,7 +40,7 @@ Source: measured on 26 November 2026 by a separate scoring harness, on a held-ou
 | Precision, first count | Either | 0.41 | 0.20 to 0.57 | Case-level bootstrap |
 | Precision, second count | Either | 0.83 | 0.75 to 0.96 | Case-level bootstrap |
 
-The first counts only findings still present after the owner fixed the case, so most true alarms are already gone from it; the second counts the findings the fix removed as caught defects. The real figure lies between. The README's "64 cases, 48 caught" is the first row.
+The first counts only findings still present after the owner fixed the case, so most true alarms are already gone from it; the second counts the findings the fix removed as caught defects. The real figure lies between. The README's "64 held-out cases … it caught 48" is the first row.
 
 ## What fails the build
 
