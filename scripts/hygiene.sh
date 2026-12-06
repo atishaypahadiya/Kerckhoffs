@@ -17,10 +17,11 @@
 # ~/.config/specialists/private-terms, shared by every specialist on the
 # machine. Paths are checked against the patterns too.
 #
-# Some paths are refused at any depth whatever the terms file says, and even
-# without it: any private terms file (this one, another specialist's, the
-# shared list, a backup of one), an agent's private instructions file and its
-# settings folder. Without the terms file only those are checked, with a notice.
+# Any private terms file (this one, another specialist's, the shared list, a
+# backup of one) is refused at any depth whatever the terms file says, and even
+# without it; without the terms file only those are checked, with a notice.
+# Other private paths, such as an agent's instructions file, are named only in
+# the terms file, so no tracked file carries their names.
 #
 # Usage:
 #   scripts/hygiene.sh staged          files staged for commit (pre-commit hook)
@@ -38,9 +39,8 @@ root="$(git rev-parse --show-toplevel)"
 terms_file="$root/.kerckhoffs-private-terms"
 mode="${1:-}"
 
-# Refused at any depth, matched without case. Written as character classes so
-# this file does not name them.
-always_private='(^|/)([^/]*-)?private-terms|(^|/)CL[A]UDE(\.local)?\.md$|(^|/)\.cl[a]ude/'
+# Refused at any depth, matched without case.
+always_private='(^|/)([^/]*-)?private-terms'
 
 patterns="$(mktemp)"
 trap 'rm -f "$patterns"' EXIT
