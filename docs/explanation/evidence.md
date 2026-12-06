@@ -42,6 +42,19 @@ Source: measured on 26 November 2026 by a separate scoring harness, on a held-ou
 
 The first counts only findings still present after the owner fixed the case, so most true alarms are already gone from it; the second counts the findings the fix removed as caught defects. The real figure lies between. The README's "64 held-out cases … it caught 48" is the first row.
 
+Three commits written on 26 November change which files make a scan partial. They were not in the scored build. The next held-out measurement counts them as informed by the held-out set.
+
+The held-out set holds 86 cases. 22 were marked seen during development and are left out; the 64 are the rest. Before the 26 November measurement, the set was run 7 times: 5 scored passes, one repeat of a pass with identical results, and one run that crashed before writing a result. Between runs, what came back was counts, split by rule shape, check, verdict and table declaration, and the error text of 2 crashes. The score without a brief is 40 of 64.
+
+Source for the counts below: the held-out session, 6 December 2026. `scripts/readme-numbers.js` holds the paragraph above to them, and to the table above.
+
+| The held-out set | Count |
+|---|---|
+| Cases in the set | 86 |
+| Cases marked seen during development, left out | 22 |
+| Runs before the 26 November measurement | 7 |
+| Scored passes among those runs | 5 |
+
 ## What fails the build
 
 - `npm test`, in the `self-test` workflow on every push: a failing unit test, a planted defect missed, a decoy or a clean twin reported, a suggested fix that leaves its finding, a documented invocation with the wrong exit code, a finding in a scan of this repository, a marked number or a shown command in the README or these pages that no longer matches, or a reference page that differs from the code.

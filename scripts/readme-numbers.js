@@ -102,8 +102,28 @@ if (!given.length) {
   const row = evidence.match(/^\| Recall, strict \| Brief \| (\d+) of (\d+) /m);
   if (!said || !row) problems.push(`the held-out figures: ${!said ? 'no "Tested on N held-out cases. ... it caught M." in README.md' : 'no "Recall, strict | Brief" row in docs/explanation/evidence.md'}`);
   else if (said[1] !== row[2] || said[2] !== row[1]) problems.push(`the held-out figures: README.md says ${said[2]} of ${said[1]}, docs/explanation/evidence.md says ${row[1]} of ${row[2]}`);
+
+  // The held-out set's counts, as the held-out session gave them, and the
+  // paragraph that states them: each number is written twice, so a change
+  // to one copy alone fails. The cases left after the seen ones are the
+  // recall rows' denominator, and the runs are the passes, a repeat and a crash.
+  const fact = (label) => evidence.match(new RegExp(`^\\| ${label} \\| (\\d+) \\|$`, 'm'))?.[1];
+  const cases = fact('Cases in the set'), seen = fact('Cases marked seen during development, left out');
+  const runs = fact('Runs before the 26 November measurement'), passes = fact('Scored passes among those runs');
+  const para = evidence.match(/The held-out set holds (\d+) cases\. (\d+) were marked seen during development and are left out; the (\d+) are the rest\. Before the 26 November measurement, the set was run (\d+) times: (\d+) scored passes, one repeat of a pass with identical results, and one run that crashed before writing a result\.[^\n]*The score without a brief is (\d+) of (\d+)\./);
+  const noBrief = evidence.match(/^\| Recall, strict \| No brief \| (\d+) of (\d+) /m);
+  if (![cases, seen, runs, passes].every(Boolean) || !para || !noBrief) problems.push('the held-out set: the counts table, the paragraph or the no-brief row is missing from docs/explanation/evidence.md');
+  else {
+    const [, pCases, pSeen, pRest, pRuns, pPasses, pNoBrief, pOf] = para;
+    const same = [['cases', pCases, cases], ['seen', pSeen, seen], ['runs', pRuns, runs], ['scored passes', pPasses, passes]];
+    for (const [name, written, table] of same) if (written !== table) problems.push(`the held-out set: the paragraph says ${written} ${name}, the table ${table}`);
+    if (Number(cases) - Number(seen) !== Number(pRest)) problems.push(`the held-out set: ${cases} cases less ${seen} seen is not the ${pRest} the paragraph says are left`);
+    if (pRest !== row?.[2] || pRest !== noBrief[2] || pRest !== said?.[1]) problems.push(`the held-out set: the ${pRest} cases left are not the recall rows' and the README's denominator`);
+    if (Number(runs) !== Number(passes) + 2) problems.push(`the held-out set: ${runs} runs are not ${passes} scored passes, one repeat and one crash`);
+    if (pNoBrief !== noBrief[1] || pOf !== noBrief[2]) problems.push(`the held-out set: the paragraph's ${pNoBrief} of ${pOf} without a brief is not the table's ${noBrief[1]} of ${noBrief[2]}`);
+  }
 }
 
 for (const p of problems) console.log(`FAIL  numbers: ${p}`);
-if (!problems.length) console.log(`PASS  numbers: ${seen.size} marked numbers on ${PAGES.length} pages match their sources, all ${allIds.size} checks are named, and the README's held-out figures match the evidence page`);
+if (!problems.length) console.log(`PASS  numbers: ${seen.size} marked numbers on ${PAGES.length} pages match their sources, all ${allIds.size} checks are named, the README's held-out figures match the evidence page, and so do the held-out set's counts`);
 process.exit(problems.length ? 1 : 0);
