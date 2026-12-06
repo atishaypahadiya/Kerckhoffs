@@ -5,9 +5,13 @@
 #
 #   .kerckhoffs-private-terms -> ~/.config/specialists/private-terms
 #
-# The shared file lives outside every repository and is never committed; the
-# link is ignored by git. Add one pattern per line to the shared file (see
+# The shared file lives outside every repository and is never committed. The
+# link is kept out of git by .git/info/exclude, which setup writes, so no
+# tracked file names it. Add one pattern per line to the shared file (see
 # scripts/hygiene.sh).
+#
+# A hooks path that is already set elsewhere is kept: a local folder of hooks
+# can run these and more (a push guard), and replacing it would drop them.
 #
 # - Shared file exists: link to it. A local file with different content is
 #   never overwritten; setup stops and says so.
@@ -22,12 +26,20 @@ local_terms=".kerckhoffs-private-terms"
 shared_dir="$HOME/.config/specialists"
 shared="$shared_dir/private-terms"
 
-git config core.hooksPath scripts/hooks
 chmod +x scripts/hygiene.sh scripts/hooks/*
-echo "setup: hooks enabled (core.hooksPath = scripts/hooks)"
+hooks="$(git config core.hooksPath || true)"
+if [[ -n "$hooks" && "$hooks" != scripts/hooks ]]; then
+  echo "setup: core.hooksPath is $hooks; kept (its hooks must run scripts/hooks/pre-commit and commit-msg)"
+else
+  git config core.hooksPath scripts/hooks
+  echo "setup: hooks enabled (core.hooksPath = scripts/hooks)"
+fi
 
+exclude="$(git rev-parse --git-path info/exclude)"
+mkdir -p "$(dirname "$exclude")"
+grep -qxF "$local_terms" "$exclude" 2>/dev/null || echo "$local_terms" >> "$exclude"
 if ! git check-ignore -q "$local_terms"; then
-  echo "setup: $local_terms is not ignored by git; add it to .gitignore first" >&2
+  echo "setup: $local_terms is still not ignored by git after adding it to $exclude" >&2
   exit 1
 fi
 case "$shared" in
