@@ -107,15 +107,18 @@ if (!given.length) {
   // paragraph that states them: each number is written twice, so a change
   // to one copy alone fails. The cases left after the seen ones are the
   // recall rows' denominator, and the runs are the passes, a repeat and a crash.
+  // The paragraph gives how often the partial-status reasons came back in words.
   const fact = (label) => evidence.match(new RegExp(`^\\| ${label} \\| (\\d+) \\|$`, 'm'))?.[1];
   const cases = fact('Cases in the set'), seen = fact('Cases marked seen during development, left out');
   const runs = fact('Runs before the 26 November measurement'), passes = fact('Scored passes among those runs');
-  const para = evidence.match(/The held-out set holds (\d+) cases\. (\d+) were marked seen during development and are left out; the (\d+) are the rest\. Before the 26 November measurement, the set was run (\d+) times: (\d+) scored passes, one repeat of a pass with identical results, and one run that crashed before writing a result\.[^\n]*The score without a brief is (\d+) of (\d+)\./);
+  const reasons = fact('Partial-status reasons returned');
+  const para = evidence.match(/The held-out set holds (\d+) cases\. (\d+) were marked seen during development and are left out; the (\d+) are the rest\. Before the 26 November measurement, the set was run (\d+) times: (\d+) scored passes, one repeat of a pass with identical results, and one run that crashed before writing a result\.[^\n]*On 26 November, the reasons some scans finished partial also came back (once|twice|\d+ times)\. The score without a brief is (\d+) of (\d+)\./);
   const noBrief = evidence.match(/^\| Recall, strict \| No brief \| (\d+) of (\d+) /m);
-  if (![cases, seen, runs, passes].every(Boolean) || !para || !noBrief) problems.push('the held-out set: the counts table, the paragraph or the no-brief row is missing from docs/explanation/evidence.md');
+  if (![cases, seen, runs, passes, reasons].every(Boolean) || !para || !noBrief) problems.push('the held-out set: the counts table, the paragraph or the no-brief row is missing from docs/explanation/evidence.md');
   else {
-    const [, pCases, pSeen, pRest, pRuns, pPasses, pNoBrief, pOf] = para;
-    const same = [['cases', pCases, cases], ['seen', pSeen, seen], ['runs', pRuns, runs], ['scored passes', pPasses, passes]];
+    const [, pCases, pSeen, pRest, pRuns, pPasses, pReasons, pNoBrief, pOf] = para;
+    const times = { once: '1', twice: '2' }[pReasons] ?? pReasons.split(' ')[0];
+    const same = [['cases', pCases, cases], ['seen', pSeen, seen], ['runs', pRuns, runs], ['scored passes', pPasses, passes], ['returns of the partial-status reasons', times, reasons]];
     for (const [name, written, table] of same) if (written !== table) problems.push(`the held-out set: the paragraph says ${written} ${name}, the table ${table}`);
     if (Number(cases) - Number(seen) !== Number(pRest)) problems.push(`the held-out set: ${cases} cases less ${seen} seen is not the ${pRest} the paragraph says are left`);
     if (pRest !== row?.[2] || pRest !== noBrief[2] || pRest !== said?.[1]) problems.push(`the held-out set: the ${pRest} cases left are not the recall rows' and the README's denominator`);
