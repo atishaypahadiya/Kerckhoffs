@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verdict, main } from './action.js';
+import { verdict, main, summary, plain } from './action.js';
 import { exitCode } from '../bin/kerckhoffs.js';
 import { copyTwin } from './fixture-test.js';
 
@@ -42,6 +42,14 @@ ok('partial pass lets a partial run through', !verdict({ code: 3, status: 'parti
 ok('partial fail stops a partial run that also has an error, with fail-on never', verdict({ code: 1, status: 'partial', errors: 1, warnings: 0 }, { failOn: 'never', partial: 'fail' }).fail);
 for (const code of [2, 64, 70]) ok(`exit ${code} fails whatever the inputs`, verdict({ code, status: 'refused', errors: 0, warnings: 0 }, { failOn: 'never', partial: 'pass' }).fail);
 
+// Text from the scanned code reaches the summary as text: no link, image,
+// HTML or extra line can be made from a finding's message or the reason.
+const hostile = { status: 'partial', reason: 'policy <img src=x onerror=alert(1)>\n## Fake heading', findings: [{ severity: 'error', check: 'rls-permissive', message: 'policy [sign in](https://attacker.example) ![x](https://attacker.example/p.png) `code` **bold** <script>alert(1)</script>\n- fake item' }] };
+const md = summary(hostile, { status: 'partial', errors: 1, warnings: 0, info: 0 }, { fail: true, why: 'the scan was partial' });
+ok('summary: a link, an image and HTML in a message or the reason are escaped', !/\]\(|<img|<script|(^|[^\\])`/.test(md) && md.includes('\\[sign in\\]\\(https://attacker\\.example\\)') && md.includes('&lt;script\\>'), md);
+ok('summary: a newline in a message or the reason starts no line of its own', !/^## Fake heading|^- fake item/m.test(md), md);
+ok('summary: plain text reads the same, its characters escaped', plain('a_b (c)') === 'a\\_b \\(c\\)', plain('a_b (c)'));
+
 // Whole runs, writing the runner's files into a scratch directory.
 rmSync(SCRATCH, { recursive: true, force: true });
 mkdirSync(join(SCRATCH, 'empty'), { recursive: true });
@@ -69,7 +77,7 @@ writeFileSync(join(clean, 'math.js'), 'export const add = (a, b) => a + b;\n');
 
 let r = run('planted', planted);
 ok('planted twin: the step fails, with 3 errors and exit-code 1 in the outputs', r.code === 1 && r.output.errors === '3' && r.output['exit-code'] === '1' && r.output.status === 'complete', JSON.stringify(r.output));
-ok('planted twin: the summary names each error and says the step failed', (r.summary.match(/^- \*\*error\*\* `jwt-unverified`/gm) ?? []).length === 3 && r.summary.includes('The step failed'), r.summary);
+ok('planted twin: the summary names each error and says the step failed', (r.summary.match(/^- \*\*error\*\* jwt\\-unverified:/gm) ?? []).length === 3 && r.summary.includes('The step failed'), r.summary);
 ok('planted twin: the report path is given and exists', r.output['report-path'] && existsSync(r.output['report-path']));
 r = run('planted-never', planted, { KERCKHOFFS_FAIL_ON: 'never' });
 ok('planted twin with fail-on never: the step passes', r.code === 0 && r.output['exit-code'] === '1', JSON.stringify(r.output));

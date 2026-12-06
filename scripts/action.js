@@ -24,6 +24,26 @@ export function verdict({ code, status, errors, warnings }, { failOn = 'warnings
   return { fail: false, why: '' };
 }
 
+// Finding messages and the reason quote text from the scanned code (a
+// policy name, a condition, a path), and a pull request from a fork chooses
+// that text. Every markdown and HTML control character is escaped and lines
+// are joined, so the summary shows the text and never renders a link, an
+// image or markup from it.
+export const plain = (text) => String(text).replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}[\]()#+\-.!|~>]/g, '\\$&').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+export function summary(report, result, v) {
+  return [
+    '## Kerckhoffs',
+    '',
+    `The scan was ${plain(result.status)}: ${result.errors} error, ${result.warnings} warning and ${result.info} info finding(s).`,
+    report?.reason ? `\nReason: ${plain(report.reason)}` : '',
+    '',
+    ...(report?.findings ?? []).filter((f) => f.severity !== 'info').map((f) => `- **${plain(f.severity)}** ${plain(f.check)}: ${plain(f.message)}`),
+    '',
+    v.fail ? `The step failed: ${plain(v.why)}.` : 'The step passed.',
+  ].join('\n') + '\n';
+}
+
 export function main(env = process.env) {
   const failOn = env.KERCKHOFFS_FAIL_ON || 'warnings';
   const partial = env.KERCKHOFFS_PARTIAL || 'fail';
@@ -44,19 +64,7 @@ export function main(env = process.env) {
   if (env.GITHUB_OUTPUT) {
     appendFileSync(env.GITHUB_OUTPUT, [`status=${result.status}`, `errors=${result.errors}`, `warnings=${result.warnings}`, `info=${result.info}`, `exit-code=${code}`, `report-path=${report ? reportPath : ''}`].join('\n') + '\n');
   }
-  if (env.GITHUB_STEP_SUMMARY) {
-    const lines = [
-      '## Kerckhoffs',
-      '',
-      `The scan was ${result.status}: ${result.errors} error, ${result.warnings} warning and ${result.info} info finding(s).`,
-      report?.reason ? `\nReason: ${report.reason}` : '',
-      '',
-      ...(report?.findings ?? []).filter((f) => f.severity !== 'info').map((f) => `- **${f.severity}** \`${f.check}\`: ${f.message}`),
-      '',
-      v.fail ? `The step failed: ${v.why}.` : 'The step passed.',
-    ];
-    appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
-  }
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary(report, result, v));
   if (v.fail) console.error(`kerckhoffs action: the step failed: ${v.why}`);
   return v.fail ? 1 : 0;
 }
