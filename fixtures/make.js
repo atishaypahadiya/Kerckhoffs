@@ -4067,6 +4067,43 @@ const DEPENDENCY_APPS = [{
 // a public feed with cors() defaults, '*' without credentials on public
 // assets, and the Origin logged, not echoed.
 const C = { check: 'cors-origin', severity: 'error' };
+// k35, timers (fixtures/eval-timer): setTimeout and setInterval run a
+// string as code, and a function as a function. The first decoy is the
+// shape a self-scan of lib/live.js reported as code built from a string:
+// an arrow function whose body builds a template.
+const EVAL_TIMER_APPS = [{
+  dir: '',
+  files: {
+    ...serverFiles('kerckhoffs-fixture-k35-timers'),
+    'server.js': [
+      SERVER_HEADER,
+      '// Timers handed code as a string run it; timers handed a function call it.',
+      '// The first decoy below came from a self-scan of lib/live.js.',
+      ...SERVER_IMPORTS,
+      "const notify = (email) => console.log('notify', email);",
+      "const poll = (id) => console.log('poll', id);",
+      '',
+      "app.post('/api/reminders', requireUser, async (req, res) => {",
+      { v: "  setTimeout(`notify('${req.body.email}')`, Number(req.body.delayMs) || 0);", c: '  setTimeout(() => notify(req.body.email), Number(req.body.delayMs) || 0);', planted: 'k35b', ...INJ('dynamic-eval'), title: 'A reminder scheduled as a template string: the email from the request becomes code' },
+      '  res.json(202, { ok: true });',
+      '});',
+      '',
+      "app.post('/api/watch/:id', requireUser, async (req, res) => {",
+      { v: "  setInterval('poll(' + req.params.id + ')', 60000);", c: '  setInterval(() => poll(req.params.id), 60000);', planted: 'k35c', ...INJ('dynamic-eval'), title: 'A poller scheduled as a concatenated string: the id in the path becomes code' },
+      '  res.json(202, { ok: true });',
+      '});',
+      '',
+      { line: 'const deadline = (req, timeoutMs) => setTimeout(() => req.destroy(new Error(`no complete answer in ${timeoutMs / 1000} s`)), timeoutMs);', decoy: 'x35-02', title: 'An arrow function whose body builds a template (from a self-scan of lib/live.js)' },
+      { line: 'const retry = (n, run) => setTimeout(function () { console.log(`retry ${n}`); run(); }, 1000 * n);', decoy: 'x35-03', title: 'A function expression whose body builds a template' },
+      { line: 'const ready = (id) => setTimeout(async () => { console.log(`order ${id} ready`); }, 0);', decoy: 'x35-04', title: 'An async arrow with a block body that builds a template' },
+      { line: 'const echo = (id) => setInterval((x) => console.log(`echo ${x}`), 1000, id);', decoy: 'x35-05', title: "An arrow taking the timer's extra argument" },
+      { line: 'const tick = (id) => setTimeout(id => console.log(`tick ${id}`), 0, id);', decoy: 'x35-06', title: 'An arrow with one bare parameter' },
+      '',
+      "app.listen(3000, '127.0.0.1');",
+    ],
+  },
+}];
+
 const CORS_APPS = [{
   dir: '',
   files: {
@@ -4631,6 +4668,7 @@ export const CHECKS = [
   { check: 'rate-limits', checks: ['auth-rate-limit', 'limiter-unmounted', 'limiter-spoofable-key', 'costly-unlimited'], plan: 'k28–k30, k46', make: () => buildRowsCheck({ check: 'rate-limits', apps: LIMIT_APPS }) },
   { check: 'injection', checks: ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'], plan: 'k31–k35', make: () => buildRowsCheck({ check: 'injection', apps: INJECTION_APPS }) },
   { check: 'dependencies', checks: ['missing-package', 'lockfile-missing', 'sri-missing'], plan: 'k37, k48, k49', make: () => buildRowsCheck({ check: 'dependencies', apps: DEPENDENCY_APPS }) },
+  { check: 'eval-timer', checks: ['dynamic-eval'], plan: 'k35', make: () => buildRowsCheck({ check: 'eval-timer', apps: EVAL_TIMER_APPS }) },
   { check: 'cors-origin', checks: ['cors-origin'], plan: 'k38', make: () => buildRowsCheck({ check: 'cors-origin', apps: CORS_APPS }) },
   { check: 'errors-and-logs', checks: ['error-detail', 'debug-mode', 'secret-in-log'], plan: 'k39, k40, k47', make: () => buildRowsCheck({ check: 'errors-and-logs', apps: ERROR_APPS }) },
   { check: 'live-key-in-tests', checks: ['live-key-in-tests'], plan: 'k44', make: () => buildRowsCheck({ check: 'live-key-in-tests', apps: LIVE_KEY_APPS }) },
