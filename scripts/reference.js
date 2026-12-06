@@ -149,10 +149,12 @@ function observe() {
 
 function cliPage(o) {
   const usage = o.none.stderr;
-  const sha = /\b[0-9a-f]{40}\b/;
-  const versionShape = o.version.stdout.replace(sha, '<commit>').replace(/ \(uncommitted changes\)$/, '').replace(/^(kerckhoffs \S+) .*\(skill installed from .*\)$/, '$1 <ref> (skill installed from <repository>)');
+  // The commit and whether the tree has edits change with every checkout; the
+  // pages must not, or --check fails whenever someone tests their own edits.
+  const commit = (t) => t.replace(/\b[0-9a-f]{40}\b/, '<commit>').replace(/ \(uncommitted changes\)$/, '');
+  const versionShape = commit(o.version.stdout).replace(/^(kerckhoffs \S+) .*\(skill installed from .*\)$/, '$1 <ref> (skill installed from <repository>)');
   const lines = (t) => t.split('\n').map(code).join(', then ');
-  const row = (args, r) => `| ${code(['node bin/kerckhoffs.js', ...args].join(' '))} | ${r.status} | ${cell(r.report ? `report status ${code(r.report.status)}${r.report.reason ? `, reason ${code(r.report.reason)}` : ''}` : r.stderr ? `standard error: ${lines(r.stderr)}` : r.stdout ? `standard output: ${code(r.stdout.replace(sha, '<commit>'))}` : '')} |`;
+  const row = (args, r) => `| ${code(['node bin/kerckhoffs.js', ...args].join(' '))} | ${r.status} | ${cell(r.report ? `report status ${code(r.report.status)}${r.report.reason ? `, reason ${code(r.report.reason)}` : ''}` : r.stderr ? `standard error: ${lines(r.stderr)}` : r.stdout ? `standard output: ${code(commit(r.stdout))}` : '')} |`;
   return [
     HEAD('Command'),
     '## Usage line',

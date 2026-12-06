@@ -225,12 +225,19 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
   symlinkSync(BIN, join(links, 'kerckhoffs'));
   const prefix = join(links, 'npm-prefix');
   const npmEnv = { ...process.env, npm_config_prefix: prefix, npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false' };
+  // npm link marks the bin executable, so it is committed so. The checkout is
+  // compared before and after linking, not with HEAD: the tests run on trees
+  // with edits, and an edit already there is not linking's doing.
+  const linkPaths = ['bin', 'package.json', 'package-lock.json', 'node_modules'];
+  const tree = () => ['status --porcelain --untracked-files=all', 'diff', 'diff --cached'].map((c) => spawnSync('git', ['-C', ROOT, ...c.split(' '), '--', ...linkPaths], { encoding: 'utf8' }).stdout).join('\n');
+  const before = tree();
   const linked = spawnSync('npm', ['link', '--offline', '--ignore-scripts'], { cwd: ROOT, env: npmEnv, encoding: 'utf8' });
   ok('npm link: links the command into a scratch prefix', linked.status === 0 && existsSync(join(prefix, 'bin', 'kerckhoffs')), linked.stderr.trim().split('\n').at(-1));
-  // npm link marks the bin executable; it is committed so, and linking
-  // changes nothing in the checkout.
-  const changed = spawnSync('git', ['-C', ROOT, 'status', '--porcelain', '--', 'bin', 'package.json', 'package-lock.json', 'node_modules'], { encoding: 'utf8' });
-  ok('npm link: leaves the checkout as it was (bin/kerckhoffs.js is committed executable)', changed.status !== 0 || changed.stdout.trim() === '', changed.stdout.trim());
+  const mode = spawnSync('git', ['-C', ROOT, 'ls-tree', 'HEAD', 'bin/kerckhoffs.js'], { encoding: 'utf8' }).stdout;
+  ok('npm link: bin/kerckhoffs.js is committed executable', mode === '' || mode.startsWith('100755 '), mode.trim());
+  const after = tree();
+  const only = (x, y) => x.split('\n').filter((l) => l && !y.split('\n').includes(l));
+  ok('npm link: leaves the checkout as it was', after === before, [...only(after, before).map((l) => `now ${l}`), ...only(before, after).map((l) => `was ${l}`)].join('; '));
   const ways = [
     ['through a symlinked checkout', process.execPath, [join(links, 'checkout', 'bin', 'kerckhoffs.js')]],
     ['through a symlink to the file, run by node', process.execPath, [join(links, 'kerckhoffs')]],
