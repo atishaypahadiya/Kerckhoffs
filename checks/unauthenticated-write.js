@@ -7,8 +7,9 @@
 // whose SQL inserts, updates or deletes, or an insert, update, upsert,
 // delete, remove or destroy call) where the caller is not yet known to be
 // authenticated: no auth middleware, no refusing guard at the handler's top
-// level before it (if (!session) return ...), and not inside an
-// if (session) block. Judged on DELETE, PUT and PATCH routes always, and on
+// level before it (if (!session) return ...; also inside a top-level try,
+// when the guard leaves whichever way: lib/routes.js guardAt), and not
+// inside an if (session) block. Judged on DELETE, PUT and PATCH routes always, and on
 // POST routes whose handler reads the session itself (a sign-up, a
 // contact form or a webhook that never reads one is meant to be open).
 //

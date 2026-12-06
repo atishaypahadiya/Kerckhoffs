@@ -75,6 +75,23 @@
           "line": 11
         }
       ]
+    },
+    {
+      "id": "k07Nc",
+      "check": "unauthenticated-write",
+      "title": "App Router: a guard in a try throws to a catch that only logs, so a request with no session falls through to the write after the try",
+      "severity": "error",
+      "where": [
+        {
+          "file": "next-shop/app/billing/actions.ts",
+          "line": 37,
+          "column": 12
+        },
+        {
+          "file": "next-shop/app/billing/actions.ts",
+          "line": 33
+        }
+      ]
     }
   ],
   "decoys": [
@@ -148,6 +165,22 @@
       "where": {
         "file": "next-shop/app/reviews/actions.ts",
         "line": 8
+      }
+    },
+    {
+      "id": "x07N-04",
+      "title": "App Router: a server action whose whole body is in a try; the guard throws to a catch that returns, so a missing session never reaches the write",
+      "where": {
+        "file": "next-shop/app/billing/actions.ts",
+        "line": 9
+      }
+    },
+    {
+      "id": "x07N-05",
+      "title": "App Router: a guard in a try that throws to a catch that returns, before a write after the try",
+      "where": {
+        "file": "next-shop/app/billing/actions.ts",
+        "line": 21
       }
     }
   ]

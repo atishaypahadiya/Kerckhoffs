@@ -10,6 +10,7 @@ node bin/kerckhoffs.js --version
 ```
 
 - Node.js 22 or later. No dependencies: nothing to install.
+- The command runs by any path to `bin/kerckhoffs.js`: directly, through a symlinked checkout or a symlink to the file, or through the bin link `npm link` and a global install make (`scripts/cli-test.js` runs each).
 - `<dir>`: the directory to scan, the owner's own code. `--out` may come before or after it.
 - `--out <file>`: where to write the report. Without it the report goes to `dist/reports/<basename of dir>/report.json` inside the KERCKHOFFS checkout, not the working directory.
 - `--version`: prints `kerckhoffs <version> <commit SHA>` and exits 0. The SHA is the full 40 characters of the checkout's HEAD, followed by ` (uncommitted changes)` when tracked files differ from it. A copy that is not its own git checkout (outside any checkout, or inside another repository, as the Agent Skill is once installed in a project) names no commit of git's: it prints `<ref> (skill installed from <repository>)` when `gh skill install` recorded its source in `SKILL.md`, and `commit unknown` otherwise. `--version` with anything else is bad usage.
@@ -68,7 +69,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 - `schema` `"report/1"`, `specialist` `"kerckhoffs"`, `version`, `status`, `reason` (when not complete), `subject` (the directory, relative to the working directory, never an absolute path), `started` (UTC, to the second), `findings`.
 - `status`:
   - `complete`: every check read everything in scope.
-  - `partial`: something could not be read. `reason` names each file and why. Findings may still be present.
+  - `partial`: something could not be read. `reason` names each file and why. Findings may still be present. A run that read no file at all, because the directory is empty or every file in it is excluded, is partial too, with a reason saying so: it judged nothing, so it never exits 0.
   - `complete` means every file a check depends on in particular was read. A file's encoding alone never makes a report partial: UTF-16 files are decoded as UTF-16, and other text that is not UTF-8 (Latin-1, stray bytes) is read as UTF-8 with U+FFFD in place of the bytes that are not, so its code, keys, lines and columns are still right. A binary file under a text name (not UTF-8, with more than one byte in twenty a control character) depends on its kind. A kind a check exists to read (an `.env` file, a migration, a Firebase rules file, a `package.json` or a lockfile) is unread: the report is partial and names it. Any other file the checks sweep (source, markup, documents) is skipped: the report stays complete, `kerckhoffs.scope.notes` names each one and says why, `kerckhoffs.scope.skipped` counts them, and so does the summary line.
   - Known limit: a file is taken as UTF-16 when at least nine of its byte pairs in ten fit (every pair, when the bytes are also valid UTF-8). Up to a tenth of an accepted file can therefore be bytes in another encoding, which are read as the wrong characters and not scanned as what they are.
   - `refused`: nothing was judged (`<dir>` is not a readable directory, or the config is unreadable). `findings` is empty.

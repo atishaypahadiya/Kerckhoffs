@@ -347,7 +347,7 @@ const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckho
 ok('exit 64: no directory given', cli() === 64, `got ${cli()}`);
 ok('exit 64: --out without a file', cli(join(UNIT, 'empty'), '--out') === 64);
 ok('exit 2: a directory that does not exist is refused', cli(join(UNIT, 'missing'), '--out', join(UNIT, 'missing.json')) === 2);
-ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 0);
+ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNIT, 'empty'), '--out', join(UNIT, 'empty.json')) === 3);
 // pretty: SQL as written, for messages; strings untouched.
 {
   const cases = [
@@ -420,6 +420,20 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   }
   const last = tokenize('const user = await requireUser(req); db.write();');
   ok('routes: const user = await requireUser(req) guards what follows', guardAt(last, 0, last.length - 1) >= 0 && guardAt(last, 0, last.length - 1) < last.findIndex((t) => t.value === 'write'));
+  // A guard inside a top-level try counts when it leaves the function
+  // whichever way it goes.
+  const guards = (src) => { const t = tokenize(src); const g = guardAt(t, 0, t.length - 1); return g >= 0 && g < t.findIndex((x) => x.value === 'write'); };
+  for (const [label, src, want] of [
+    ['a throw to a catch that returns', "try { const session = await auth(); if (!session) throw new Error('x'); db.write(); } catch { return null; }", true],
+    ['a throw to a catch that rethrows', "try { const session = await auth(); if (!session) throw new Error('x'); } catch (e) { log(e); throw e; } db.write();", true],
+    ['a throw with no catch (try ... finally)', "try { const session = await auth(); if (!session) throw new Error('x'); } finally { done(); } db.write();", true],
+    ['a return, whatever the catch does', "try { const session = await auth(); if (!session) return null; } catch (e) { log(e); } db.write();", true],
+    ['a refusing call, to a catch that returns', 'try { const u = await requireUser(req); db.write(); } catch { return null; }', true],
+    ['a throw to a catch that only logs', "try { const session = await auth(); if (!session) throw new Error('x'); } catch (e) { log(e); } db.write();", false],
+    ['a refusing call, to a catch that only logs', 'try { const u = await requireUser(req); } catch (e) { log(e); } db.write();', false],
+    ['a throw to a catch that returns only in a branch', "try { const session = await auth(); if (!session) throw new Error('x'); } catch (e) { if (e.fatal) return null; } db.write();", false],
+    ['a guard in an if block inside the try', "try { if (flag) { const session = await auth(); if (!session) return null; } } catch { return null; } db.write();", false],
+  ]) ok(`routes: in a top-level try, ${label} ${want ? 'guards' : 'does not guard'} the write`, guards(src) === want);
 }
 // ---- lib/body.js ----
 {

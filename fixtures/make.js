@@ -9,7 +9,7 @@
 //   fixtures/<check>/defects.json   where each planted defect and decoy is
 //
 // Usage: node fixtures/make.js           write everything
-//        node fixtures/make.js --check   exit 1 if anything on disk differs
+//        node fixtures/make.js --check   exit 1 if anything on disk differs, and say so when nothing does
 //
 // Local only, never installed or deployed. Every secret-shaped value is an
 // issuer-documented prefix followed by KERCKHOFFS_FIXTURE_NOT_A_KEY, a value
@@ -20,7 +20,7 @@
 // gives them their real names there (realNames). defects.json uses the real
 // names, the paths the scanned copy has.
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync, realpathSync } from 'node:fs';
 import { join, dirname, relative, sep, posix } from 'node:path';
 import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -2064,7 +2064,9 @@ const OBJECT_OWNERSHIP_APPS = [{
 // the research: the ownership check runs only inside if (session), so an
 // anonymous request skips it. Decoys: open sign-up and contact forms, a
 // webhook, a top-level guard, middleware, an app.use prefix, and a write
-// made only for signed-in callers.
+// made only for signed-in callers. In next-shop, server actions wrapped in
+// try: guards that throw to a catch that returns are decoys, and k07Nc's
+// guard throws to a catch that only logs.
 const UNAUTH_WRITE_APPS = [{
   dir: '',
   files: {
@@ -2183,6 +2185,45 @@ const UNAUTH_WRITE_APPS = [{
       '  const session = await auth();',
       { line: "  if (!session) throw new Error('sign in');", decoy: 'x07N-03', title: 'App Router: a server action that refuses a missing session before its write' },
       "  await db.query('insert into reviews (product_id, user_id, body) values ($1, $2, $3)', [String(formData.get('productId')), session.user.id, String(formData.get('body'))]);",
+      '}',
+    ],
+    // Server actions that wrap their body in try: a guard that throws
+    // refuses only when the catch leaves too.
+    'app/billing/actions.ts': [
+      ...ACTION_IMPORTS,
+      'export async function cancelPlan() {',
+      '  try {',
+      '    const session = await auth();',
+      { line: "    if (!session) throw new Error('sign in');", decoy: 'x07N-04', title: 'App Router: a server action whose whole body is in a try; the guard throws to a catch that returns, so a missing session never reaches the write' },
+      "    await db.query('update plans set cancelled_at = now() where user_id = $1', [session.user.id]);",
+      '    return { ok: true };',
+      '  } catch {',
+      "    return { error: 'could not cancel the plan' };",
+      '  }',
+      '}',
+      '',
+      'export async function renameTeam(formData: FormData) {',
+      '  let session: Awaited<ReturnType<typeof auth>> = null;',
+      '  try {',
+      '    session = await auth();',
+      { line: "    if (!session) throw new Error('sign in');", decoy: 'x07N-05', title: 'App Router: a guard in a try that throws to a catch that returns, before a write after the try' },
+      '  } catch {',
+      "    return { error: 'sign in' };",
+      '  }',
+      "  await db.query('update teams set name = $1 where owner_id = $2', [String(formData.get('name')), session.user.id]);",
+      '  return { ok: true };',
+      '}',
+      '',
+      'export async function chooseCurrency(formData: FormData) {',
+      '  let session: Awaited<ReturnType<typeof auth>> = null;',
+      '  try {',
+      '    session = await auth();',
+      { v: "    if (!session) throw new Error('sign in');", c: "    if (!session) return { error: 'sign in' };", planted: 'k07Nc', title: 'App Router: a guard in a try throws to a catch that only logs, so a request with no session falls through to the write after the try', with: [{ file: 'app/billing/actions.ts', find: "query('update accounts set currency" }] },
+      '  } catch (error) {',
+      '    console.error(error);',
+      '  }',
+      "  await db.query('update accounts set currency = $1 where owner_id = $2', [String(formData.get('currency')), session?.user.id ?? null]);",
+      '  return { ok: true };',
       '}',
     ],
   },
@@ -4834,10 +4875,15 @@ function writeAll() {
   return built;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Run as a script by any path to this file (bin/kerckhoffs.js does the
+// same): Node gives the main module its real path, so argv[1] as invoked,
+// through a symlinked checkout, is compared by its real path too.
+const invoked = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (process.argv[1] && invoked()) {
   if (process.argv.includes('--check')) {
     const d = diff();
     for (const s of d) console.error(s);
+    if (!d.length) console.log('fixtures match the table in fixtures/make.js');
     process.exit(d.length ? 1 : 0);
   }
   for (const { check, spec } of writeAll()) console.log(`wrote fixtures/${check}/: ${spec.defects.length} planted, ${spec.decoys.length} decoys`);

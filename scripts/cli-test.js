@@ -11,7 +11,7 @@
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync, cpSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync, cpSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
@@ -212,6 +212,65 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
   const r = cli(clean, '--live', url, '--out', at);
   const rep = json(at);
   ok(`--live ${url.replace('hunter2', '***')}: refused, exit 2, nothing sent, and no credential in the report`, r.status === 2 && rep?.status === 'refused' && rep.findings.length === 0 && /nothing was sent/.test(rep.reason) && !JSON.stringify(rep).includes('hunter2'), `exit ${r.status}: ${rep?.reason ?? r.stderr}`);
+}
+
+// The command run by a path that is not its real one: a symlinked checkout,
+// a symlink to the file (run by node, and run directly by its shebang), and
+// the bin link npm link makes. Each must scan and exit as a direct run does;
+// a run that scans nothing must never exit 0.
+{
+  const links = join(OUT, 'links');
+  mkdirSync(links, { recursive: true });
+  symlinkSync(ROOT, join(links, 'checkout'));
+  symlinkSync(BIN, join(links, 'kerckhoffs'));
+  const prefix = join(links, 'npm-prefix');
+  const npmEnv = { ...process.env, npm_config_prefix: prefix, npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false' };
+  const linked = spawnSync('npm', ['link', '--offline', '--ignore-scripts'], { cwd: ROOT, env: npmEnv, encoding: 'utf8' });
+  ok('npm link: links the command into a scratch prefix', linked.status === 0 && existsSync(join(prefix, 'bin', 'kerckhoffs')), linked.stderr.trim().split('\n').at(-1));
+  // npm link marks the bin executable; it is committed so, and linking
+  // changes nothing in the checkout.
+  const changed = spawnSync('git', ['-C', ROOT, 'status', '--porcelain', '--', 'bin', 'package.json', 'package-lock.json', 'node_modules'], { encoding: 'utf8' });
+  ok('npm link: leaves the checkout as it was (bin/kerckhoffs.js is committed executable)', changed.status !== 0 || changed.stdout.trim() === '', changed.stdout.trim());
+  const ways = [
+    ['through a symlinked checkout', process.execPath, [join(links, 'checkout', 'bin', 'kerckhoffs.js')]],
+    ['through a symlink to the file, run by node', process.execPath, [join(links, 'kerckhoffs')]],
+    ['through a symlink to the file, run by its shebang', join(links, 'kerckhoffs'), []],
+    ['through the bin link npm link makes', join(prefix, 'bin', 'kerckhoffs'), []],
+  ];
+  for (const [label, cmd, pre] of ways) {
+    const at = join(links, 'report.json');
+    rmSync(at, { force: true });
+    const r = spawnSync(cmd, [...pre, vulnerable, '--out', at], { cwd: ROOT, env: npmEnv, encoding: 'utf8' });
+    const rep = json(at);
+    const direct = json(join(OUT, 'direct.json')) ?? (cli(vulnerable, '--out', join(OUT, 'direct.json')), json(join(OUT, 'direct.json')));
+    ok(`${label}: scans, writes the report and exits 1 on findings, as a direct run does`, r.status === 1 && rep?.status === direct?.status && rep?.findings.length === direct?.findings.length && rep.findings.length > 0 && /^complete: \d+ finding/.test(r.stdout.trim().split('\n').at(-1) ?? ''), `exit ${r.status}, ${rep ? `${rep.findings.length} findings` : 'no report'}${r.stderr ? `, ${r.stderr.trim().split('\n')[0]}` : ''}`);
+    const v = spawnSync(cmd, [...pre, '--version'], { cwd: ROOT, env: npmEnv, encoding: 'utf8' });
+    ok(`${label}: --version prints the version line`, v.status === 0 && /^kerckhoffs \d+\.\d+\.\d+ /.test(v.stdout), `exit ${v.status}: ${v.stdout.trim() || '(nothing printed)'}`);
+  }
+  // The fixture generator, run through the symlinked checkout: its --check
+  // must run (and say the fixtures match), not exit 0 having done nothing.
+  for (const [label, path] of [['directly', join(ROOT, 'fixtures', 'make.js')], ['through a symlinked checkout', join(links, 'checkout', 'fixtures', 'make.js')]]) {
+    const m = spawnSync(process.execPath, [path, '--check'], { cwd: ROOT, encoding: 'utf8' });
+    ok(`fixtures/make.js --check ${label}: runs and says the fixtures match the table`, m.status === 0 && /^fixtures match the table in fixtures\/make\.js/m.test(m.stdout), `exit ${m.status}: ${m.stdout.trim() || m.stderr.trim() || '(nothing printed)'}`);
+  }
+  rmSync(links, { recursive: true, force: true });
+}
+
+// A run that reads no file is partial, never complete: an empty directory,
+// or one whose every file the config excludes, exits 3 and says why.
+{
+  const nothing = join(OUT, 'cli-nothing');
+  mkdirSync(join(nothing, 'app'), { recursive: true });
+  writeFileSync(join(nothing, 'app', 'server.js'), "app.post('/x', (req, res) => res.end());\n");
+  writeFileSync(join(nothing, 'kerckhoffs.config.json'), JSON.stringify({ exclude: ['app/', 'kerckhoffs.config.json'] }) + '\n');
+  for (const [label, d] of [['an empty directory', join(OUT, 'cli-empty')], ['a directory whose every file is excluded', nothing]]) {
+    mkdirSync(d, { recursive: true });
+    const at = join(OUT, 'nothing.json');
+    rmSync(at, { force: true });
+    const r = cli(d, '--out', at);
+    const rep = json(at);
+    ok(`${label}: partial, exit 3, the reason saying no file was read`, r.status === 3 && rep?.status === 'partial' && /no file .* was read/.test(rep.reason ?? ''), `exit ${r.status}: ${rep?.status} ${rep?.reason ?? ''}`);
+  }
 }
 
 console.log(failed ? `\n${failed} CLI case(s) failed` : '\nevery documented invocation behaves');
