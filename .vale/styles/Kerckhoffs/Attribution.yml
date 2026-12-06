@@ -7,8 +7,6 @@ tokens:
   - 'co-authored-by'
   - '(?:generated|written|built|made|created|authored|drafted|produced) (?:by|with|using) (?:an? |the )?(?:AI|LLM|language model|model|assistant|agent|chatbot|bot)'
   - '(?:AI|LLM|agent|assistant|model)[- ](?:generated|written|authored|assisted|made|built)'
-  - 'Cl[a]ude'
-  - 'Anthrop[i]c'
   - 'Chat ?GPT'
   - 'Open ?A[I]'
   - 'Copil[o]t'
