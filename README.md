@@ -2,7 +2,7 @@
 
 Security verification for apps on Supabase and Firebase.
 
-Kerckhoffs reads your source, your build and your access rules, and shows you what an attacker could reach.
+Kerckhoffs checks the apps coding agents write. It reads your source, your build and your access rules, and shows you what an attacker could reach.
 
 <!-- run: cwd=kerckhoffs expect=1 stdout="^complete: [0-9]+ finding" -->
 ```sh
