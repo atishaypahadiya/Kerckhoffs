@@ -8,6 +8,7 @@
 
 - [Reference](reference/README.md): the command and its flags, every check with its rules and limits, the exit codes, the output format and the configuration keys, generated from the code.
 - [The contract](CONTRACT.md): the inputs, outputs and guarantees in one page.
+- [Decisions](decisions.md): the owner's decisions D1 to D7, cited from the code and the fixture plan.
 
 ## Explanation
 
