@@ -112,11 +112,11 @@
       "type": "object",
       "required": ["requests"],
       "additionalProperties": false,
-      "description": "For a finding observed live: the requests that show it (method, concrete path, who sent them, the status), never bodies, cookies or tokens.",
+      "description": "For a finding observed live: the requests that show it (method, concrete path, who sent them, the status), never bodies, cookies or tokens; none for a route reported as not tested.",
       "properties": {
         "requests": {
           "type": "array",
-          "minItems": 1,
+          "description": "Empty only for an info finding saying a route was not tested (the rate-limit probe's budget did not cover it).",
           "items": {
             "type": "object",
             "required": ["method", "path", "as", "status"],
@@ -133,8 +133,23 @@
         "timing": {
           "type": "object",
           "additionalProperties": false,
-          "description": "For a timing-based finding: the measurements (ms) and their relative spread.",
-          "properties": { "values": { "type": "array", "items": { "type": "number" } }, "spread": { "type": "number" } }
+          "description": "For a verdict read from timing (auth-rate-limit, when no 429, Retry-After on a refusal or falling RateLimit-Remaining was seen). control: the GET path sent as a control, once before the probe's first attempt (controlFirst, its time) and once after each round's burst, or null when none could be used; baseline: with a control, the probe's first attempt less controlFirst. Each round: its first attempt, the median of its burst's last five attempts, with a control that round's control time and the last-five median less it (net), all in ms, and whether the round slowed.",
+          "required": ["control", "rounds"],
+          "properties": {
+            "control": { "type": ["string", "null"] },
+            "controlFirst": { "type": "number" },
+            "baseline": { "type": "number" },
+            "rounds": {
+              "type": "array",
+              "minItems": 5,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["first", "median", "slowed"],
+                "properties": { "first": { "type": "number" }, "median": { "type": "number" }, "control": { "type": "number" }, "net": { "type": "number" }, "slowed": { "type": "boolean" } }
+              }
+            }
+          }
         }
       }
     }

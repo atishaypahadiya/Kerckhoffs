@@ -162,6 +162,14 @@ const unverifiable = (name, access) => {
   ok('<dir> that does not exist: refused, exit 2, and the refusal is written', r.status === 2 && rep?.status === 'refused' && rep.findings.length === 0 && !rep.reason.includes(ROOT), `exit ${r.status}`);
 }
 {
+  // A report that cannot be written (its parent is a file): an internal
+  // failure, 70, said on standard error; no finding is printed.
+  const blocker = join(OUT, 'blocker');
+  writeFileSync(blocker, 'a file, not a directory\n');
+  const r = cli(vulnerable, '--out', join(blocker, 'report.json'));
+  ok('<dir>: a report that cannot be written is an internal failure: exit 70, said on standard error, nothing on standard output', r.status === 70 && /^kerckhoffs: internal failure during writing the report to .*blocker\/report\.json \(E[A-Z]+/.test(r.stderr) && r.stdout === '', `exit ${r.status}: ${r.stderr.trim()}`);
+}
+{
   const r = cli('--version');
   const sha = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
   const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
