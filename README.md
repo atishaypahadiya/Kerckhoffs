@@ -58,4 +58,4 @@ The [documentation](docs/README.md) holds the tutorial, the reference for every 
 
 ## Licence
 
-The licence is still to be chosen, so all rights are reserved for now. The Public Suffix List in `vendor/publicsuffix/` is under the [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/).
+Kerckhoffs is under the [MIT License](LICENSE), and the text in `docs/`, `reference/` and `research/` under [CC BY 4.0](docs/LICENSE). The bundled Public Suffix List is under the [Mozilla Public License 2.0](vendor/publicsuffix/LICENSE).
