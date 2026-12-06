@@ -6,7 +6,7 @@
 // the framework's own documentation (reference/SOURCES.md).
 
 import { existsSync, readFileSync } from 'node:fs';
-import { decode, unread, perFile, Plain } from './isolate.js';
+import { decode, stopped, perFile, Plain } from './isolate.js';
 import { join } from 'node:path';
 
 export const FRAMEWORKS = [
@@ -71,9 +71,9 @@ export function frameworksOf(dir, label = '.') {
   const at = (f) => (label === '.' ? f : `${label}/${f}`);
   let pkg;
   try {
-    pkg = JSON.parse(decode(readFileSync(join(dir, 'package.json'))));
+    pkg = JSON.parse(decode(readFileSync(join(dir, 'package.json')), true));
     if (typeof pkg !== 'object' || pkg === null || Array.isArray(pkg)) throw new Plain('not a JSON object');
-  } catch (e) { return { frameworks: [], notes: [], gaps: [unread(at('package.json'), e)] }; }
+  } catch (e) { const gaps = []; stopped(gaps, at('package.json'), e); return { frameworks: [], notes: [], gaps }; }
   const deps = new Set(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].flatMap((k) => (pkg[k] && typeof pkg[k] === 'object' ? Object.keys(pkg[k]) : [])));
   const notes = [];
   const gaps = [];

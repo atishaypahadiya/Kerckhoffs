@@ -50,7 +50,7 @@ const shown = (dir) => dir || '.';
 
 function readText(root, file) {
   if (statSync(join(root, file)).size > MAX) throw new Plain('larger than 1 MiB');
-  return decode(readFileSync(join(root, file)));
+  return decode(readFileSync(join(root, file)), true);
 }
 
 // The rules files a firebase.json names: [{ service, file, label }].

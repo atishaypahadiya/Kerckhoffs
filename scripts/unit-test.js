@@ -38,6 +38,7 @@ import { createHash } from 'node:crypto';
 import { scanLive } from '../bin/kerckhoffs.js';
 import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
 import { unreadFrameworks } from '../lib/route-frameworks.js';
+import { decode, Binary } from '../lib/isolate.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -875,6 +876,39 @@ ok('exit 0: an empty directory, complete with no findings', cli(join(UNIT, 'empt
   proj('kit-routes', { '@sveltejs/kit': '^2.0.0' }, ['src/routes']);
   const u = unreadFrameworks(dir).map((x) => `${x.project}:${x.id}:${x.line}`).sort().join(',');
   ok('frameworks: Fastify, the Pages Router (with pages/api) and SvelteKit (with src/routes) are named as not read; the App Router and a SvelteKit project with no routes are not', u === 'api:fastify:4,kit-routes:sveltekit:4,pages:next-pages:4', u);
+}
+
+// decode: a file's text whatever its encoding, or Binary.
+{
+  const text = "const a = 'café';\nconst b = 2;\n";
+  const u16 = (t, be) => { const b = Buffer.from(t, 'utf16le'); return be ? b.swap16() : b; };
+  const kind = (buf) => { try { return decode(buf); } catch (e) { return e instanceof Binary ? `Binary: ${e.message}` : `threw ${e.name}`; } };
+  ok('decode: UTF-8 is read as it is', kind(Buffer.from(text)) === text);
+  ok('decode: a UTF-8 byte order mark is dropped', kind(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)])) === text);
+  ok('decode: UTF-16 little-endian with a byte order mark is read exactly', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), u16(text, false)])) === text);
+  ok('decode: UTF-16 big-endian with a byte order mark is read exactly', kind(Buffer.concat([Buffer.from([0xfe, 0xff]), u16(text, true)])) === text);
+  ok('decode: UTF-16 little-endian without a byte order mark is read exactly', kind(u16(text, false)) === text);
+  ok('decode: UTF-16 big-endian without a byte order mark is read exactly', kind(u16(text, true)) === text);
+  ok('decode: UTF-16 that is all ASCII (valid UTF-8 byte for byte) is still read as UTF-16', kind(u16('const b = 2;\n', false)) === 'const b = 2;\n');
+  ok('decode: UTF-16 of an odd length loses only its last byte', kind(Buffer.concat([u16(text, true), Buffer.from([0x00])])).startsWith(text));
+  ok('decode: Latin-1 keeps its ASCII, lines and columns; each other byte is U+FFFD', kind(Buffer.from(text, 'latin1')) === text.replace('é', '�'));
+  ok('decode: stray bytes in UTF-8 text become U+FFFD and the rest is kept', kind(Buffer.concat([Buffer.from('a = 1 // '), Buffer.from([0xff, 0xfe, 0xc3, 0x28]), Buffer.from('\ncafé\n')])) === 'a = 1 // ���(\ncafé\n');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]), Buffer.from(Array.from({ length: 600 }, (_, i) => (i * 131 + 7) % 256))]);
+  ok('decode: bytes that are not UTF-8, one in ten of them control characters, are Binary, with the reason', kind(png) === 'Binary: a binary file (not UTF-8, and more than one byte in twenty is a control character)', kind(png).slice(0, 80));
+  ok('decode: UTF-32 with a byte order mark is Binary, not misread as UTF-16', kind(Buffer.from([0xff, 0xfe, 0, 0, 0x61, 0, 0, 0, 0x62, 0, 0, 0])).startsWith('Binary: '));
+  ok('decode: a binary file that begins like a UTF-16 byte order mark is Binary', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), png])).startsWith('Binary: '));
+  ok('decode: UTF-8 text with a NUL in it is read as before', kind(Buffer.from('a\0b café\n')) === 'a\0b café\n');
+  ok('decode: an empty file is empty text', kind(Buffer.alloc(0)) === '');
+  // Text that whatever loads the file would read is never hidden by a guess
+  // at the encoding or by a few bytes placed to look binary.
+  const later = 'MARKER_LINE=1\n';
+  const pad = (n) => u16('// padding line\n'.repeat(n), false);
+  ok('decode: UTF-8 text after UTF-16 padding, all of it valid UTF-8, is read as UTF-8', kind(Buffer.concat([pad(600), Buffer.from(later)])).includes(later));
+  ok('decode: UTF-8 text after a UTF-16 byte order mark is read, not turned into other characters', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(later)])).includes(later));
+  ok('decode: UTF-8 text after a byte order mark and as much UTF-16 padding is not passed off as UTF-16: it is Binary, which the report names', kind(Buffer.concat([Buffer.from([0xff, 0xfe]), pad(2), Buffer.from(later.repeat(2))])).startsWith('Binary: '));
+  ok('decode: text with a stray NUL and a byte that is not UTF-8 is read, not skipped', kind(Buffer.concat([Buffer.from([0xff, 0x00, 0x0a]), Buffer.from(later.repeat(4))])).includes(later));
+  ok('decode: a NUL far into text that is not UTF-8 changes nothing', kind(Buffer.concat([Buffer.from('café\n'.repeat(3000), 'latin1'), Buffer.from([0x00]), Buffer.from(later)])).includes(later));
+  ok('decode: binary data that begins after 8000 bytes of text is still Binary', kind(Buffer.concat([Buffer.from('a\n'.repeat(4000)), ...Array(40).fill(png)])).startsWith('Binary: '));
 }
 
 rmSync(UNIT, { recursive: true, force: true });

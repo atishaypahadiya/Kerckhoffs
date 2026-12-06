@@ -11,7 +11,7 @@
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync, cpSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
@@ -32,7 +32,9 @@ const partial = join(OUT, 'cli-partial');
 copyTwin('secret-public-prefix', 'clean', clean);
 copyTwin('secret-public-prefix', 'vulnerable', vulnerable);
 copyTwin('secret-public-prefix', 'clean', partial);
-writeFileSync(join(partial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+// A file that cannot be opened: a gap. (Bytes that are not UTF-8 are no gap.)
+writeFileSync(join(partial, '.env.local'), 'V=1\n');
+chmodSync(join(partial, '.env.local'), 0o000);
 // k11's clean twin is clean for k11; a clean project also keeps its .env
 // files out of git (secret-in-repo).
 for (const d of [clean, partial]) writeFileSync(join(d, '.gitignore'), '.env*\n');
@@ -72,6 +74,23 @@ for (const d of [clean, partial]) {
   ok('--out <file> <dir>: the flag may come first', r.status === 1 && json(at)?.findings.length > 0, `exit ${r.status}`);
 }
 {
+  // Binary files a sweep met are skipped: the run is complete, and the
+  // summary counts them.
+  const d = join(OUT, 'cli-skipped');
+  cpSync(clean, d, { recursive: true });
+  const blob = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]), Buffer.from(Array.from({ length: 600 }, (_, i) => (i * 131 + 7) % 256))]);
+  writeFileSync(join(d, 'blob.js'), blob);
+  writeFileSync(join(d, 'notes.md'), blob);
+  const at = join(OUT, 'skipped.json');
+  const r = cli(d, '--out', at);
+  const rep = json(at);
+  ok('<dir>: binary files under text names are skipped, the run is complete and exits 0, and the summary counts them', r.status === 0 && rep?.status === 'complete' && rep.kerckhoffs.scope.skipped === 2 && /^complete: 0 finding\(s\); 2 binary file\(s\) skipped, named in the report\. Report: /.test(r.stdout.trim().split('\n').at(-1)), `exit ${r.status}, ${r.stdout.trim().split('\n').at(-1)}`);
+  // The same bytes in an .env file: a check exists to read it, so a gap.
+  writeFileSync(join(d, '.env.local'), blob);
+  const p = cli(d, '--out', at);
+  ok('<dir>: a binary .env file is a gap: partial, exit 3, the file named', p.status === 3 && json(at)?.status === 'partial' && json(at).reason.includes('.env.local: not read, a binary file'), `exit ${p.status}, ${json(at)?.reason}`);
+}
+{
   const at = join(OUT, 'partial.json');
   const r = cli(partial, '--out', at);
   const rep = json(at);
@@ -90,7 +109,8 @@ for (const [d, extra] of [[infoOnly, ''], [infoPartial, ''], [infoAndError, '   
   writeFileSync(join(d, 'kerckhoffs.brief.json'), '{ "brief": 1, "firestore": { "products/{productId}": { "access": "public-read", "reason": "The catalogue is public." }, "orders/{orderId}": { "access": "server", "reason": "Written by the server." } } }\n');
   writeFileSync(join(d, 'firestore.rules'), `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /products/{productId} {\n      allow read: if true;\n    }\n${extra}  }\n}\n`);
 }
-writeFileSync(join(infoPartial, '.env.local'), Buffer.from([0x56, 0x3d, 0xff, 0xfe, 0x0a]));
+writeFileSync(join(infoPartial, '.env.local'), 'V=1\n');
+chmodSync(join(infoPartial, '.env.local'), 0o000);
 // A catch-all write behind a condition KERCKHOFFS cannot decide: a role
 // check is info and passes; an email-domain match is no role check and
 // fails the run.

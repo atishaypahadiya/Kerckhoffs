@@ -1210,6 +1210,78 @@ const P = 'secret-public-prefix';
   ok('prefix: a non-literal envPrefix falls back to VITE_ and says so', fps(r).includes(`${P}|frameworks/vite-env-prefix/.env#VITE_STRIPE_SECRET_KEY`) && JSON.stringify(r).includes('not a literal'));
 }
 
+// ---- encodings (lib/isolate.js decode) ----
+// A file's encoding is no gap. Text that is not UTF-8 is decoded and
+// scanned: the key planted in it is reported, at its line, and the run is
+// complete. A binary file under a text name is skipped with a note naming
+// it and the reason, and the run is complete. Either way every other
+// planted finding is still reported.
+{
+  const u16 = (t, be) => { const b = Buffer.from(t, 'utf16le'); return be ? b.swap16() : b; };
+  const KINDS = {
+    'bytes that are not UTF-8': (t, c) => Buffer.concat([Buffer.from(`${c} `), Buffer.from([0xff, 0xfe, 0xc3, 0x28, 0x0a]), Buffer.from(t)]),
+    'UTF-16 little-endian with a byte order mark': (t, c) => Buffer.concat([Buffer.from([0xff, 0xfe]), u16(`${c} café\n${t}`, false)]),
+    'UTF-16 big-endian with a byte order mark': (t, c) => Buffer.concat([Buffer.from([0xfe, 0xff]), u16(`${c} café\n${t}`, true)]),
+    'UTF-16 little-endian without a byte order mark': (t, c) => u16(`${c} café\n${t}`, false),
+    'UTF-16 big-endian without a byte order mark': (t, c) => u16(`${c} café\n${t}`, true),
+    'Latin-1': (t, c) => Buffer.from(`${c} café\n${t}`, 'latin1'),
+  };
+  const BINARY = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]), Buffer.from(Array.from({ length: 600 }, (_, i) => (i * 131 + 7) % 256))]);
+  const eq = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  const notesOf = (r) => r.kerckhoffs?.scope?.notes ?? [];
+  const rest = (check, r) => fps(report(check, 'vulnerable')).every((fp) => fps(r).includes(fp));
+  let n = 0;
+  for (const [kind, make] of Object.entries(KINDS)) {
+    n++;
+    // An .env file: the planted key is on line 2.
+    let d = copy(P, `enc-env-${n}`);
+    writeFileSync(join(d, '.env.local'), make(`VITE_STRIPE_SECRET_KEY=${KEYS_SK}\n`, '#'));
+    let r = scan(d, { only: [P] });
+    let f = r.findings.find((x) => x.fingerprint === `${P}|.env.local#VITE_STRIPE_SECRET_KEY`);
+    ok(`encoding: an .env file in ${kind} is scanned, and the run is complete`, r.status === 'complete' && f?.where.locations[0].line === 2 && rest(P, r), `${r.status}: ${r.reason ?? ''}; line ${f?.where.locations[0].line}`.slice(0, 300));
+    // A migration: its table without RLS is reported from that file.
+    d = copy(R, `enc-migration-${n}`);
+    const file = `${MIG}/20260199000000_encoded.sql`;
+    writeFileSync(join(d, file), make('create table public.encoded_later (id int);\n', '--'));
+    r = scan(d, { only: [R] });
+    f = r.findings.find((x) => x.where.locations[0].file === file);
+    ok(`encoding: a migration in ${kind} is scanned, and the run is complete`, r.status === 'complete' && f?.where.locations[0].line === 2 && rest(R, r), `${r.status}: ${r.reason ?? ''}; line ${f?.where.locations[0].line}`.slice(0, 300));
+  }
+  // A JavaScript file: a route in UTF-16 is read as the same route in UTF-8.
+  {
+    const src = "const express = require('express');\nconst app = express();\n// café\napp.post('/api/orders', (req, res) => { db.orders.insert(req.body); res.send('ok'); });\napp.listen(3000);\n";
+    const dirs = Object.fromEntries(['utf8', 'utf16', 'latin1'].map((k) => [k, join(OUT, 'enc-js', k)]));
+    for (const [k, dir] of Object.entries(dirs)) {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'package.json'), '{"dependencies":{"express":"4.19.2"}}');
+      writeFileSync(join(dir, 'server.js'), k === 'utf8' ? src : k === 'utf16' ? u16(src, false) : Buffer.from(src, 'latin1'));
+    }
+    const [a, b, c] = Object.values(dirs).map((dir) => scan(dir));
+    ok('encoding: a server file in UTF-16 or Latin-1 gives the findings of the same file in UTF-8', a.findings.length > 0 && b.status === 'complete' && c.status === 'complete' && eq(fps(a), fps(b)) && eq(fps(a), fps(c)) && eq(a.findings.map((x) => x.where), b.findings.map((x) => x.where)) && eq(a.findings.map((x) => x.where), c.findings.map((x) => x.where)), `${a.findings.length}, ${b.findings.length}, ${c.findings.length} findings; ${b.status}, ${c.status}`);
+  }
+  // Binary under a text name. A kind a check exists to read (.env files,
+  // migrations, Firebase rules, manifests) is a gap: the run is partial and
+  // names the file and the reason, with no note. A file a sweep of the tree
+  // met is skipped with a note and a count, and the run is as it was.
+  const skippedNotes = (r, file) => notesOf(r).filter((x) => x.startsWith(`${file}: skipped, a binary file`));
+  for (const [check, file] of [[P, '.env.local'], [P, 'frameworks/astro/.env.production'], [R, `${MIG}/20260199000000_binary.sql`], [P, 'frameworks/next/package.json'], [FO, 'apps/prototype/firestore.rules']]) {
+    const d = copy(check, `enc-binary-${file.replace(/\W+/g, '-')}`);
+    writeFileSync(join(d, file), BINARY);
+    const r = scan(d);
+    const named = (r.reason ?? '').split('; ').filter((x) => x.replace(/^not everything could be read: /, '').startsWith(`${file}: not read, a binary file`));
+    ok(`encoding: a binary ${file} is a gap: the run is partial and names it`, r.status === 'partial' && named.length === 1 && skippedNotes(r, file).length === 0 && !r.reason.includes(ROOT), `${r.status}: ${r.reason ?? ''}`.slice(0, 300));
+  }
+  for (const [check, file] of [[P, 'frameworks/next/src/blob.js'], [P, 'docs/notes.md'], [R, 'public/index.html']]) {
+    const d = copy(check, `enc-binary-${file.replace(/\W+/g, '-')}`);
+    mkdirSync(dirname(join(d, file)), { recursive: true });
+    writeFileSync(join(d, file), BINARY);
+    const r = scan(d);
+    const base = scan(copy(check, 'enc-binary-base'));
+    ok(`encoding: a binary ${file} is skipped with a note and counted, and is no gap`, r.status === base.status && r.reason === base.reason && skippedNotes(r, file).length === 1 && r.kerckhoffs.scope.skipped === 1 && base.kerckhoffs.scope.skipped === undefined && eq(fps(r), fps(base)), `${r.status}: ${r.reason ?? ''}; notes ${JSON.stringify(notesOf(r))}`.slice(0, 300));
+  }
+}
+
 // ---- per-file isolation (ground rule 8) ----
 // A malformed or unreadable file is that file's gap: the report is partial,
 // names the file, carries no value and no absolute path, and every other
@@ -1224,12 +1296,8 @@ const P = 'secret-public-prefix';
   const plantedOf = (check) => fps(report(check, 'vulnerable'));
   const scanOrCrash = (d, only) => { try { return scan(d, { only }); } catch (e) { return { status: 'crashed', reason: e.message, findings: [] }; } };
 
-  // .env: not UTF-8 text.
-  let d = copy(P, 'iso-env-bytes');
-  writeFileSync(join(d, '.env.local'), Buffer.concat([Buffer.from(`VITE_STRIPE_SECRET_KEY=${KEYS_SK}\nVITE_NOTE=`), Buffer.from([0xff, 0xfe, 0x00, 0x0a])]));
-  isolated('an .env file that is not UTF-8', scanOrCrash(d, [P]), '.env.local', plantedOf(P));
   // .env: unreadable.
-  d = copy(P, 'iso-env-mode');
+  let d = copy(P, 'iso-env-mode');
   chmodSync(join(d, '.env'), 0o000);
   const envMode = scanOrCrash(d, [P]);
   chmodSync(join(d, '.env'), 0o644);
@@ -1241,13 +1309,10 @@ const P = 'secret-public-prefix';
   writeFileSync(join(d, 'frameworks/next/package.json'), '{ "dependencies": { "next": ');
   isolated('a package.json that is not JSON', scanOrCrash(d, [P]), 'frameworks/next/package.json', plantedOf(P).filter((fp) => !fp.includes('frameworks/next/')));
 
-  // Migration: a string never closed, and one that is not UTF-8.
+  // Migration: a string never closed.
   d = copy(R, 'iso-migration');
   writeFileSync(join(d, MIG, '20260199000000_broken.sql'), "create table public.later (id int);\ninsert into public.later values ('never closed);\n");
   isolated('a migration with a string never closed', scanOrCrash(d, [R]), `${MIG}/20260199000000_broken.sql`, plantedOf(R));
-  d = copy(R, 'iso-migration-bytes');
-  writeFileSync(join(d, MIG, '20260199000000_bytes.sql'), Buffer.from([0x63, 0x72, 0xff, 0xfe, 0x0a]));
-  isolated('a migration that is not UTF-8', scanOrCrash(d, [R]), `${MIG}/20260199000000_bytes.sql`, plantedOf(R));
 
   // Bundle: a served source map that is not JSON, and a served file that
   // cannot be opened. The bundle's keys are still reported.
