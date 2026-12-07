@@ -23,6 +23,13 @@
 # Other private paths, such as an agent's instructions file, are named only in
 # the terms file, so no tracked file carries their names.
 #
+# A baseline outside the repository, ~/.config/specialists/baselines/kerckhoffs
+# (or $KERCKHOFFS_HYGIENE_BASELINE), lists blob ids whose content is not
+# scanned: old file versions kept in history by decision. A blob id names one
+# exact content, so any other version of the same file, and any new commit that
+# brings a listed line back, is scanned as usual. Paths and messages are always
+# checked.
+#
 # Usage:
 #   scripts/hygiene.sh staged          files staged for commit (pre-commit hook)
 #   scripts/hygiene.sh msg <file>      a commit message (commit-msg hook)
@@ -37,6 +44,15 @@ set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
 terms_file="$root/.kerckhoffs-private-terms"
+baseline_file="${KERCKHOFFS_HYGIENE_BASELINE:-$HOME/.config/specialists/baselines/kerckhoffs}"
+baselined=" "
+if [[ -f "$baseline_file" ]]; then
+  while read -r id _; do
+    [[ "$id" =~ ^[0-9a-f]{40}$ ]] && baselined="$baselined$id "
+  done < "$baseline_file"
+fi
+skipped=0
+in_baseline() { [[ "$baselined" == *" $1 "* ]] && skipped=$((skipped + 1)); }
 mode="${1:-}"
 
 # Refused at any depth, matched without case.
@@ -112,6 +128,7 @@ case "$mode" in
   staged)
     while IFS= read -r -d '' f; do
       check_path "$f" || continue
+      in_baseline "$(git rev-parse ":$f")" && continue
       scan "$f" < <(git show ":$f")
     done < <(git diff --cached --name-only --diff-filter=ACMR -z)
     ;;
@@ -122,7 +139,9 @@ case "$mode" in
   all)
     while IFS= read -r -d '' f; do
       check_path "$f" || continue
-      if [[ -f "$root/$f" ]]; then scan "$f" < "$root/$f"; fi
+      [[ -f "$root/$f" ]] || continue
+      in_baseline "$(git hash-object -- "$root/$f")" && continue
+      scan "$f" < "$root/$f"
     done < <(git ls-files -z)
     if git rev-parse --verify -q HEAD > /dev/null; then
       while IFS= read -r hash; do
@@ -150,11 +169,12 @@ case "$mode" in
         [[ "$type" == blob ]] || continue
         [[ "$seen" == *" $obj "* ]] && continue
         seen="$seen$obj "
+        in_baseline "$obj" && continue
         contents=$((contents + 1))
         scan "$short:$f" < <(git cat-file blob "$obj")
       done < <(git ls-tree -r -z "$c")
     done < <(git rev-list "$revs")
-    echo "hygiene: history $revs: $commits commits, $paths paths, $contents distinct contents checked" >&2
+    echo "hygiene: history $revs: $commits commits, $paths paths, $contents distinct contents checked, $skipped in the baseline skipped" >&2
     ;;
   *)
     echo "usage: scripts/hygiene.sh staged | msg <file> | all | history [revs]" >&2
