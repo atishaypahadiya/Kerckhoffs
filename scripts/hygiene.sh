@@ -43,7 +43,15 @@ mode="${1:-}"
 always_private='(^|/)([^/]*-)?private-terms'
 
 patterns="$(mktemp)"
-trap 'rm -f "$patterns"' EXIT
+text="$(mktemp)"
+trap 'rm -f "$patterns" "$text"' EXIT
+# A pattern written to dodge a plain search (a letter in brackets, an escape,
+# an optional group) still spells the term once regex syntax is removed, so
+# each line and path is matched as written and again without it. Group openers
+# and counted repeats go whole, or their ':' and digits would still split it.
+# A full stop goes only inside a word: one before a space ends a sentence, and
+# removing it would join two sentences into a phrase neither holds.
+strip='s/\(\?(<?[=!]|:)//g; s/\{[0-9,]*\}//g; s/\.([^[:space:]])/\1/g; s/[][\\(){}?*+|^$]//g'
 private_paths=()
 if [[ -f "$terms_file" ]]; then
   grep -vE '^[[:space:]]*(#|$)' "$terms_file" | grep -v '^private ' \
@@ -80,7 +88,7 @@ check_path() {
     report "$label is private and must not be committed"
     return 1
   fi
-  if [[ -s "$patterns" ]] && printf '%s\n' "$f" | grep -qEi -f "$patterns"; then
+  if [[ -s "$patterns" ]] && printf '%s\n' "$f" "$(printf '%s' "$f" | sed -E "$strip")" | grep -qEi -f "$patterns"; then
     report "$label: path matches a private term"
   fi
   return 0
@@ -89,13 +97,15 @@ check_path() {
 # Reads text on stdin; reports each matching line under the given name.
 # Binary content is skipped.
 scan() {
-  local name="$1" hits
+  local name="$1" hits n
   [[ -s "$patterns" ]] || return 0
-  hits="$(grep -InEi -f "$patterns" || true)"
+  cat > "$text"
+  grep -Iq '' "$text" || return 0
+  hits="$(grep -nEi -f "$patterns" "$text" | cut -d: -f1; sed -E "$strip" "$text" | grep -nEi -f "$patterns" | cut -d: -f1)" || true
   [[ -z "$hits" ]] && return 0
-  while IFS= read -r hit; do
-    report "$name:${hit%%:*} matches a private term: ${hit#*:}"
-  done <<< "$hits"
+  while IFS= read -r n; do
+    report "$name:$n matches a private term: $(sed -n "${n}p" "$text")"
+  done < <(sort -nu <<< "$hits")
 }
 
 case "$mode" in
