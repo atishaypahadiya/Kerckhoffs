@@ -1,7 +1,7 @@
 // hygiene.sh against a terms list of made-up words, in a scratch repository:
 // a term must fail whether it is written plainly or split by regex syntax, in
 // a file, a path or a commit message, and ordinary text must pass. A baseline
-// of blob ids skips exactly those contents and nothing else.
+// of blob ids skips exactly those contents in history mode and nowhere else.
 //
 // Usage: node scripts/hygiene-test.js     exit 0 when every case holds
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -94,7 +94,8 @@ const kept = git('rev-parse', 'HEAD:rule.yml').trim();
 writeFileSync(BASELINE, `# test baseline\n${kept}  # rule.yml\n`);
 const base = hygiene('history', 'HEAD~1..HEAD');
 ok('baseline: history skips the listed blob and says so', base.status === 0 && /1 in the baseline skipped/.test(base.stderr), `exit ${base.status}: ${base.stderr.trim()}`);
-ok('baseline: all skips the listed blob in the working tree', hygiene('all').status === 0);
+const tree = hygiene('all');
+ok('baseline: all ignores it, so the listed version in the tree is refused', tree.status !== 0 && /rule\.yml:2 matches a private term/.test(tree.stderr), `exit ${tree.status}: ${tree.stderr.trim()}`);
 writeFileSync(join(SCRATCH, 'rule.yml'), "tokens:\n  - 'Zor[b]lax'\n  - 'another'\n");
 git('commit', '-q', '-am', 'another version');
 const other = hygiene('history', 'HEAD~1..HEAD');
@@ -105,11 +106,12 @@ writeFileSync(join(SCRATCH, 'rule.yml'), "tokens:\n  - 'more'\n  - 'Zor[b]lax'\n
 git('commit', '-q', '-am', 'the line comes back');
 const back = hygiene('history', 'HEAD~1..HEAD');
 ok('baseline: a new commit bringing the line back is refused', back.status !== 0 && /:rule\.yml:3 matches a private term/.test(back.stderr), `exit ${back.status}: ${back.stderr.trim()}`);
-writeFileSync(join(SCRATCH, 'copy.yml'), "tokens:\n  - 'Zor[b]lax'\n");
-git('add', 'copy.yml');
-ok('baseline: the exact listed content is skipped wherever it is staged, being the same blob', hygiene('staged').status === 0 && git('rev-parse', ':copy.yml').trim() === kept);
+writeFileSync(join(SCRATCH, 'rule.yml'), "tokens:\n  - 'Zor[b]lax'\n");
+git('add', 'rule.yml');
+const restored = hygiene('staged');
+ok('baseline: staged ignores it, so the listed version restored byte for byte is refused at commit time', git('rev-parse', ':rule.yml').trim() === kept && restored.status !== 0 && /rule\.yml:2 matches a private term/.test(restored.stderr), `exit ${restored.status}: ${restored.stderr.trim()}`);
 git('reset', '-q');
-rmSync(join(SCRATCH, 'copy.yml'));
+git('checkout', '--', 'rule.yml');
 rmSync(BASELINE);
 const none = hygiene('history', 'HEAD~4..HEAD~3');
 ok('baseline: without it, the listed blob is refused again', none.status !== 0 && /:rule\.yml:2 matches a private term/.test(none.stderr), `exit ${none.status}: ${none.stderr.trim()}`);
