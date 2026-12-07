@@ -24,11 +24,11 @@
 # the terms file, so no tracked file carries their names.
 #
 # A baseline outside the repository, ~/.config/specialists/baselines/kerckhoffs
-# (or $KERCKHOFFS_HYGIENE_BASELINE), lists blob ids whose content is not
-# scanned: old file versions kept in history by decision. A blob id names one
-# exact content, so any other version of the same file, and any new commit that
-# brings a listed line back, is scanned as usual. Paths and messages are always
-# checked.
+# (or $KERCKHOFFS_HYGIENE_BASELINE), lists blob ids whose content history mode
+# does not scan: old file versions kept in history by decision. Only history
+# mode reads it, so staged and all still refuse a listed version restored byte
+# for byte. A blob id names one exact content, so any other version of the same
+# file is scanned as usual. Paths and messages are always checked.
 #
 # Usage:
 #   scripts/hygiene.sh staged          files staged for commit (pre-commit hook)
@@ -128,7 +128,6 @@ case "$mode" in
   staged)
     while IFS= read -r -d '' f; do
       check_path "$f" || continue
-      in_baseline "$(git rev-parse ":$f")" && continue
       scan "$f" < <(git show ":$f")
     done < <(git diff --cached --name-only --diff-filter=ACMR -z)
     ;;
@@ -140,7 +139,6 @@ case "$mode" in
     while IFS= read -r -d '' f; do
       check_path "$f" || continue
       [[ -f "$root/$f" ]] || continue
-      in_baseline "$(git hash-object -- "$root/$f")" && continue
       scan "$f" < "$root/$f"
     done < <(git ls-files -z)
     if git rev-parse --verify -q HEAD > /dev/null; then
