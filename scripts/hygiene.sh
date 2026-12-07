@@ -30,6 +30,10 @@
 # for byte. A blob id names one exact content, so any other version of the same
 # file is scanned as usual. Paths and messages are always checked.
 #
+# Content is read as stored bytes (git cat-file, or the file on disk for all),
+# so no attributes, filters or textconv drivers from any tree decide what is
+# seen, and nothing is skipped as binary.
+#
 # Usage:
 #   scripts/hygiene.sh staged          files staged for commit (pre-commit hook)
 #   scripts/hygiene.sh msg <file>      a commit message (commit-msg hook)
@@ -59,8 +63,11 @@ mode="${1:-}"
 always_private='(^|/)([^/]*-)?private-terms'
 
 patterns="$(mktemp)"
+raw="$(mktemp)"
 text="$(mktemp)"
-trap 'rm -f "$patterns" "$text"' EXIT
+joined="$(mktemp)"
+errs="$(mktemp)"
+trap 'rm -f "$patterns" "$raw" "$text" "$joined" "$errs"' EXIT
 # A pattern written to dodge a plain search (a letter in brackets, an escape,
 # an optional group) still spells the term once regex syntax is removed, so
 # each line and path is matched as written and again without it. Group openers
@@ -110,17 +117,42 @@ check_path() {
   return 0
 }
 
-# Reads text on stdin; reports each matching line under the given name.
-# Binary content is skipped.
+# Reads content on stdin; reports each matching line under the given name.
+# Text is matched in the caller's locale, so a pattern's non-ASCII punctuation
+# classes keep working. Content grep calls binary (a NUL byte, or bytes invalid
+# in the locale) is matched as bytes in the C locale instead of being skipped,
+# so a NUL early in a text file hides nothing: once with each NUL read as a
+# space, and once with NULs removed, so ASCII stored as UTF-16 (PDF and font
+# metadata) reads as text. Line numbers hold in both, as only NULs change.
+# Text the locale's tools reject partway (an illegal byte sequence) goes the
+# byte path too, as their errors would otherwise drop the rest of it.
 scan() {
-  local name="$1" hits n
+  local name="$1" hits n binary=0
   [[ -s "$patterns" ]] || return 0
-  cat > "$text"
-  grep -Iq '' "$text" || return 0
-  hits="$(grep -nEi -f "$patterns" "$text" | cut -d: -f1; sed -E "$strip" "$text" | grep -nEi -f "$patterns" | cut -d: -f1)" || true
+  cat > "$raw"
+  if grep -Iq '' "$raw" || [[ ! -s "$raw" ]]; then
+    cp "$raw" "$text"
+    hits="$({ grep -nEi -f "$patterns" "$text" | cut -d: -f1; sed -E "$strip" "$text" | grep -nEi -f "$patterns" | cut -d: -f1; } 2>"$errs")" || true
+    [[ -s "$errs" ]] && binary=1
+  else
+    binary=1
+  fi
+  if (( binary )); then
+    hits="$(export LC_ALL=C
+      tr '\000' ' ' < "$raw" > "$text"
+      tr -d '\000' < "$raw" > "$joined"
+      for v in "$text" "$joined"; do
+        grep -anEi -f "$patterns" "$v" | cut -d: -f1
+        sed -E "$strip" "$v" | grep -anEi -f "$patterns" | cut -d: -f1
+      done)" || true
+  fi
   [[ -z "$hits" ]] && return 0
   while IFS= read -r n; do
-    report "$name:$n matches a private term: $(sed -n "${n}p" "$text")"
+    if (( binary )); then
+      report "$name:$n matches a private term (binary content): $(LC_ALL=C sed -n "${n}p" "$text" | LC_ALL=C tr -d '\001-\010\013-\037\177' | LC_ALL=C tr '\200-\377' '?' | LC_ALL=C cut -b1-160)"
+    else
+      report "$name:$n matches a private term: $(sed -n "${n}p" "$text")"
+    fi
   done < <(sort -nu <<< "$hits")
 }
 
@@ -128,12 +160,12 @@ case "$mode" in
   staged)
     while IFS= read -r -d '' f; do
       check_path "$f" || continue
-      scan "$f" < <(git show ":$f")
+      scan "$f" < <(git cat-file blob ":$f")
     done < <(git diff --cached --name-only --diff-filter=ACMR -z)
     ;;
   msg)
     [[ -n "${2:-}" ]] || { echo "usage: scripts/hygiene.sh msg <file>" >&2; exit 2; }
-    scan "commit message" < <(grep -v '^#' "$2" || true)
+    scan "commit message" < <(LC_ALL=C grep -av '^#' "$2" || true)
     ;;
   all)
     while IFS= read -r -d '' f; do
