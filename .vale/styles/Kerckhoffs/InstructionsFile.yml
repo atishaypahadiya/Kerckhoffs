@@ -1,5 +1,5 @@
-# No mention of an agent's private instructions file in the docs: readers
-# have no such file, so naming one points them at nothing.
+# An agent's instructions file is never committed, so the docs don't refer
+# to one.
 extends: existence
 message: "'%s' names a private instructions file."
 level: error
