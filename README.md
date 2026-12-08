@@ -2,6 +2,8 @@
 
 Security verification for apps on Supabase and Firebase.
 
+Part of [Trimates](https://atishaypahadiya.github.io/Trimates/#kerckhoffs), three verifiers for your web app.
+
 Kerckhoffs checks the apps coding agents write. It reads your source, your build and your access rules, and shows you what an attacker could reach.
 
 <!-- run: cwd=kerckhoffs expect=1 stdout="^complete: [0-9]+ finding" -->
