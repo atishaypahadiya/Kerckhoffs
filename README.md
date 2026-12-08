@@ -60,4 +60,4 @@ The [documentation](docs/README.md) holds the tutorial, the reference for every 
 
 ## Licence
 
-Kerckhoffs is under the [MIT License](LICENSE), and the text in `docs/`, `reference/` and `research/` under [CC BY 4.0](docs/LICENSE). The bundled Public Suffix List is under the [Mozilla Public License 2.0](vendor/publicsuffix/LICENSE).
+Kerckhoffs is under the [MIT License](LICENSE), and the text in `docs/`, `reference/`, `research/` and `skills/kerckhoffs/reference/` under [CC BY 4.0](docs/LICENSE). The bundled Public Suffix List, in `vendor/publicsuffix/` and `skills/kerckhoffs/vendor/publicsuffix/`, is under the [Mozilla Public License 2.0](vendor/publicsuffix/LICENSE).
