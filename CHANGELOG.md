@@ -2,6 +2,84 @@
 
 Each section is the release's notes, as published.
 
+## 0.4.0 (2026-12-08)
+
+Adds an Agent Skill and a GitHub Action, reads files in any text encoding, and rebuilds live mode's rate-limit probe. Each change is built and tested.
+
+### Baseline-affecting
+
+- **Files 0.3.1 could not read are scanned.** What a UTF-16 file, or text that is not UTF-8, holds shows as new.
+- **A route whose guard sits inside a top-level `try`** is no longer reported by `unauthenticated-write` or the checks that read the same guard. A baseline sees those findings as gone.
+- **`dynamic-eval` no longer reports `setTimeout` or `setInterval` given a function written in place.** A baseline sees those findings as gone.
+- **`auth-rate-limit` judges each sign-in route anew** (below). A route limited by a delay, or only in `RateLimit` headers, is no longer a finding. A baseline sees it as gone.
+- **New info findings** from `auth-rate-limit`: "Not tested" for a route the request budget does not reach, "limited by a delay", and "Timing unreliable" in its new sense. A baseline sees them as new.
+- **`limiter-spoofable-key` also follows a falling count**, not only a refusal, so it can report routes 0.3.1 did not.
+
+### Changed
+
+- **Files in any text encoding are read.**
+  - UTF-16 is decoded as UTF-16.
+  - Other text that is not UTF-8 is read as UTF-8, with U+FFFD for the bytes that are not. Its code, lines and columns stay right.
+  - Neither makes a run partial.
+- **Binary files.** A file is binary when more than one byte in twenty is a control character.
+  - A binary `.env` file, migration, Firebase rules file, `package.json` or lockfile is unread, and the report is partial.
+  - Any other binary file is skipped, named in the scope notes and counted in the summary line.
+- **`auth-rate-limit` reads counts first.**
+  - A 429, a `Retry-After` on a 4xx or 5xx answer, or a falling remaining count is a limit.
+  - The count comes from `RateLimit-Remaining`, `RateLimit-Limit` and `RateLimit-Reset`, their `X-RateLimit-` spellings, or the single `RateLimit` field with `RateLimit-Policy`.
+  - A `Retry-After` on a 2xx or 3xx answer is noted, not taken as a limit.
+- **Timing is read only without a limit.**
+  - Each sign-in route gets 5 rounds: one attempt, then a burst of 20, sent one at a time.
+  - Each round is compared with the first attempt, both less a control `GET` outside sign-in.
+  - No round slowed is a finding. Every round slowed is info: limited by a delay, which does not stop parallel clients. A mix is info, "Timing unreliable".
+  - The load gate and the 10% spread lock are gone.
+- **A request budget replaces the five-route cap.** The probe sends at most 565 requests, five routes at their most. A route with a limit stops early, so more routes fit.
+- **Live mode treats the target as untrusted.**
+  - Headers over 16 KB make that request unreadable. A body is read to 1 MB, and a cut JSON body is not parsed. A request ends after 10 s, quiet or trickling.
+  - Names the app sends (headers, cookie attributes, rate-limit policies, CSP directives) never reach an object's prototype.
+  - What the app sent reaches a message only as a short printable value.
+  - A request that cannot be read leaves only its route unjudged. The report is partial, and every other verdict stands.
+- **`--version` names no commit of an enclosing repository.** An installed skill prints the ref and repository `gh skill install` recorded; any other copy outside its own checkout prints `commit unknown`.
+
+### Added
+
+- **An Agent Skill** in `skills/kerckhoffs/`.
+  - `SKILL.md` tells a coding agent when to scan, to ask before live mode, how to read the report and how to apply fixes.
+  - It carries copies of the command, checks, schemas, rules and contract, and needs no setup.
+  - Install it with `gh skill install atishaypahadiya/kerckhoffs kerckhoffs --pin v0.4.0`.
+- **A GitHub Action**, `action.yml`: one step that scans a path, writes the findings to the job summary and uploads the report.
+  - Outputs: the status, the error, warning and info counts, the exit code and the report path.
+  - `fail-on` (`errors`, `warnings` or `never`, default `warnings`) and `partial` (`fail` or `pass`, default `fail`) decide whether the step fails. With the defaults, it fails exactly when the command exits non-zero.
+  - Text from the scanned code appears in the summary as text, never as markdown.
+- **Exit code 70** for a failure outside the checks: a bug in the command, or a report that cannot be written. Standard error says what failed.
+
+### Fixed
+
+- **Run through a symlink, the command scanned nothing and exited 0.** This hit a symlinked checkout, a symlink to `bin/kerckhoffs.js`, and the links `npm link` and a global install make. It now runs by any path.
+- **A run that read no file exited 0 as complete.** An empty directory, or one whose every file is excluded, is now partial. With `--live`, the probes still run.
+- **A guard inside a top-level `try` was missed.** It now counts when it leaves the function whichever way it goes. A guard that throws to a catch that only logs protects nothing, and stays a finding.
+- **`dynamic-eval` flagged `setTimeout(() => ..., ms)`** when the function's body built a template. A function written in place is now skipped; a string or a template is still a finding.
+- **Since 0.3.0, one file in another encoding made a whole run partial.** It is now read (above).
+
+### Exit codes on existing projects
+
+- A run through a symlink exited 0 without scanning. It now exits as a direct run does.
+- An empty directory, or one with every file excluded, exited 0 and now exits 3.
+- A text file that is not UTF-8, or a binary file of a kind no check exists to read, made a run partial. It can go from 3 to 0, or to 1 when the file holds a finding.
+- A route guarded inside a top-level `try`, or a timer given a function, no longer fails a run: a run can go from 1 to 0.
+- A sign-in route limited by a delay, or only in `RateLimit` headers, no longer fails a run: a run can go from 1 to 0. A limit keyed on a spoofable header behind a falling count is a new finding: a run can go from 0 to 1.
+- An internal failure crashed with exit 1. It now exits 70.
+- "Not tested", "limited by a delay" and "Timing unreliable" are info and never fail a run.
+
+### Contract changes
+
+- The exit codes are the ones every specialist shares: 70 is added, 75 is reserved and never used, and precedence is 70, 1, 75, 3, 0.
+- `complete` means every file a check depends on in particular was read. The contract states the UTF-16 limit: up to a tenth of an accepted file can be bytes in another encoding.
+- The summary line says how many binary files were skipped, and `scope.skipped` holds the count.
+- `kerckhoffs.live.timing` holds the control and the rounds (`control`, `controlFirst`, `baseline`, and `rounds` of `first`, `median`, `control`, `net`, `slowed`), replacing `values` and `spread`.
+- `kerckhoffs.live.requests` is empty for a route reported as not tested.
+- New sections: the command runs by any path; running as an Agent Skill; and live mode's limits for a target that is not trusted.
+
 ## 0.3.1 (2026-11-19)
 
 Refines the `allowedOrigins` check from 0.3.0 and stops silence on backends in other languages. Each change is built and fixture-tested.
