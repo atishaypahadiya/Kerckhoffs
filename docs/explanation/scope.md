@@ -8,16 +8,15 @@
 
 ## Next
 
-These are not in version 0.3.1, and nothing here promises when they ship.
+These are not in version 0.4.0, and nothing here promises when they ship.
 
-- Files that are not UTF-8, such as a UTF-16 file of generated database types, make a 0.3.1 run partial. A change that decodes them is on the main branch and in no release.
+- Version 0.4.0 reads a UTF-16 file, such as generated database types, as UTF-16, and other text that is not UTF-8 as UTF-8 with U+FFFD for the bytes that are not. Reading other encodings as themselves is not built.
 - Routes in other frameworks, and server code in Python, Go, Ruby and PHP, get an info finding saying they were not read. Reading them is not built.
-- An Agent Skill packaging of the same command is on the main branch and in no release.
 
 ## Known limits
 
 - Routes are read for Express and the Next.js App Router only. Within them, routes registered in a loop, routers mounted from another file, handlers passed through a wrapper and checks done in a helper are not followed.
-- A file that is not valid UTF-8 is unread in 0.3.1 and makes the run partial, although every other file is still read.
+- In a file that is neither UTF-8 nor UTF-16, 0.4.0 reads the ASCII, with its lines and columns right; every other byte becomes U+FFFD, so non-ASCII text in it is not checked. A file is taken as UTF-16 when nine byte pairs in ten fit, so up to a tenth of one can be bytes in another encoding, read as the wrong characters.
 - Nothing is run and there is no type information, so a value is followed only as far as the file's own text shows it.
 - Without a brief, only what is open whatever the intent is judged. A brief that declares the wrong access produces wrong findings.
 - Migrations are read by Kerckhoffs's own SQL reader, not by Postgres. A statement it cannot follow makes the run partial instead of being guessed at.

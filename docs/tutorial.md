@@ -18,7 +18,7 @@ git clone --depth 1 --branch v0.4.0 https://github.com/atishaypahadiya/Kerckhoff
 
 Check that it runs. It prints its version and the commit it was cloned at.
 
-<!-- run: stdout="^kerckhoffs 0\.3\.1 " -->
+<!-- run: stdout="^kerckhoffs 0\.4\.0 " -->
 ```bash
 node ~/kerckhoffs/bin/kerckhoffs.js --version
 ```

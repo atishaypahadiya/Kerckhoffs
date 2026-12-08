@@ -29,16 +29,16 @@ Adds an Agent Skill and a GitHub Action, reads files in any text encoding, and r
   - The count comes from `RateLimit-Remaining`, `RateLimit-Limit` and `RateLimit-Reset`, their `X-RateLimit-` spellings, or the single `RateLimit` field with `RateLimit-Policy`.
   - A `Retry-After` on a 2xx or 3xx answer is noted, not taken as a limit.
 - **Timing is read only without a limit.**
-  - Each sign-in route gets 5 rounds: one attempt, then a burst of 20, sent one at a time.
+  - Each sign-in route gets 5 rounds. A round is one attempt, then a burst of 20, sent one request at a time and never in parallel, under a name no other round uses: at most 105 attempts a route.
   - Each round is compared with the first attempt, both less a control `GET` outside sign-in.
   - No round slowed is a finding. Every round slowed is info: limited by a delay, which does not stop parallel clients. A mix is info, "Timing unreliable".
   - The load gate and the 10% spread lock are gone.
-- **A request budget replaces the five-route cap.** The probe sends at most 565 requests, five routes at their most. A route with a limit stops early, so more routes fit.
 - **Live mode treats the target as untrusted.**
   - Headers over 16 KB make that request unreadable. A body is read to 1 MB, and a cut JSON body is not parsed. A request ends after 10 s, quiet or trickling.
   - Names the app sends (headers, cookie attributes, rate-limit policies, CSP directives) never reach an object's prototype.
   - What the app sent reaches a message only as a short printable value.
   - A request that cannot be read leaves only its route unjudged. The report is partial, and every other verdict stands.
+  - A request budget replaces the five-route cap. The rate-limit probe sends at most 565 requests: five sign-in routes at their most, 113 each. Every request it sends counts: the attempts, the control requests and the two that test what the limit is keyed on. A route with a limit stops early and costs only what it sent, so more routes fit. A route the budget does not reach is sent nothing and gets an info finding, "Not tested", naming it.
 - **`--version` names no commit of an enclosing repository.** An installed skill prints the ref and repository `gh skill install` recorded; any other copy outside its own checkout prints `commit unknown`.
 
 ### Added
@@ -46,7 +46,7 @@ Adds an Agent Skill and a GitHub Action, reads files in any text encoding, and r
 - **An Agent Skill** in `skills/kerckhoffs/`.
   - `SKILL.md` tells a coding agent when to scan, to ask before live mode, how to read the report and how to apply fixes.
   - It carries copies of the command, checks, schemas, rules and contract, and needs no setup.
-  - Install it with `gh skill install atishaypahadiya/kerckhoffs kerckhoffs --pin v0.4.0`.
+  - Install it with `gh skill install atishaypahadiya/Kerckhoffs kerckhoffs --pin v0.4.0`.
 - **A GitHub Action**, `action.yml`: one step that scans a path, writes the findings to the job summary and uploads the report.
   - Outputs: the status, the error, warning and info counts, the exit code and the report path.
   - `fail-on` (`errors`, `warnings` or `never`, default `warnings`) and `partial` (`fail` or `pass`, default `fail`) decide whether the step fails. With the defaults, it fails exactly when the command exits non-zero.
@@ -73,8 +73,8 @@ Adds an Agent Skill and a GitHub Action, reads files in any text encoding, and r
 
 ### Contract changes
 
-- The exit codes are the ones every specialist shares: 70 is added, 75 is reserved and never used, and precedence is 70, 1, 75, 3, 0.
-- `complete` means every file a check depends on in particular was read. The contract states the UTF-16 limit: up to a tenth of an accepted file can be bytes in another encoding.
+- The exit codes are the ones Itten, Kerckhoffs and Erlang share: 70 is added, 75 is reserved and never used, and precedence is 70, 1, 75, 3, 0.
+- `complete` means every file a check depends on in particular was read. The contract states the UTF-16 limit: a file is read as UTF-16 when nine byte pairs in ten fit, so up to a tenth of it can be bytes in another encoding, read as the wrong characters.
 - The summary line says how many binary files were skipped, and `scope.skipped` holds the count.
 - `kerckhoffs.live.timing` holds the control and the rounds (`control`, `controlFirst`, `baseline`, and `rounds` of `first`, `median`, `control`, `net`, `slowed`), replacing `values` and `spread`.
 - `kerckhoffs.live.requests` is empty for a route reported as not tested.

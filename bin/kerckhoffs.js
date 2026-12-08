@@ -189,7 +189,7 @@ export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
 export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
 
 // The commit of this checkout, from git, and whether tracked files differ
-// from it: 'kerckhoffs 0.3.1 <sha>', with ' (uncommitted changes)' after it
+// from it: 'kerckhoffs 0.4.0 <sha>', with ' (uncommitted changes)' after it
 // when they do, or 'commit unknown' outside a git checkout. Only --version
 // runs git; a scan never starts a process.
 // A copy that is not its own checkout (the Agent Skill, installed into
