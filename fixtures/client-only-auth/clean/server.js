@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { createApp } from './server/router.js';
 import { db } from './server/db.js';
 import { requireUser, requireAdmin, requireRole } from './server/auth.js';

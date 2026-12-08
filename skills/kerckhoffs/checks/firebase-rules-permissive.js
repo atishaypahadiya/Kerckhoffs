@@ -22,7 +22,7 @@
 //   signed-in       not judged: the owner has said who may.
 // A method that lets such a caller through is reported once per set of
 // rules responsible, at those rules. Rules that firebase-open-rules reports
-// (open whatever the intent) are left to it. A rule KERCKHOFFS cannot
+// (open whatever the intent) are left to it. A rule Kerckhoffs cannot
 // evaluate (it reads another document, or a token claim) on a declared path
 // is a gap, and the report is partial.
 //

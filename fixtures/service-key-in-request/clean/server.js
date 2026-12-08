@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { createClient } from '@supabase/supabase-js';
 import { createApp } from './server/router.js';
 import { requireUser, requireAdmin, verifyStripeSignature } from './server/auth.js';

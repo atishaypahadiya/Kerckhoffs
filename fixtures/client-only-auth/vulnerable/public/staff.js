@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 if (localStorage.getItem('role') !== 'staff') location.replace('/');
 document.querySelector('#refund').addEventListener('submit', async (e) => {
   e.preventDefault();

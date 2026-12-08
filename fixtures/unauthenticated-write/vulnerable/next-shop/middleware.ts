@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { NextResponse, type NextRequest } from 'next/server';
 
 // Every matched path needs a session cookie; lib/auth.ts reads it.

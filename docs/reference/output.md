@@ -85,7 +85,7 @@ A named thing in a running system or a site that is neither an element, a place 
 
 ## Finding extension: `schema/finding-kerckhoffs.schema.json`
 
-The kerckhoffs object of a finding/1 written by KERCKHOFFS. Never holds a secret's value, or a hash of one: a secret is named by issuer, kind, documented prefix and length. Fields are added as checks need them; see research/finding1-requirements.md.
+The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret's value, or a hash of one: a secret is named by issuer, kind, documented prefix and length. Fields are added as checks need them; see research/finding1-requirements.md.
 
 | Key | Type | Required | Description |
 |---|---|---|---|
@@ -96,7 +96,7 @@ The kerckhoffs object of a finding/1 written by KERCKHOFFS. Never holds a secret
 | `variable` | `string` | no | The environment variable's name. |
 | `publicPrefix` | `string` | no | The prefix that exposes it to client code. |
 | `frameworks` | array of `string` | no | The frameworks of the project that expose that prefix. |
-| `basis` | `"value"`, `"name"` | no | value: the value is a key its issuer documents as secret. name: the name says secret; the value is not a key KERCKHOFFS recognises. |
+| `basis` | `"value"`, `"name"` | no | value: the value is a key its issuer documents as secret. name: the name says secret; the value is not a key Kerckhoffs recognises. |
 | `original` | `boolean` | no | Whether where.locations holds, after the place in built output, the original source position a served source map leads back to. |
 | `sourcesContent` | `integer` | no | For source-map-sources: how many of the map's sources it embeds in full. |
 | `token` | `string` | no | For basis name: the secret token in the name. |
@@ -104,7 +104,7 @@ The kerckhoffs object of a finding/1 written by KERCKHOFFS. Never holds a secret
 | `table` | `string` | no | The table, schema-qualified. |
 | `bucket` | `string` | no | The Supabase Storage bucket, by id, when the finding is about one (table is then storage.objects). |
 | `access` | `"owner"`, `"tenant"`, `"public-read"`, `"signed-in-read"`, `"signed-in"`, `"public"`, `"server"`, `"undeclared"` | no | What the brief (kerckhoffs.brief.json) declares for the table or Firebase path, for the commands or methods judged: when reads and writes are declared separately, the half they fall under; undeclared when it names no access for it. |
-| `unverified` | `string` | no | Can't verify: a policy condition KERCKHOFFS could not evaluate against the brief, and why. A warning when the brief says no client may do this (server, or a public-read table's writes), so the brief or the policy is wrong; info on an owner or tenant table, where the condition may scope it right. The fix is guided, never auto. |
+| `unverified` | `string` | no | Can't verify: a policy condition Kerckhoffs could not evaluate against the brief, and why. A warning when the brief says no client may do this (server, or a public-read table's writes), so the brief or the policy is wrong; info on an owner or tenant table, where the condition may scope it right. The fix is guided, never auto. |
 | `declared` | `object` | no | Present when the brief declares reads and writes separately: each half's access. |
 | `declared.read` | `"owner"`, `"tenant"`, `"signed-in"`, `"public"`, `"server"` | yes |  |
 | `declared.write` | `"owner"`, `"tenant"`, `"signed-in"`, `"public"`, `"server"` | yes |  |

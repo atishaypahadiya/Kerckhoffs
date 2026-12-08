@@ -7,7 +7,7 @@
 // schema and grants (scripts/pg-probe.js), and the request is made as the
 // caller. A planted row's request must be allowed on the vulnerable twin
 // and denied on the clean one (unless the row says otherwise); a decoy's
-// must give its expect on both. So the Postgres semantics KERCKHOFFS
+// must give its expect on both. So the Postgres semantics Kerckhoffs
 // assumes (USING as the check when there is no WITH CHECK, an insert
 // policy with neither refusing every row, permissive policies ORed and
 // restrictive ones ANDed, a bare name in a subquery resolving to the inner

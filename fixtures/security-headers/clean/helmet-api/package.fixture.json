@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "KERCKHOFFS fixture. Never installed, never published.",
+  "description": "Kerckhoffs fixture. Never installed, never published.",
   "dependencies": {
     "express": "5.1.0",
     "helmet": "8.1.0"

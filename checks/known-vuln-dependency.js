@@ -1,7 +1,7 @@
 // known-vuln-dependency (DEP-01): a package a lockfile pins at a version a
 // known advisory covers. The advisories come from files the owner's own
 // tooling wrote (`npm audit --json`, `osv-scanner --format json`), named in
-// kerckhoffs.config.json under "advisories" (docs/decisions.md D2); KERCKHOFFS
+// kerckhoffs.config.json under "advisories" (docs/decisions.md D2); Kerckhoffs
 // never fetches advisories. Each advisory is judged by its own range
 // against the version the lockfile pins now, so a package upgraded since the
 // file was written is not reported (a note says the file is out of date).

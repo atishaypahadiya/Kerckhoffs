@@ -4,7 +4,7 @@
 Strength: MUST · Evidence: standard · Applies to: every direct and transitive dependency in the lockfile
 Maps to: CWE-1395 · A03:2025 · ASVS 15.1.1, 15.2.1 (L1)
 
-Record how quickly a vulnerable dependency must be updated at each severity, and ship nothing that has passed that time. Without a recorded policy, KERCKHOFFS treats any known advisory with a fixed version available as overdue.
+Record how quickly a vulnerable dependency must be updated at each severity, and ship nothing that has passed that time. Without a recorded policy, Kerckhoffs treats any known advisory with a fixed version available as overdue.
 
 *Why:* ASVS 15.1.1 requires documented remediation time frames and 15.2.1 requires that no component has breached them [S2]. The Vulnerable Dependency Management cheat sheet recommends automated dependency analysis from the start of a project [S22]. A known advisory does not mean the vulnerable function is reached; reachability for JavaScript is not documented by the common scanners (see [../research/prior-art.md](../research/prior-art.md)), so the finding states the advisory and leaves reachability to the owner.
 

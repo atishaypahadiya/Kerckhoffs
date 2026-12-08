@@ -468,7 +468,7 @@ export function roleOnly(cond, fns = []) {
 // anonymously, when the brief says that is on; any signed-in user): a
 // condition that might let one through counts. certain: some write lets
 // one of those callers through for certain; when no write does, the
-// condition restricts writes to callers KERCKHOFFS cannot tell apart from
+// condition restricts writes to callers Kerckhoffs cannot tell apart from
 // the rules alone, and why says what it could not decide; role: those
 // undecidable parts are only role checks (roleOnly), which makes the grant
 // info rather than a warning. Methods open-rules already

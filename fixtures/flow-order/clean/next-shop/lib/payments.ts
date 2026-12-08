@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 // Shaped like the Stripe SDK, with nothing behind it.
 type Session = { payment_status: "paid" | "unpaid"; metadata: { orderId: string } };
 export const payments = {

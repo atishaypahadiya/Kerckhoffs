@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId} {

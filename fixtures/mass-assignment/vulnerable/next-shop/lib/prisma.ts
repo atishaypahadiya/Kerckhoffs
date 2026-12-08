@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 // Shaped like a Prisma client, with no database behind it.
 const model = {
   async create(args: { data: Record<string, unknown> }) { return args.data; },

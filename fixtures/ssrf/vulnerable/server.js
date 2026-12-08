@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import axios from 'axios';
 import { createApp } from './server/router.js';
 import { requireUser } from './server/auth.js';

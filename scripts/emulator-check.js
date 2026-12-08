@@ -16,7 +16,7 @@
 //                       mallory@example.com, not verified
 // A planted row's request must be allowed on the vulnerable twin and denied
 // on the clean one (unless the row says otherwise); a decoy's or an
-// expected row's must give its expect on both. So the semantics KERCKHOFFS assumes (OR across matches,
+// expected row's must give its expect on both. So the semantics Kerckhoffs assumes (OR across matches,
 // rules_version 1 and 2 wildcards, the Realtime Database cascade, test-mode
 // dates) are checked against the engines that decide them, and every rules
 // file in the fixtures is compiled by Firebase's own compiler.

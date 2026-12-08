@@ -1,6 +1,6 @@
 # Threat model
 
-The bug classes that coding agents most often get wrong when they build web apps, ranked, with how KERCKHOFFS could detect each one. The typical target is a React front end on Next.js or Vite, talking to Supabase or Firebase directly from the browser and to a small server or set of route handlers for everything else. Rules are cited by their IDs in [../reference/](../reference/); evidence by `[En]`, listed at the end.
+The bug classes that coding agents most often get wrong when they build web apps, ranked, with how Kerckhoffs could detect each one. The typical target is a React front end on Next.js or Vite, talking to Supabase or Firebase directly from the browser and to a small server or set of route handlers for everything else. Rules are cited by their IDs in [../reference/](../reference/); evidence by `[En]`, listed at the end.
 
 ## What the evidence says, in short
 
@@ -11,9 +11,9 @@ Two kinds of evidence exist, and they disagree in an instructive way.
 
 So the ranking follows the whole-app evidence. The classic injection classes are not gone, but in framework apps they concentrate in the escape hatches; what agents leave out is the code that decides who may do what.
 
-**How the classes are ranked.** By, in order: how often the class is measured in agent-built apps; whether exploiting it needs any credentials; and how much data or money it exposes. Evidence strength is stated for each class, and most of the whole-app evidence comes from security vendors with small or self-selected samples. The ranking is a starting order for building checks, to be revised when KERCKHOFFS's own runs produce numbers.
+**How the classes are ranked.** By, in order: how often the class is measured in agent-built apps; whether exploiting it needs any credentials; and how much data or money it exposes. Evidence strength is stated for each class, and most of the whole-app evidence comes from security vendors with small or self-selected samples. The ranking is a starting order for building checks, to be revised when Kerckhoffs's own runs produce numbers.
 
-## How KERCKHOFFS can look
+## How Kerckhoffs can look
 
 | Mode | Reads | Runs where |
 |---|---|---|
@@ -21,7 +21,7 @@ So the ranking follows the whole-app evidence. The classic injection classes are
 | **Config** | Framework and server configuration (`next.config.*`, `vite.config.*`, middleware, header tables), `.env*` file names and keys, `supabase/config.toml`, Firebase rules files, deployment config | Anywhere |
 | **Local** (`live` in a finding) | A running deployment of the owner's app on the loopback interface, and its local database | Only against `127.0.0.1` / `::1` / `localhost`, never another host |
 
-Local probes are non-destructive by default: they read, and the only writes are to records the probe itself created with test accounts the owner names in the brief. KERCKHOFFS never sends a request to a host the owner has not declared as their own, and in fixture mode it refuses any target that is not loopback.
+Local probes are non-destructive by default: they read, and the only writes are to records the probe itself created with test accounts the owner names in the brief. Kerckhoffs never sends a request to a host the owner has not declared as their own, and in fixture mode it refuses any target that is not loopback.
 
 ## The classes, ranked
 
@@ -39,7 +39,7 @@ Local probes are non-destructive by default: they read, and the only writes are 
 
 **Checks:** `rls-disabled`, `rls-permissive` with `brief-missing`, `firebase-open-rules`, `service-key-in-request` (AUZ-08: a route acting for a signed-in user through a secret-key client), and the combination `public-key-open-table` (a publishable key in the bundle, and a table that key can read or write without a policy). The combination is reported as one finding, because each half alone is either expected or looks minor.
 
-**What only KERCKHOFFS can add.** The advisors check a policy's shape. Whether `orders` should be per-user is a fact about the app. The brief asks the owner once which tables are per-user, per-tenant or public, and the static check compares each policy with that answer.
+**What only Kerckhoffs can add.** The advisors check a policy's shape. Whether `orders` should be per-user is a fact about the app. The brief asks the owner once which tables are per-user, per-tenant or public, and the static check compares each policy with that answer.
 
 ### 2. Missing authorisation: object-level and function-level
 
@@ -71,7 +71,7 @@ The static check will not be complete; authorisation can live in many shapes. It
 
 **Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`, `secret-in-url`, `live-key-in-tests`.
 
-KERCKHOFFS does not verify a found key by calling its issuer. Verification sends the key to a third party, and the fixture keys are fakes. A key in the bundle is a finding whether or not it works.
+Kerckhoffs does not verify a found key by calling its issuer. Verification sends the key to a third party, and the fixture keys are fakes. A key in the bundle is a finding whether or not it works.
 
 ### 4. Trusting values the client sends
 
@@ -143,7 +143,7 @@ HSTS is checked in configuration only: browsers ignore it over plain HTTP, so a 
 
 | Static | Config | Local |
 |---|---|---|
-| Template literals or concatenation reaching `query`, `raw`, `execute` or `sql.unsafe`; `execute format(...)` with `%s` in migrations; `exec` with a string or `shell: true`; HTML sinks receiving non-constant values with no sanitiser; `href` or redirect from input without a scheme check; `eval` and `new Function` | — | Limited. The established scanners do this better statically [prior art P9–P13]; KERCKHOFFS may run one and translate its findings rather than reimplement it |
+| Template literals or concatenation reaching `query`, `raw`, `execute` or `sql.unsafe`; `execute format(...)` with `%s` in migrations; `exec` with a string or `shell: true`; HTML sinks receiving non-constant values with no sanitiser; `href` or redirect from input without a scheme check; `eval` and `new Function` | — | Limited. The established scanners do this better statically [prior art P9–P13]; Kerckhoffs may run one and translate its findings rather than reimplement it |
 
 **Checks:** `sql-concat`, `shell-exec`, `html-sink`, `unsafe-url-scheme`, `dynamic-eval`.
 

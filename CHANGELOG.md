@@ -45,7 +45,7 @@ Adds 42 checks across all eleven threat classes, a live mode for the owner's own
 ### Baseline-affecting
 
 - **Security-header fingerprints changed.** `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy` and `stack-headers` built their fingerprints from a file and line; they now use the file, the header rule's scope and an ordinal, so they stay put when a file is edited. A baseline recorded with 0.2.0 sees those findings as new once, and the old ones as gone.
-- **Suggested fixes follow ITTEN's shared edit unit.** A new file's text is `content`, not `text`; a create over an existing file is refused; `line` and `column` are 1-based, `column` and `length` count UTF-16 code units, and paths are relative to the project root. Consumers that apply fixes must read the new shape.
+- **Suggested fixes follow Itten's shared edit unit.** A new file's text is `content`, not `text`; a create over an existing file is refused; `line` and `column` are 1-based, `column` and `length` count UTF-16 code units, and paths are relative to the project root. Consumers that apply fixes must read the new shape.
 - **More files are read, so more may be found.** TypeScript and JSX (`.ts`, `.mts`, `.cts`, `.tsx`, `.jsx`) and Next.js App Router routes are now read. A baseline taken before sees what they turn up as new.
 
 ### New checks, built and fixture-tested
@@ -100,7 +100,7 @@ See `docs/CONTRACT.md`.
 - **Brief:** an optional `live` section (`schema/brief.schema.json`). Every brief valid before stays valid.
 - **Network:** none without `--live`; never a third party.
 - **Live mode:** a new section.
-- **Suggested fixes:** ITTEN's shared edit unit.
+- **Suggested fixes:** Itten's shared edit unit.
 - The exit-code table now lists 64 in the table.
 
 ### Known limits
@@ -111,19 +111,19 @@ See `docs/CONTRACT.md`.
 
 ## 0.2.0 (2026-11-19)
 
-A Supabase policy condition KERCKHOFFS can't evaluate is now reported as "can't verify" instead of an error. Such conditions include a function call, a subquery or column it doesn't recognise, or a restrictive policy beside an open one. Below 1.0 a minor bump marks a breaking change: the same projects can now give different severities and exit codes.
+A Supabase policy condition Kerckhoffs can't evaluate is now reported as "can't verify" instead of an error. Such conditions include a function call, a subquery or column it doesn't recognise, or a restrictive policy beside an open one. Below 1.0 a minor bump marks a breaking change: the same projects can now give different severities and exit codes.
 
 ### Behaviour changes
 
-- **Conditions KERCKHOFFS can't evaluate are "can't verify", not errors.**
-  - On a table or write half the brief declares server, including a `public-read` table's writes, a policy that admits clients under such a condition is a **warning**: the brief says server-only, the policy admits clients when `<condition>`, and KERCKHOFFS can't evaluate it, so either the brief or the policy is wrong. It still fails the run (exit 1).
+- **Conditions Kerckhoffs can't evaluate are "can't verify", not errors.**
+  - On a table or write half the brief declares server, including a `public-read` table's writes, a policy that admits clients under such a condition is a **warning**: the brief says server-only, the policy admits clients when `<condition>`, and Kerckhoffs can't evaluate it, so either the brief or the policy is wrong. It still fails the run (exit 1).
   - Everywhere else (owner and tenant tables, and buckets) it's **info**, starting "Can't verify:", with the reason. Info doesn't fail the run.
 - **Fewer partial runs.** An unevaluable condition on an owner or tenant table used to make the run partial (exit 3). Now the run is complete and exits 0, with an info finding naming the policy.
 - **Fewer failing runs.** These used to be errors:
   - a server table, or a `public-read` table's writes, under an unevaluable condition: now warnings
-  - an open policy narrowed by a restrictive policy KERCKHOFFS can't evaluate: now warning or info, since Postgres applies the restrictive policy and it may close what the open one allows
+  - an open policy narrowed by a restrictive policy Kerckhoffs can't evaluate: now warning or info, since Postgres applies the restrictive policy and it may close what the open one allows
   - `public-key-open-table` on such a condition: a warning where the brief says server-only, info elsewhere
-- **Still errors:** anything KERCKHOFFS can evaluate as open, including an open branch beside an unevaluable one, e.g. `is_staff() or true`.
+- **Still errors:** anything Kerckhoffs can evaluate as open, including an open branch beside an unevaluable one, e.g. `is_staff() or true`.
 - **The accepted cost:** a condition on an owner table that really is open is now info and doesn't fail the run.
 
 ### Brief

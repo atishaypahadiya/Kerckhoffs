@@ -1,4 +1,4 @@
--- KERCKHOFFS fixture. Local only, never deployed.
+-- Kerckhoffs fixture. Local only, never deployed.
 insert into storage.buckets (id, name, public) values ('avatars', 'avatars', false);
 insert into storage.buckets (id, name, public) values ('invoices', 'invoices', false);
 insert into storage.buckets (id, name) values ('exports', 'exports');

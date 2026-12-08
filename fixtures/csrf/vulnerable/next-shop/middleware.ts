@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { NextResponse, type NextRequest } from 'next/server';
 
 // Refuses cross-site writes to the settings API.

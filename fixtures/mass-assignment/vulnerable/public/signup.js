@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 import { supabase } from './supabase.js';
 const form = document.querySelector('#profile');
 form.addEventListener('submit', async (e) => {

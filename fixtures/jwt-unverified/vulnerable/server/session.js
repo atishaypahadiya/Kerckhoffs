@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import jwt from 'jsonwebtoken';
 import { keyFor } from './keys.js';
 

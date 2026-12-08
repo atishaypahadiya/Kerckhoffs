@@ -91,7 +91,7 @@ policies let the role do, as Postgres combines them [S55][S56]. Then:
   server          nothing may pass;
   public          not judged: the owner has said anyone may do anything.
 A command that lets the role past that is one finding, at the policies
-responsible. An expression KERCKHOFFS cannot judge on a briefed table is a
+responsible. An expression Kerckhoffs cannot judge on a briefed table is a
 gap, and the report is partial. A command that an applicable policy
 reading auth.users guards fails closed for a role that cannot read that
 table (in Supabase, every client role): every such request errors. It is
@@ -230,7 +230,7 @@ through (lib/firebase-eval.js):
   signed-in       not judged: the owner has said who may.
 A method that lets such a caller through is reported once per set of
 rules responsible, at those rules. Rules that firebase-open-rules reports
-(open whatever the intent) are left to it. A rule KERCKHOFFS cannot
+(open whatever the intent) are left to it. A rule Kerckhoffs cannot
 evaluate (it reads another document, or a token claim) on a declared path
 is a gap, and the report is partial.
 
@@ -811,10 +811,10 @@ lib/headers.js: what each project's own configuration sets. Seven checks:
                            strict-origin-when-cross-origin
   stack-headers    HDR-07  X-Powered-By sent (set, or Express's default
                            left on), or a Server header with a version
-Judged per project where KERCKHOFFS can see where headers are set: a
+Judged per project where Kerckhoffs can see where headers are set: a
 header table (vercel.json, netlify.toml, _headers, firebase.json
 hosting, next.config headers()) or a server in the code. A project with
-neither gets a note: its host may set headers KERCKHOFFS cannot read,
+neither gets a note: its host may set headers Kerckhoffs cannot read,
 and live mode (--live) shows what is actually served. The CSP checks
 apply to projects that serve HTML. A header set anywhere in the project
 counts as set: live mode shows whether the routes it requests get it.
@@ -1094,7 +1094,7 @@ written to a tracked file or to disk.
 known-vuln-dependency (DEP-01): a package a lockfile pins at a version a
 known advisory covers. The advisories come from files the owner's own
 tooling wrote (`npm audit --json`, `osv-scanner --format json`), named in
-kerckhoffs.config.json under "advisories" (docs/decisions.md D2); KERCKHOFFS
+kerckhoffs.config.json under "advisories" (docs/decisions.md D2); Kerckhoffs
 never fetches advisories. Each advisory is judged by its own range
 against the version the lockfile pins now, so a package upgraded since the
 file was written is not reported (a note says the file is out of date).

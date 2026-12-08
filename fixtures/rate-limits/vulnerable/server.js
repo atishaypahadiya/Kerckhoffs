@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import rateLimit from 'express-rate-limit';
 import { transporter } from './server/mail.js';
 import { openai } from './server/ai.js';

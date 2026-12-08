@@ -64,7 +64,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 
 ## Output
 
-**The report file:** one JSON document, `report/1`, with every finding a `finding/1`. Both are pinned to ITTEN's schemas at release `v0.3.5` (`core/schema/`, with SHA-256 sums in `core/schema/README.md`). Each report is validated before it is written.
+**The report file:** one JSON document, `report/1`, with every finding a `finding/1`. Both are pinned to Itten's schemas at release `v0.3.5` (`core/schema/`, with SHA-256 sums in `core/schema/README.md`). Each report is validated before it is written.
 
 - `schema` `"report/1"`, `specialist` `"kerckhoffs"`, `version`, `status`, `reason` (when not complete), `subject` (the directory, relative to the working directory, never an absolute path), `started` (UTC, to the second), `findings`.
 - `status`:
@@ -165,7 +165,7 @@ Every finding carries one, under `kerckhoffs.fix`, except `brief-missing` warnin
   - A new file (`create`, `content`), such as a new migration that sorts after the existing ones. The file must not exist.
   - A removal (`remove`), which deletes the file.
 
-  This is the shared edit unit of ITTEN's contract, adopted exactly: `line` and `column` are 1-based; `column` and `length` count UTF-16 code units; `file`, `create` and `remove` are relative to the project root (the scanned directory), with `/` separators. Two readings Kerckhoffs adds where that definition is silent: lines end at `\n` (a `\r` before it belongs to the line), and a byte order mark is not counted, as editors do not show it. A replacement may run on over later lines. `lib/fix.js` applies edits this way, refusing a path that is absolute or climbs out of the root, a position outside the file, and a create over an existing file; `scripts/unit-test.js` tests each case. (Releases up to 0.2.0 put a new file's text under `text`; it is `content` from the next.)
+  This is the shared edit unit of Itten's contract, adopted exactly: `line` and `column` are 1-based; `column` and `length` count UTF-16 code units; `file`, `create` and `remove` are relative to the project root (the scanned directory), with `/` separators. Two readings Kerckhoffs adds where that definition is silent: lines end at `\n` (a `\r` before it belongs to the line), and a byte order mark is not counted, as editors do not show it. A replacement may run on over later lines. `lib/fix.js` applies edits this way, refusing a path that is absolute or climbs out of the root, a position outside the file, and a create over an existing file; `scripts/unit-test.js` tests each case. (Releases up to 0.2.0 put a new file's text under `text`; it is `content` from the next.)
 
   `rebuild: true` means the finding was read in build output, so it clears after the next build. A `note` may explain.
 - **`guided`:** no edits. A `note` and every location a person must change, for fixes that need judgement, such as moving code to the server or rotating a key that has shipped.

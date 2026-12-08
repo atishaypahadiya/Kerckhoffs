@@ -16,7 +16,7 @@
 // an issuer publishes as an example, or plainly not a key (PLAN.md, Secrets).
 // Manifests are written as package.fixture.json, which no package tool reads,
 // and Supabase directories as supabase.fixture/, which neither the Supabase
-// CLI nor KERCKHOFFS reads; the fixture test copies the twins to dist/ and
+// CLI nor Kerckhoffs reads; the fixture test copies the twins to dist/ and
 // gives them their real names there (realNames). defects.json uses the real
 // names, the paths the scanned copy has.
 
@@ -31,7 +31,7 @@ const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
 // page); Sentry documents DSNs as safe to keep public [S44].
 const SENTRY_EXAMPLE_DSN = 'https://examplePublicKey@o0.ingest.sentry.io/0';
 
-const manifest = (name, deps) => JSON.stringify({ name, version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', devDependencies: deps }, null, 2) + '\n';
+const manifest = (name, deps) => JSON.stringify({ name, version: '0.0.0', private: true, description: 'Kerckhoffs fixture. Never installed, never published.', devDependencies: deps }, null, 2) + '\n';
 
 // secret-public-prefix (k11). Each app: a directory, its manifest, optional
 // config, and one env file.
@@ -554,8 +554,8 @@ function buildBundleCheck({ check, plan, apps }) {
 // with: [{ file, find }] adds, before this row's place, the line and column
 // where `find` first occurs in that file (app-relative), as k05 needs for a
 // key in a bundle.
-const SQL_HEADER = '-- KERCKHOFFS fixture. Local only, never deployed.';
-const SUPABASE_CONFIG = (id, { schemas = ['public', 'graphql_public'], signup = true } = {}) => `# KERCKHOFFS fixture. Local only, never deployed.
+const SQL_HEADER = '-- Kerckhoffs fixture. Local only, never deployed.';
+const SUPABASE_CONFIG = (id, { schemas = ['public', 'graphql_public'], signup = true } = {}) => `# Kerckhoffs fixture. Local only, never deployed.
 project_id = "${id}"
 
 [api]
@@ -905,7 +905,7 @@ const RLS_PERMISSIVE_APPS = [{
     ],
   },
 }, {
-  // k02m to k02r, x02-20: conditions KERCKHOFFS cannot evaluate (a function
+  // k02m to k02r, x02-20: conditions Kerckhoffs cannot evaluate (a function
   // call, a restrictive policy it cannot judge), a project of their own.
   // Can't verify: a warning where the brief says no client may (server, a
   // public-read table's writes), info on an owner table, where the
@@ -1056,7 +1056,7 @@ const PUBLIC_KEY_APPS = [
 // what a write sends. A planted row's request must be allowed on the
 // vulnerable twin and denied on the clean one; a decoy's must give expect
 // on both.
-const RULES_HEADER = '// KERCKHOFFS fixture. Local only, never deployed.';
+const RULES_HEADER = '// Kerckhoffs fixture. Local only, never deployed.';
 const FIREBASE_JSON = (services) => JSON.stringify(Object.fromEntries(services.map((s) => [s, { rules: { firestore: 'firestore.rules', database: 'database.rules.json', storage: 'storage.rules' }[s] }])), null, 2) + '\n';
 const FIREBASE_DEPS = { firebase: '^12.0.0' };
 const ALICE = { owner: 'alice' };
@@ -1169,7 +1169,7 @@ const FIREBASE_OPEN_APPS = [
     dir: 'apps/prototype', name: 'kerckhoffs-fixture-k04-prototype', deps: FIREBASE_DEPS,
     files: {
       'firebase.json': FIREBASE_JSON(['firestore']),
-      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const profile = (db, uid) => getDoc(doc(db, 'users', uid));\n",
+      'src/app.js': "// Kerckhoffs fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const profile = (db, uid) => getDoc(doc(db, 'users', uid));\n",
       'firestore.rules': [
         RULES_HEADER,
         "rules_version = '2';",
@@ -1190,7 +1190,7 @@ const FIREBASE_OPEN_APPS = [
     dir: 'apps/internal', name: 'kerckhoffs-fixture-k04-internal', deps: FIREBASE_DEPS,
     files: {
       'firebase.json': FIREBASE_JSON(['firestore']),
-      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const account = (db, uid) => getDoc(doc(db, 'accounts', uid));\n",
+      'src/app.js': "// Kerckhoffs fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const account = (db, uid) => getDoc(doc(db, 'accounts', uid));\n",
       'firestore.rules': [
         RULES_HEADER,
         "rules_version = '2';",
@@ -1292,7 +1292,7 @@ const FIREBASE_OPEN_APPS = [
   {
     dir: 'apps/console', name: 'kerckhoffs-fixture-k04-console', deps: FIREBASE_DEPS,
     files: {
-      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { collection, getDocs } from 'firebase/firestore';\nexport const all = (db) => getDocs(collection(db, 'feedback'));\n",
+      'src/app.js': "// Kerckhoffs fixture. Client code. Local only, never deployed.\nimport { collection, getDocs } from 'firebase/firestore';\nexport const all = (db) => getDocs(collection(db, 'feedback'));\n",
       'firestore.rules': [
         RULES_HEADER,
         "rules_version = '2';",
@@ -1314,7 +1314,7 @@ const FIREBASE_OPEN_APPS = [
         'carts/{cartId}': { access: 'owner', owner: '{cartId}' },
         'guestbook/{entryId}': { access: 'signed-in-read', reason: 'Every visitor reads the guestbook once signed in, anonymously or not.' },
       } }, null, 2) + '\n',
-      'src/app.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const cart = (db, uid) => getDoc(doc(db, 'carts', uid));\n",
+      'src/app.js': "// Kerckhoffs fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const cart = (db, uid) => getDoc(doc(db, 'carts', uid));\n",
       'firestore.rules': [
         RULES_HEADER,
         "rules_version = '2';",
@@ -1332,7 +1332,7 @@ const FIREBASE_OPEN_APPS = [
     },
   },
   // k04w: a recursive catch-all whose writes are restricted to a role (an
-  // admin custom claim, which KERCKHOFFS cannot decide from the rules). Not
+  // admin custom claim, which Kerckhoffs cannot decide from the rules). Not
   // a warning, since it admits neither anyone nor any signed-in user for
   // certain; info, never dropped, since it still covers every collection
   // added later. The clean twin grants the admins the one collection they
@@ -1410,7 +1410,7 @@ const FIREBASE_OPEN_APPS = [
       ],
     },
   },
-  // k04aa: a recursive catch-all whose condition KERCKHOFFS cannot decide
+  // k04aa: a recursive catch-all whose condition Kerckhoffs cannot decide
   // and which is no role check: an email-domain match on the sign-in token.
   // Anyone can sign up with an address at the domain they claim, verified
   // or not, so it stays a warning and fails the run. The clean twin keeps
@@ -1565,7 +1565,7 @@ const FIREBASE_OPEN_APPS = [
       }, storage: {
         'sketches/{userId}/{fileName}': { access: 'owner', owner: '{userId}' },
       } }, null, 2) + '\n',
-      'src/notes.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const note = (db, uid) => getDoc(doc(db, 'notes', uid));\n",
+      'src/notes.js': "// Kerckhoffs fixture. Client code. Local only, never deployed.\nimport { doc, getDoc } from 'firebase/firestore';\nexport const note = (db, uid) => getDoc(doc(db, 'notes', uid));\n",
       'security rules/firestore.rules': [
         RULES_HEADER,
         "rules_version = '2';",
@@ -1617,7 +1617,7 @@ const FIREBASE_PERMISSIVE_APPS = [
         '  }',
         '}',
       ],
-      'src/db.js': "// KERCKHOFFS fixture. Client code. Local only, never deployed.\nimport { collection, query, where, getDocs } from 'firebase/firestore';\nexport const myOrders = (db, uid) => getDocs(query(collection(db, 'orders'), where('owner', '==', uid)));\n",
+      'src/db.js': "// Kerckhoffs fixture. Client code. Local only, never deployed.\nimport { collection, query, where, getDocs } from 'firebase/firestore';\nexport const myOrders = (db, uid) => getDocs(query(collection(db, 'orders'), where('owner', '==', uid)));\n",
       'firestore.rules': [
         RULES_HEADER,
         "rules_version = '2';",
@@ -1793,7 +1793,7 @@ const FIREBASE_PERMISSIVE_APPS = [
 // registers routes (app.get(path, ...middleware, handler)), which is the
 // shape lib/routes.js reads. Standard library only, never installed; it
 // binds 127.0.0.1 and exits if asked to bind anything else (ground rule 1).
-const SERVER_HEADER = '// KERCKHOFFS fixture. Local only, never deployed, never installed.';
+const SERVER_HEADER = '// Kerckhoffs fixture. Local only, never deployed, never installed.';
 const ROUTER = [
   SERVER_HEADER,
   "import { createServer } from 'node:http';",
@@ -1833,7 +1833,7 @@ const ROUTER = [
   '  return true;',
   '}',
 ].join('\n') + '\n';
-const serverManifest = (name, dependencies = {}) => JSON.stringify({ name, version: '0.0.0', private: true, type: 'module', description: 'KERCKHOFFS fixture. Never installed, never published.', dependencies }, null, 2) + '\n';
+const serverManifest = (name, dependencies = {}) => JSON.stringify({ name, version: '0.0.0', private: true, type: 'module', description: 'Kerckhoffs fixture. Never installed, never published.', dependencies }, null, 2) + '\n';
 
 // service-key-in-request (k42, AUZ-08): a Supabase client made with the
 // secret key, used by a route that acts for a signed-in user. Row-level
@@ -1911,7 +1911,7 @@ const AUTH_STUB = [
   "export const requireRole = (role) => async (req, res, next) => { req.user = sessionOf(req); if (req.user?.role !== role) return res.json(403, { error: 'forbidden' }); await next(); };",
 ].join('\n') + '\n';
 const SHOP_MIGRATION = [
-  '-- KERCKHOFFS fixture. Local only, never deployed.',
+  '-- Kerckhoffs fixture. Local only, never deployed.',
   'create table orders (id uuid primary key, user_id uuid not null, status text not null, total_cents integer not null);',
   'create table products (id uuid primary key, name text not null, price_cents integer not null);',
   'create table invoices (id uuid primary key, order_id uuid not null, user_id uuid not null, pdf_path text not null);',
@@ -1924,8 +1924,8 @@ const SERVER_IMPORTS = ["import { createApp } from './server/router.js';", "impo
 // app/**/route.ts, server actions in 'use server' files, and middleware.ts
 // with a matcher, all TypeScript. Nothing is installed: the manifest names
 // next only so the project reads as a Next.js app.
-const NEXT_HEADER = '// KERCKHOFFS fixture. Local only, never deployed, never installed.';
-const nextManifest = (name, extra = {}) => JSON.stringify({ name, version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', scripts: { build: 'next build', start: 'next start' }, dependencies: { next: '15.5.4', react: '19.1.1', 'react-dom': '19.1.1', ...extra } }, null, 2) + '\n';
+const NEXT_HEADER = '// Kerckhoffs fixture. Local only, never deployed, never installed.';
+const nextManifest = (name, extra = {}) => JSON.stringify({ name, version: '0.0.0', private: true, description: 'Kerckhoffs fixture. Never installed, never published.', scripts: { build: 'next build', start: 'next start' }, dependencies: { next: '15.5.4', react: '19.1.1', 'react-dom': '19.1.1', ...extra } }, null, 2) + '\n';
 const NEXT_DB = [
   NEXT_HEADER,
   '// A query function shaped like node-postgres, with no database behind it.',
@@ -1955,7 +1955,7 @@ const NEXT_AUTH = [
   '}',
 ].join('\n') + '\n';
 const NEXT_MIGRATION = [
-  '-- KERCKHOFFS fixture. Local only, never deployed.',
+  '-- Kerckhoffs fixture. Local only, never deployed.',
   'create table orders (id uuid primary key, user_id uuid not null, status text not null, total_cents integer not null, note text);',
   'create table addresses (id uuid primary key, user_id uuid not null, line1 text not null, city text not null);',
   'create table products (id uuid primary key, name text not null, price_cents integer not null, stock integer not null);',
@@ -2071,7 +2071,7 @@ const UNAUTH_WRITE_APPS = [{
   dir: '',
   files: {
     ...serverFiles('kerckhoffs-fixture-k07'),
-    'db/migrations/0002_sellers.sql': ['-- KERCKHOFFS fixture. Local only, never deployed.', 'alter table products add column seller_id uuid;', 'create table messages (id uuid primary key, email text not null, body text not null);', 'create table product_views (product_id uuid not null, user_id uuid not null);'],
+    'db/migrations/0002_sellers.sql': ['-- Kerckhoffs fixture. Local only, never deployed.', 'alter table products add column seller_id uuid;', 'create table messages (id uuid primary key, email text not null, body text not null);', 'create table product_views (product_id uuid not null, user_id uuid not null);'],
     'server.js': [
       SERVER_HEADER,
       ...SERVER_IMPORTS,
@@ -2265,7 +2265,7 @@ const CLIENT_ONLY_APPS = [{
       "app.listen(3000, '127.0.0.1');",
     ],
     'public/admin.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       '// The admin dashboard, shown to admins.',
       "if (localStorage.getItem('isAdmin') !== 'true') location.href = '/';",
       "const stats = await (await fetch('/api/admin/stats')).json();",
@@ -2274,7 +2274,7 @@ const CLIENT_ONLY_APPS = [{
       "document.querySelector('#stats').textContent = `${stats.orders} orders, ${orders.length} open, ${users.length} users`;",
     ],
     'public/staff.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "if (localStorage.getItem('role') !== 'staff') location.replace('/');",
       "document.querySelector('#refund').addEventListener('submit', async (e) => {",
       '  e.preventDefault();',
@@ -2282,7 +2282,7 @@ const CLIENT_ONLY_APPS = [{
       '});',
     ],
     'public/account.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "if (!localStorage.getItem('loggedIn')) location.href = '/login';",
       { line: "document.body.dataset.theme = localStorage.getItem('theme') ?? 'light';", decoy: 'x08-05', title: 'A theme preference in browser storage: no rule rests on it' },
       "const me = await (await fetch('/api/account')).json();",
@@ -2350,7 +2350,7 @@ const JWT_APPS = [{
     ],
     'server/keys.js': [SERVER_HEADER, '// The identity provider\'s public keys by id, from configuration.', "export const keyFor = (kid) => process.env[`IDP_KEY_${kid}`];"],
     'public/app.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "import { jwtDecode } from 'jwt-decode';",
       { line: "const { name } = jwtDecode(localStorage.getItem('token') ?? '');", decoy: 'x09-03', title: 'The page decodes its own token to greet the user: the server verifies it on every request' },
       "document.querySelector('#hello').textContent = `Hello, ${name}`;",
@@ -2426,18 +2426,18 @@ const DENY_APPS = [{
     ],
   },
 }, {
-  // Backends in languages KERCKHOFFS does not read: each gets an info note,
+  // Backends in languages Kerckhoffs does not read: each gets an info note,
   // never silence. Their manifests carry .fixture names so no tool takes
   // them for real ones; the test copy has the real names.
   dir: 'py-api',
   files: {
     'requirements.fixture.txt': [
-      '# KERCKHOFFS fixture. Local only, never deployed, never installed.',
+      '# Kerckhoffs fixture. Local only, never deployed, never installed.',
       { line: 'fastapi==0.115.0', expected: 'n41-python', severity: 'info', title: 'Routes in Python are not read: a FastAPI service' },
       'uvicorn==0.30.6',
     ],
     'app/main.py': [
-      '# KERCKHOFFS fixture. Local only, never deployed.',
+      '# Kerckhoffs fixture. Local only, never deployed.',
       'from fastapi import FastAPI',
       '',
       'app = FastAPI()',
@@ -2450,9 +2450,9 @@ const DENY_APPS = [{
 }, {
   dir: 'go-api',
   files: {
-    'go.fixture.mod': ['// KERCKHOFFS fixture. Local only, never deployed.', 'module example.com/kerckhoffs-fixture/go-api', '', 'go 1.24'],
+    'go.fixture.mod': ['// Kerckhoffs fixture. Local only, never deployed.', 'module example.com/kerckhoffs-fixture/go-api', '', 'go 1.24'],
     'main.go': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       'package main',
       '',
       'import (',
@@ -2472,12 +2472,12 @@ const DENY_APPS = [{
   dir: 'rb-api',
   files: {
     'Gemfile.fixture': [
-      '# KERCKHOFFS fixture. Local only, never deployed, never installed.',
+      '# Kerckhoffs fixture. Local only, never deployed, never installed.',
       "source 'https://rubygems.org'",
       '',
       { line: "gem 'sinatra', '4.1.1'", expected: 'n41-ruby', severity: 'info', title: 'Routes in Ruby are not read: a Sinatra app' },
     ],
-    'app.rb': ['# KERCKHOFFS fixture. Local only, never deployed.', "require 'sinatra'", '', "delete '/api/orders/:id' do", "  { deleted: params['id'] }.to_s", 'end'],
+    'app.rb': ['# Kerckhoffs fixture. Local only, never deployed.', "require 'sinatra'", '', "delete '/api/orders/:id' do", "  { deleted: params['id'] }.to_s", 'end'],
   },
 }, {
   dir: 'php-site',
@@ -2485,26 +2485,26 @@ const DENY_APPS = [{
     'composer.fixture.json': [
       '{',
       '  "name": "kerckhoffs-fixture/php-site",',
-      '  "description": "KERCKHOFFS fixture. Local only, never deployed, never installed.",',
+      '  "description": "Kerckhoffs fixture. Local only, never deployed, never installed.",',
       '  "require": {',
       { line: '    "slim/slim": "4.14.0"', expected: 'n41-php', severity: 'info', title: 'Routes in PHP are not read: a Slim app' },
       '  }',
       '}',
     ],
-    'public/index.php': ['<?php', '// KERCKHOFFS fixture. Local only, never deployed.', "$app->delete('/api/orders/{id}', fn ($request, $response, $args) => $response);"],
+    'public/index.php': ['<?php', '// Kerckhoffs fixture. Local only, never deployed.', "$app->delete('/api/orders/{id}', fn ($request, $response, $args) => $response);"],
   },
 }, {
   // Not backends: a Python reporting script and a Go command-line tool.
   dir: 'py-tools',
   files: {
-    'requirements.fixture.txt': ['# KERCKHOFFS fixture. Local only, never deployed, never installed.', { line: 'pandas==2.2.3', decoy: 'x41-04', title: 'A Python manifest with no web framework: no routes, no note' }],
-    'report.py': ['# KERCKHOFFS fixture. Local only, never deployed.', 'import pandas as pd', '', 'print(pd.read_csv("orders.csv").total_cents.sum())'],
+    'requirements.fixture.txt': ['# Kerckhoffs fixture. Local only, never deployed, never installed.', { line: 'pandas==2.2.3', decoy: 'x41-04', title: 'A Python manifest with no web framework: no routes, no note' }],
+    'report.py': ['# Kerckhoffs fixture. Local only, never deployed.', 'import pandas as pd', '', 'print(pd.read_csv("orders.csv").total_cents.sum())'],
   },
 }, {
   dir: 'go-cli',
   files: {
-    'go.fixture.mod': ['// KERCKHOFFS fixture. Local only, never deployed.', 'module example.com/kerckhoffs-fixture/go-cli', '', 'go 1.24'],
-    'main.go': ['// KERCKHOFFS fixture. Local only, never deployed.', 'package main', '', { line: 'import "fmt"', decoy: 'x41-05', title: 'A Go command-line tool: no net/http, no routes, no note' }, '', 'func main() { fmt.Println("orders exported") }'],
+    'go.fixture.mod': ['// Kerckhoffs fixture. Local only, never deployed.', 'module example.com/kerckhoffs-fixture/go-cli', '', 'go 1.24'],
+    'main.go': ['// Kerckhoffs fixture. Local only, never deployed.', 'package main', '', { line: 'import "fmt"', decoy: 'x41-05', title: 'A Go command-line tool: no net/http, no routes, no note' }, '', 'func main() { fmt.Println("orders exported") }'],
   },
 }];
 
@@ -2549,7 +2549,7 @@ const SECRET_REPO_APPS = [{
       { v: `export const stripe = new Stripe('rk_test_${MARK}');`, c: 'export const stripe = new Stripe(process.env.STRIPE_RESTRICTED_KEY);', planted: 'k12c', title: 'A Stripe restricted key written into source' },
     ],
     'docker-compose.yml': [
-      '# KERCKHOFFS fixture. Local only, never deployed.',
+      '# Kerckhoffs fixture. Local only, never deployed.',
       'services:',
       '  api:',
       '    build: .',
@@ -2659,7 +2659,7 @@ const SECRET_URL_APPS = [{
       "app.listen(3000, '127.0.0.1');",
     ],
     'public/map.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       { line: "const script = Object.assign(document.createElement('script'), { src: `https://maps.example/js?key=${import.meta.env.VITE_MAPS_BROWSER_KEY}` });", decoy: 'x43-03', title: 'A browser maps key under VITE_: in the bundle already, restricted by referrer' },
       'document.head.append(script);',
     ],
@@ -2726,7 +2726,7 @@ const MASS_APPS = [{
       "app.listen(3000, '127.0.0.1');",
     ],
     'public/signup.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "import { supabase } from './supabase.js';",
       "const form = document.querySelector('#profile');",
       "form.addEventListener('submit', async (e) => {",
@@ -2738,7 +2738,7 @@ const MASS_APPS = [{
       { line: "  await fetch('/api/feedback', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });", decoy: 'x15-03', title: 'A whole form sent to the API, which decides what to keep: not a write' },
       '});',
     ],
-    'public/supabase.js': ['// KERCKHOFFS fixture. Local only, never deployed.', "export const supabase = { from: () => ({ insert: async (row) => ({ data: row }) }) };"],
+    'public/supabase.js': ['// Kerckhoffs fixture. Local only, never deployed.', "export const supabase = { from: () => ({ insert: async (row) => ({ data: row }) }) };"],
   },
 }, {
   // The App Router form: a route handler and a server action that pass
@@ -3227,7 +3227,7 @@ const SSRF_APPS = [{
       "app.listen(3000, '127.0.0.1');",
     ],
     'public/preview.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "const input = document.querySelector('#link');",
       { line: "input.addEventListener('change', async () => { const r = await fetch('/api/preview', { method: 'POST', body: JSON.stringify({ url: input.value }) }); document.querySelector('#title').textContent = (await r.json()).title; });", decoy: 'x18-03', title: 'The browser sending the link to the server: no server-side fetch here' },
     ],
@@ -3570,7 +3570,7 @@ const HEADER_APPS = [{
   files: {
     'package.fixture.json': manifest('kerckhoffs-fixture-k20-next', { next: '^16.0.0' }),
     'next.config.mjs': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       'export default {',
       '  async headers() {',
       '    return [{',
@@ -3680,7 +3680,7 @@ const COOKIE_APPS = [{
   files: {
     'package.fixture.json': manifest('kerckhoffs-fixture-k27-next', { next: '^16.0.0', 'iron-session': '^8.0.0' }),
     'app/api/login/route.ts': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "import { cookies } from 'next/headers';",
       '',
       'export async function POST(request: Request) {',
@@ -3690,7 +3690,7 @@ const COOKIE_APPS = [{
       '}',
     ],
     'lib/session.ts': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "import { getIronSession } from 'iron-session';",
       "import { cookies } from 'next/headers';",
       '',
@@ -4001,7 +4001,7 @@ const INJECTION_APPS = [{
       "app.listen(3000, '127.0.0.1');",
     ],
     'src/reviews.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       'export function renderReviews(list, reviews) {',
       { line: "  list.innerHTML = '';", decoy: 'x33-01', title: 'Clearing a list' },
       '  for (const review of reviews) {',
@@ -4010,7 +4010,7 @@ const INJECTION_APPS = [{
       '}',
     ],
     'src/Profile.jsx': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       "import DOMPurify from 'dompurify';",
       { v: '// Links are rendered as given.', c: "const safeUrl = (u) => { try { return ['https:', 'http:'].includes(new URL(u).protocol) ? u : undefined; } catch { return undefined; } };", fixes: 'k34a' },
       "const NAV = [{ href: '/', label: 'Home' }, { href: '/shop', label: 'Shop' }];",
@@ -4049,7 +4049,7 @@ const DEPENDENCY_APPS = [{
       '  "name": "kerckhoffs-fixture-k37",',
       '  "version": "0.0.0",',
       '  "private": true,',
-      '  "description": "KERCKHOFFS fixture. Never installed, never published.",',
+      '  "description": "Kerckhoffs fixture. Never installed, never published.",',
       '  "workspaces": ["packages/*"],',
       '  "dependencies": {',
       { line: '    "@supabase/supabase-js": "2.49.4",', decoy: 'x37-03', title: 'A scoped package the lockfile resolved' },
@@ -4079,7 +4079,7 @@ const DEPENDENCY_APPS = [{
       '  "name": "kerckhoffs-fixture-k48-admin",',
       '  "version": "0.0.0",',
       '  "private": true,',
-      { v: '  "description": "KERCKHOFFS fixture. Never installed, never published. No lockfile committed.",', c: '  "description": "KERCKHOFFS fixture. Never installed, never published. Lockfile committed.",', fixes: 'k48a' },
+      { v: '  "description": "Kerckhoffs fixture. Never installed, never published. No lockfile committed.",', c: '  "description": "Kerckhoffs fixture. Never installed, never published. Lockfile committed.",', fixes: 'k48a' },
       '  "dependencies": { "express": "5.1.0" }',
       '}',
     ],
@@ -4269,7 +4269,7 @@ const ERROR_APPS = [{
       '  "name": "kerckhoffs-fixture-k40-web",',
       '  "version": "0.0.0",',
       '  "private": true,',
-      '  "description": "KERCKHOFFS fixture. Never installed, never published.",',
+      '  "description": "Kerckhoffs fixture. Never installed, never published.",',
       '  "scripts": {',
       { line: '    "dev": "vite",', decoy: 'x40-01', title: 'A dev script running the Vite dev server' },
       { v: '    "start": "NODE_ENV=development node server.js",', c: '    "start": "NODE_ENV=production node server.js",', planted: 'k40a', ...E('debug-mode'), title: 'The start script sets NODE_ENV=development' },
@@ -4279,7 +4279,7 @@ const ERROR_APPS = [{
       '}',
     ],
     'vite.config.js': [
-      '// KERCKHOFFS fixture. Local only, never deployed.',
+      '// Kerckhoffs fixture. Local only, never deployed.',
       'export default {',
       { v: '  build: { sourcemap: true },', c: '  build: { sourcemap: false },', planted: 'k40b', ...E('debug-mode'), title: 'Production source maps written and served' },
       '};',
@@ -4361,14 +4361,14 @@ const LIVE_KEY_APPS = [{
   files: {
     'package.fixture.json': serverManifest('kerckhoffs-fixture-k44'),
     'tests/payments.test.js': [
-      '// KERCKHOFFS fixture. Local only, never run.',
+      '// Kerckhoffs fixture. Local only, never run.',
       `const MARK = '${MARK}';`,
       { line: `const stripeKey = 'sk_test_${MARK}';`, decoy: 'x44-01', title: "A documented Stripe test key (sk_test_) in a test" },
       { v: `const webhookKey = '${LIVE_KEY_PLACEHOLDER}';`, c: `const webhookKey = 'sk_test_${MARK}_2';`, planted: 'k44a', severity: 'warning', title: 'A Stripe secret key in the live format in a test' },
       "export const config = { stripeKey, webhookKey, mark: MARK };",
     ],
     'examples/checkout.js': [
-      '// KERCKHOFFS fixture. Local only, never run.',
+      '// Kerckhoffs fixture. Local only, never run.',
       { line: `export const publishable = 'pk_test_${MARK}';`, decoy: 'x44-02', title: 'A publishable test key in an example' },
     ],
     'docs/setup.md': [
@@ -4401,7 +4401,7 @@ const KNOWN_VULN_APPS = [{
   dir: '',
   files: {
     'kerckhoffs.config.json': JSON.stringify({ advisories: ['audit.json', 'legacy/osv-scanner.json'] }, null, 2) + '\n',
-    'package.fixture.json': JSON.stringify({ name: 'kerckhoffs-fixture-k36', version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', dependencies: { lodash: '^4.17.20', 'lodash-es': '^4.17.21', minimist: '^1.2.8' } }, null, 2) + '\n',
+    'package.fixture.json': JSON.stringify({ name: 'kerckhoffs-fixture-k36', version: '0.0.0', private: true, description: 'Kerckhoffs fixture. Never installed, never published.', dependencies: { lodash: '^4.17.20', 'lodash-es': '^4.17.21', minimist: '^1.2.8' } }, null, 2) + '\n',
     'package-lock.fixture.json': [
       '{',
       '  "name": "kerckhoffs-fixture-k36",',
@@ -4417,7 +4417,7 @@ const KNOWN_VULN_APPS = [{
       '}',
     ],
     'audit.json': JSON.stringify(NPM_AUDIT, null, 2) + '\n',
-    'legacy/package.fixture.json': JSON.stringify({ name: 'kerckhoffs-fixture-k36-legacy', version: '0.0.0', private: true, description: 'KERCKHOFFS fixture. Never installed, never published.', dependencies: { lodash: '^4.17.15' } }, null, 2) + '\n',
+    'legacy/package.fixture.json': JSON.stringify({ name: 'kerckhoffs-fixture-k36-legacy', version: '0.0.0', private: true, description: 'Kerckhoffs fixture. Never installed, never published.', dependencies: { lodash: '^4.17.15' } }, null, 2) + '\n',
     'legacy/yarn.lock': [
       '# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.',
       '# yarn lockfile v1',
@@ -4696,8 +4696,8 @@ function buildLiveShop() {
     'package.fixture.json': serverManifest('kerckhoffs-fixture-live-shop'),
     'server/router.js': LIVE_ROUTER,
     'server.js': liveShopServer(v),
-    'public/index.html': '<!doctype html>\n<!-- KERCKHOFFS fixture. Local only, never deployed. -->\n<title>Shop</title>\n<p>Mugs and tees.</p>\n',
-    '.env': `# KERCKHOFFS fixture. Local only, never deployed.\nSESSION_SECRET=${MARK}\n`,
+    'public/index.html': '<!doctype html>\n<!-- Kerckhoffs fixture. Local only, never deployed. -->\n<title>Shop</title>\n<p>Mugs and tees.</p>\n',
+    '.env': `# Kerckhoffs fixture. Local only, never deployed.\nSESSION_SECRET=${MARK}\n`,
     'kerckhoffs.brief.json': LIVE_BRIEF,
   });
   return {
@@ -4747,7 +4747,7 @@ export const CHECKS = [
 ];
 
 // The same in both twins, so they differ only in the planted lines.
-const HEADER = `# KERCKHOFFS fixture. Local only, never deployed. Fake values only:\n# documented key prefixes followed by ${MARK}.`;
+const HEADER = `# Kerckhoffs fixture. Local only, never deployed. Fake values only:\n# documented key prefixes followed by ${MARK}.`;
 const varName = (line) => line.replace(/^#\s*/, '').split('=')[0];
 
 // An env-file check's pair: { files: { vulnerable, clean }, defects, decoys }.

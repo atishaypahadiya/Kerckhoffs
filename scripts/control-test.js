@@ -870,7 +870,7 @@ for (const signup of [true, false]) {
   ok('known-vuln-dependency: an advisory path outside the scan root refuses the scan (config schema)', r.status === 'refused', r.status);
 }
 
-// ---- Can't verify: conditions KERCKHOFFS cannot evaluate ----
+// ---- Can't verify: conditions Kerckhoffs cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients
   // under such a condition is the server warning, naming the writes.
@@ -934,7 +934,7 @@ const edit = (p, from, to) => { const t = readFileSync(p, 'utf8'); if (!t.includ
 {
   const d = copy(FO, 'comments');
   const p = join(d, 'apps/shop/firebase.json');
-  writeFileSync(p, `// KERCKHOFFS fixture\n/* firebase-tools reads this file with comments allowed */\n${readFileSync(p, 'utf8')}`);
+  writeFileSync(p, `// Kerckhoffs fixture\n/* firebase-tools reads this file with comments allowed */\n${readFileSync(p, 'utf8')}`);
   const q = join(d, 'apps/shop/database.rules.json');
   writeFileSync(q, readFileSync(q, 'utf8').replace('"rules": {', '"rules": { // comments are allowed here too'));
   const r = scan(d, { only: [FO] });

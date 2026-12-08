@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 import DOMPurify from 'dompurify';
 // Links are rendered as given.
 const NAV = [{ href: '/', label: 'Home' }, { href: '/shop', label: 'Shop' }];

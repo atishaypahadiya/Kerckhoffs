@@ -6,12 +6,12 @@ Both files are optional and are read from the scanned directory.
 
 ## `kerckhoffs.config.json`: `schema/config.schema.json`
 
-How KERCKHOFFS scans a subject, read from the scan root only (lib/scope.js). Every report names the config and what it excludes.
+How Kerckhoffs scans a subject, read from the scan root only (lib/scope.js). Every report names the config and what it excludes.
 
 | Key | Type | Required | Description |
 |---|---|---|---|
 | `exclude` | array of `string` | no | Paths relative to the scan root that are not part of the app, such as test fixtures with planted defects or generated reports. A directory (trailing / optional) excludes everything under it; a file excludes that file. No globs, no .., nothing absolute. |
-| `advisories` | array of `string` | no | Advisory files the owner's own tooling wrote, relative to the scan root: the JSON of `npm audit --json` or of `osv-scanner --format json`. known-vuln-dependency matches them against the lockfiles; KERCKHOFFS never fetches advisories. A file that cannot be read makes the scan partial. |
+| `advisories` | array of `string` | no | Advisory files the owner's own tooling wrote, relative to the scan root: the JSON of `npm audit --json` or of `osv-scanner --format json`. known-vuln-dependency matches them against the lockfiles; Kerckhoffs never fetches advisories. A file that cannot be read makes the scan partial. |
 
 ## `kerckhoffs.brief.json`: `schema/brief.schema.json`
 

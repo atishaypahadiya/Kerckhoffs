@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/brief.schema.json",
-  "title": "KERCKHOFFS brief",
+  "title": "Kerckhoffs brief",
   "description": "kerckhoffs.brief.json, written by the project's owner beside its supabase/ directory or firebase.json (or in a directory above it): who may reach each table, document path or storage path the client can reach. The row-level security checks judge each table's policies against it (AUZ-06, AUZ-10), the Firebase checks each path's rules (AUZ-07, AUZ-10). Version 1; the Firebase sections, anonymousAuth, separate read and write access, publicWhen and Supabase Storage buckets were added without changing it, and every section is optional.",
   "type": "object",
   "required": ["brief"],

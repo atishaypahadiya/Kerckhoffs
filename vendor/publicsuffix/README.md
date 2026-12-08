@@ -17,4 +17,4 @@ The effect: a wildcard under one of those 3 removed suffixes is read as being un
 
 ## Use
 
-KERCKHOFFS reads the file from here (`lib/psl.js`) and never fetches it: a scan makes no network request. To update, run `scripts/update-psl.sh <commit> <upstream sha256>` and record the new commit, date, both hashes and the number of lines removed here. `scripts/unit-test.js` checks the bundled hash against this file, so the two cannot drift apart silently.
+Kerckhoffs reads the file from here (`lib/psl.js`) and never fetches it: a scan makes no network request. To update, run `scripts/update-psl.sh <commit> <upstream sha256>` and record the new commit, date, both hashes and the number of lines removed here. `scripts/unit-test.js` checks the bundled hash against this file, so the two cannot drift apart silently.

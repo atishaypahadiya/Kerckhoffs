@@ -1,4 +1,4 @@
--- KERCKHOFFS fixture. Local only, never deployed.
+-- Kerckhoffs fixture. Local only, never deployed.
 alter table public.profiles enable row level security;
 create policy "profiles: owner reads" on public.profiles for select to authenticated using ((select auth.uid()) = id);
 drop table public.legacy_carts;

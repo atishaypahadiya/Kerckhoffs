@@ -1,4 +1,4 @@
--- KERCKHOFFS fixture. Local only, never deployed.
+-- Kerckhoffs fixture. Local only, never deployed.
 create table public.orders (id bigint generated always as identity primary key, user_id uuid not null, total_cents integer not null);
 alter table public.orders enable row level security;
 create policy "orders: owner reads" on public.orders for select to authenticated using ((select auth.uid()) = user_id);

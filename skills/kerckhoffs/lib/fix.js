@@ -8,7 +8,7 @@
 //       person must change, for fixes that need judgement. The fix test
 //       checks the list is complete and never applies it.
 //
-// An edit is one of (the shared edit unit, as ITTEN's contract defines it):
+// An edit is one of (the shared edit unit, as Itten's contract defines it):
 //   { file, line, column, length, replace }  replace length code units at
 //                                            line and column
 //   { create, content }                       make a file that must not exist

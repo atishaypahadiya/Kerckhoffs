@@ -1,4 +1,4 @@
-# KERCKHOFFS fixture. Local only, never deployed.
+# Kerckhoffs fixture. Local only, never deployed.
 services:
   api:
     build: .

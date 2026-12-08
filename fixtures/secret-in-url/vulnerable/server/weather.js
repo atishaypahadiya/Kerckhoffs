@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 export async function forecast(city) {
   const r = await fetch(`https://api.weather.example/v1/forecast?city=${encodeURIComponent(city)}&api_key=${process.env.WEATHER_API_KEY}`);
   return r.json();

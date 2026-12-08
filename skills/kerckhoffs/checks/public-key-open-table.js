@@ -127,7 +127,7 @@ export function run(root) {
 const keyName = (key) => (key.kind === 'anon JWT' ? 'Supabase anon key (a JWT with role anon)' : `Supabase ${key.kind}`);
 
 // A key joined with a table whose policy admits clients under a condition
-// KERCKHOFFS cannot evaluate: can't verify, never an error, and a guided
+// Kerckhoffs cannot evaluate: can't verify, never an error, and a guided
 // fix; nothing shows the table open, only that it was not checked.
 function unverifiedJoin({ dir, t, id, entry, key, place, hits }, forbidden) {
   const roles = [...new Set(hits.flatMap((h) => h.roles))];

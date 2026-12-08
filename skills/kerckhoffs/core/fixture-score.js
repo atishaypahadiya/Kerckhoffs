@@ -1,6 +1,6 @@
 // Scores a specialist's reports on a pair of fixtures: the planted twin, with
 // one documented defect per row, and the clean twin, the same tree with every
-// defect fixed. In the manner of ITTEN's scripts/fixture-test.js.
+// defect fixed. In the manner of Itten's scripts/fixture-test.js.
 //
 // Shared code: it reads only the core of report/1 and finding/1, never a
 // specialist's extension, and imports nothing from a specialist.

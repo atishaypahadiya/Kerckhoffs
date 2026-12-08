@@ -111,7 +111,7 @@ for (const [d, extra] of [[infoOnly, ''], [infoPartial, ''], [infoAndError, '   
 }
 writeFileSync(join(infoPartial, '.env.local'), 'V=1\n');
 chmodSync(join(infoPartial, '.env.local'), 0o000);
-// A catch-all write behind a condition KERCKHOFFS cannot decide: a role
+// A catch-all write behind a condition Kerckhoffs cannot decide: a role
 // check is info and passes; an email-domain match is no role check and
 // fails the run.
 const catchAll = (name, cond) => {
@@ -151,7 +151,7 @@ const emailCatchAll = catchAll('cli-catch-all-email', "request.auth.token.email.
   const rep = json(at);
   ok('<dir>: info beside an error exits 1', r.status === 1 && rep?.findings.some((f) => f.severity === 'info') && rep.findings.some((f) => f.severity === 'error'), `exit ${r.status}`);
 }
-// Can't verify: a Supabase policy condition KERCKHOFFS cannot evaluate.
+// Can't verify: a Supabase policy condition Kerckhoffs cannot evaluate.
 // On an owner table, info: exit 0, counted in the summary. On a server
 // table, a warning that the brief or the policy is wrong: exit 1.
 const unverifiable = (name, access) => {

@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 import { getIronSession } from 'iron-session';
 import { cookies } from 'next/headers';
 

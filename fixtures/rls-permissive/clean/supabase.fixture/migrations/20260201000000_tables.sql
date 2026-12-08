@@ -1,4 +1,4 @@
--- KERCKHOFFS fixture. Local only, never deployed.
+-- Kerckhoffs fixture. Local only, never deployed.
 create table public.profiles (id uuid primary key references auth.users (id), display_name text);
 create table public.orders (id bigint generated always as identity primary key, user_id uuid not null references auth.users (id), total_cents integer not null);
 create table public.order_items (id bigint generated always as identity primary key, order_id bigint not null references public.orders (id), sku text not null);

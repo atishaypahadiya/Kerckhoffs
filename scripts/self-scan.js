@@ -1,4 +1,4 @@
-// KERCKHOFFS on its own repository, through the CLI: the report must be
+// Kerckhoffs on its own repository, through the CLI: the report must be
 // complete with no findings. kerckhoffs.config.json excludes fixtures/ (the
 // planted defects) and dist/ (copies of them and generated reports), and the
 // report must say so.

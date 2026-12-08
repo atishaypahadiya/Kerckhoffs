@@ -1,4 +1,4 @@
--- KERCKHOFFS fixture. Local only, never deployed.
+-- Kerckhoffs fixture. Local only, never deployed.
 create policy "profiles: read" on public.profiles for select to authenticated using (true);
 create policy "profiles: owner updates" on public.profiles for update to authenticated using ((select auth.uid()) = id);
 

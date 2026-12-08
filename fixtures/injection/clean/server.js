@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { exec, execFile } from 'node:child_process';
 import { sql } from './server/sql.js';
 import { createApp } from './server/router.js';

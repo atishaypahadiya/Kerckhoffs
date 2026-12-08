@@ -1,8 +1,8 @@
-// KERCKHOFFS as an Agent Skill: skills/kerckhoffs/ (https://agentskills.io/specification).
+// Kerckhoffs as an Agent Skill: skills/kerckhoffs/ (https://agentskills.io/specification).
 //
 // The folder holds one file written for it, SKILL.md, and copies of the
 // repository's own CLI, checks, libraries, schemas, bundled data, rules and
-// contract, so an installed skill carries everything it runs. KERCKHOFFS has
+// contract, so an installed skill carries everything it runs. Kerckhoffs has
 // no dependencies, so the skill has nothing to install and no setup script.
 // The copies are never edited by hand: they are assembled from the
 // repository, and the check fails when the folder does not match.

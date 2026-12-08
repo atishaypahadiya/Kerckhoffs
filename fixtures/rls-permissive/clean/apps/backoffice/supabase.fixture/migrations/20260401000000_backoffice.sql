@@ -1,4 +1,4 @@
--- KERCKHOFFS fixture. Local only, never deployed.
+-- Kerckhoffs fixture. Local only, never deployed.
 create schema private;
 grant usage on schema private to anon, authenticated;
 create table private.staff (user_id uuid primary key);

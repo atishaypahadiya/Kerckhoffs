@@ -2,13 +2,13 @@
 // analyser (MIT, Python), in its offline mode, which parses SQL without a
 // database (pgrls lint --sql-file, "sound but partial"). Development only:
 // it runs in npm test when pgrls is installed and is skipped, with a note,
-// when it is not. KERCKHOFFS never runs pgrls for a user.
+// when it is not. Kerckhoffs never runs pgrls for a user.
 //
 // Compared, for every fixture twin with Supabase migrations: the public
 // tables with row-level security off at the end of the migrations. pgrls
 // reports them as SEC001 (no policies) or SEC032 (dormant policies), in the
 // JSON shape its README calls the stable CI contract: { violations: [{
-// rule_id, location }] }, location being schema.table. KERCKHOFFS's set is
+// rule_id, location }] }, location being schema.table. Kerckhoffs's set is
 // read straight from lib/migrations.js, before any question of grants or
 // exposure, which pgrls's offline mode does not model.
 //
@@ -58,7 +58,7 @@ for (const twin of twins) {
     const same = !onlyOurs.length && !onlyTheirs.length;
     if (!same) failed++;
     compared++;
-    console.log(`${same ? 'PASS' : 'FAIL'}  ${relative(ROOT, twin)}/${p.dir}: RLS-off public tables agree with pgrls${same ? ` (${ours.size})` : `: only KERCKHOFFS ${onlyOurs.join(', ') || '-'}; only pgrls ${onlyTheirs.join(', ') || '-'}`}`);
+    console.log(`${same ? 'PASS' : 'FAIL'}  ${relative(ROOT, twin)}/${p.dir}: RLS-off public tables agree with pgrls${same ? ` (${ours.size})` : `: only Kerckhoffs ${onlyOurs.join(', ') || '-'}; only pgrls ${onlyTheirs.join(', ') || '-'}`}`);
   }
 }
 console.log(failed ? `\n${failed} disagreement(s) with pgrls` : `\nagrees with pgrls on ${compared} migration set(s)`);

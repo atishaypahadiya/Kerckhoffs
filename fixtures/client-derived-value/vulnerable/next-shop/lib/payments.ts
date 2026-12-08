@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 // Shaped like the Stripe SDK, with nothing behind it.
 export const payments = {
   paymentIntents: { async create(args: { amount: number; currency: string; metadata?: Record<string, string> }) { return { status: "requires_payment_method", ...args }; } },

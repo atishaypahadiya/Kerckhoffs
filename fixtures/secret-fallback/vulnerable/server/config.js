@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 // Exits at start-up when a required variable is unset.
 function required(name) {
   const value = process.env[name];

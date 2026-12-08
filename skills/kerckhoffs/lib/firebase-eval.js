@@ -5,7 +5,7 @@
 // anonymously, or a signed-in user who is not the owner), a method, a path,
 // and as much of the documents as the question fixes. What the probe leaves
 // open is one of:
-//   unknown   a value KERCKHOFFS cannot know: another document (get(),
+//   unknown   a value Kerckhoffs cannot know: another document (get(),
 //             exists(), root), the document's own fields beyond the owner's,
 //             a claim in the sign-in token. A condition that depends on one
 //             is unknown, and on a briefed path that is a gap.

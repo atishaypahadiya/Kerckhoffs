@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 import DOMPurify from 'dompurify';
 const safeUrl = (u) => { try { return ['https:', 'http:'].includes(new URL(u).protocol) ? u : undefined; } catch { return undefined; } };
 const NAV = [{ href: '/', label: 'Home' }, { href: '/shop', label: 'Shop' }];

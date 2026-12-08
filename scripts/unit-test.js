@@ -1,7 +1,7 @@
 // Unit tests for the parts the fixtures cannot pin down alone: the Base64
 // VLQ decoder against known values, and the source-map lookup against
 // Node's own implementation (node:module SourceMap) on every fixture map, so
-// the decoder is checked by code KERCKHOFFS did not write. Also key
+// the decoder is checked by code Kerckhoffs did not write. Also key
 // classification, the hash-free file names fingerprints use, the SQL and
 // Firebase rules readers, the policy and rule evaluators, and the command
 // line's exit codes.

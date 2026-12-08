@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { NextResponse } from 'next/server';
 import { mail } from '@/lib/mail';
 import { resetLimit } from '@/lib/ratelimit';

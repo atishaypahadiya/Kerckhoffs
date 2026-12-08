@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { saveListing } from './actions';
 
 export default async function EditListing({ params }: { params: Promise<{ id: string }> }) {

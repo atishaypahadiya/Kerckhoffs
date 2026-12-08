@@ -1,6 +1,6 @@
 # Security rules
 
-A reference set of security rules for web applications, with the source behind each rule and the bug classes it maps to. It is the rule base for KERCKHOFFS's checks, and is written so a person can use it without the tool.
+A reference set of security rules for web applications, with the source behind each rule and the bug classes it maps to. It is the rule base for Kerckhoffs's checks, and is written so a person can use it without the tool.
 
 The set is built on the OWASP Application Security Verification Standard 5.0.0 [S2], mapped to the OWASP Top 10:2025 [S1] and to CWE 5.0 [S3], and extended with the OWASP Cheat Sheet Series, the web platform standards, and the documentation of the frameworks and back-end services the checks target. Every rule carries an identifier, a strength, an evidence level and its mappings, so it can be cited in a finding, checked by a tool, or overridden on purpose.
 
@@ -16,7 +16,7 @@ The set is built on the OWASP Application Security Verification Standard 5.0.0 [
 | [06-limits-and-errors.md](06-limits-and-errors.md) | LIM, ERR | Rate limits and anti-automation; error responses and logs |
 | [07-dependencies.md](07-dependencies.md) | DEP | Known-vulnerable, missing and untrusted packages |
 
-Prefixes do not overlap ITTEN's, so findings from both can share one gate.
+Prefixes do not overlap Itten's, so findings from both can share one gate.
 
 ## Rule format
 
@@ -28,7 +28,7 @@ Maps to: CWE-639, CWE-566 · A01:2025 · ASVS 8.2.2 (L1)
 *Why:* <reason> [S2][S13]
 ```
 
-**Strength** follows RFC 2119, as in ITTEN: **MUST** (a violation is a defect), **SHOULD** (deviate only with a recorded reason), **MAY** (an option worth considering). In the gate, a SHOULD finding holds the work open until it is fixed or an override with its reason is recorded.
+**Strength** follows RFC 2119, as in Itten: **MUST** (a violation is a defect), **SHOULD** (deviate only with a recorded reason), **MAY** (an option worth considering). In the gate, a SHOULD finding holds the work open until it is fixed or an override with its reason is recorded.
 
 **Evidence** states what kind of authority stands behind a rule:
 
@@ -47,7 +47,7 @@ Rule identifiers are stable. A retired rule keeps its number and is marked retir
 ## How strengths were set
 
 1. An ASVS Level 1 requirement is a MUST.
-2. An ASVS Level 2 requirement is a SHOULD, unless a source the corpus cites describes the weakness being exploited in apps of the kind KERCKHOFFS checks, or a cheat sheet calls it mandatory. Then it is a MUST, and the rule says why. These rules are SEC-01, SEC-04, SEC-05, INP-02, INJ-06 and HDR-11.
+2. An ASVS Level 2 requirement is a SHOULD, unless a source the corpus cites describes the weakness being exploited in apps of the kind Kerckhoffs checks, or a cheat sheet calls it mandatory. Then it is a MUST, and the rule says why. These rules are SEC-01, SEC-04, SEC-05, INP-02, INJ-06 and HDR-11.
 3. A rule backed only by a platform's documentation takes the platform's own wording: "never" is a MUST.
 
 ## Mapping notes
@@ -61,7 +61,7 @@ Rule identifiers are stable. A retired rule keeps its number and is marked retir
 
 The set covers web applications: a browser front end, its API, and the database or back-end service behind it. It is weighted to the stacks coding agents most often produce, chiefly React-based front ends on Next.js or Vite with Supabase or Firebase behind them, because those are where the failures in [../research/threat-model.md](../research/threat-model.md) were measured. Rules that depend on one platform say so in *Applies to*.
 
-KERCKHOFFS applies these rules to the owner's own code and deployments only. Nothing in this set is a licence to test anyone else's.
+Kerckhoffs applies these rules to the owner's own code and deployments only. Nothing in this set is a licence to test anyone else's.
 
 Not covered yet: authentication design (password storage, MFA, account recovery), OAuth and OpenID Connect, file uploads, WebSockets beyond authorisation, and mobile clients. These are ASVS chapters V5, V6, V10 and V17 in part, and are candidates for later versions.
 

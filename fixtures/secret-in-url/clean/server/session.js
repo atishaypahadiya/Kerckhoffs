@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { createApp } from './router.js';
 const app = createApp();
 app.post('/api/login', async (req, res) => {

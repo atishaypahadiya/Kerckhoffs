@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Client code. Local only, never deployed.
+// Kerckhoffs fixture. Client code. Local only, never deployed.
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
 export const profile = (db, uid) => getDoc(doc(db, 'users', uid));
 export const myOrders = (db, uid) => getDocs(query(collection(db, 'orders'), where('owner', '==', uid)));

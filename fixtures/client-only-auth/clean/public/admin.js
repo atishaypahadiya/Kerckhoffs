@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 // The admin dashboard, shown to admins.
 if (localStorage.getItem('isAdmin') !== 'true') location.href = '/';
 const stats = await (await fetch('/api/admin/stats')).json();

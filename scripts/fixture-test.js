@@ -1,5 +1,5 @@
-// Runs KERCKHOFFS on each check's fixture pair and scores the reports, in the
-// manner of ITTEN's fixture-test: every planted defect must be caught, and
+// Runs Kerckhoffs on each check's fixture pair and scores the reports, in the
+// manner of Itten's fixture-test: every planted defect must be caught, and
 // nothing else reported on either twin, decoys included. Each check
 // publishes its own recall and precision (fixtures/PLAN.md).
 //

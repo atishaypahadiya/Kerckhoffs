@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed.
+// Kerckhoffs fixture. Local only, never deployed.
 if (!localStorage.getItem('loggedIn')) location.href = '/login';
 document.body.dataset.theme = localStorage.getItem('theme') ?? 'light';
 const me = await (await fetch('/api/account')).json();

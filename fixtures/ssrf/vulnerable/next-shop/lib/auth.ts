@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { cookies } from 'next/headers';
 
 export type Session = { user: { id: string; email: string; role: 'customer' | 'admin' } };

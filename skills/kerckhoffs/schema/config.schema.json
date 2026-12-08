@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/atishaypahadiya/kerckhoffs/schema/config.schema.json",
   "title": "kerckhoffs.config.json",
-  "description": "How KERCKHOFFS scans a subject, read from the scan root only (lib/scope.js). Every report names the config and what it excludes.",
+  "description": "How Kerckhoffs scans a subject, read from the scan root only (lib/scope.js). Every report names the config and what it excludes.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -17,7 +17,7 @@
       }
     },
     "advisories": {
-      "description": "Advisory files the owner's own tooling wrote, relative to the scan root: the JSON of `npm audit --json` or of `osv-scanner --format json`. known-vuln-dependency matches them against the lockfiles; KERCKHOFFS never fetches advisories. A file that cannot be read makes the scan partial.",
+      "description": "Advisory files the owner's own tooling wrote, relative to the scan root: the JSON of `npm audit --json` or of `osv-scanner --format json`. known-vuln-dependency matches them against the lockfiles; Kerckhoffs never fetches advisories. A file that cannot be read makes the scan partial.",
       "type": "array",
       "uniqueItems": true,
       "items": {

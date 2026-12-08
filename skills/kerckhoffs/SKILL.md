@@ -6,12 +6,12 @@ metadata:
   version: "0.3.1"
 ---
 
-# KERCKHOFFS
+# Kerckhoffs
 
-KERCKHOFFS checks the owner's own code and deployments, never third-party sites. It reads the project as files: no
+Kerckhoffs checks the owner's own code and deployments, never third-party sites. It reads the project as files: no
 code in it is run, imported or built, and without `--live` it opens no sockets and makes no DNS lookups.
 
-This folder holds everything KERCKHOFFS needs: the command (`bin/`), the checks (`checks/`, `lib/`, `core/`), the
+This folder holds everything Kerckhoffs needs: the command (`bin/`), the checks (`checks/`, `lib/`, `core/`), the
 schemas (`schema/`, `core/schema/`), the Public Suffix List it reads offline (`vendor/publicsuffix/`), the rules
 findings cite (`reference/`) and the contract (`docs/CONTRACT.md`). It has no dependencies, so there is no setup.
 It runs the version it was installed at (`metadata.version` above). An update is a new install, and the user
@@ -27,7 +27,7 @@ Always pass `--out`: without it the report goes inside this folder. Two optional
 
 - `kerckhoffs.config.json`: paths to leave out (`{ "exclude": ["fixtures/", "dist/"] }`), and advisory files the
   project's own tooling wrote (`"advisories": ["audit.json"]`, from `npm audit --json` or `osv-scanner --format
-  json`). KERCKHOFFS never fetches advisories.
+  json`). Kerckhoffs never fetches advisories.
 - `kerckhoffs.brief.json`: who may reach each Supabase table and bucket and each Firebase path (`public`, `signed-in`,
   `owner`, `tenant`, `server` and others). Without it, only what is open whatever the intent is
   judged, and each table or path a client can reach gets a `brief-missing` warning. The brief states the owner's
@@ -39,7 +39,7 @@ Always pass `--out`: without it the report goes inside this folder. Two optional
 `--live http://127.0.0.1:<port>` also sends requests to the owner's app running on this machine. **Ask the user
 before using it**, and say what it sends: up to 105 wrong sign-in attempts to each sign-in route, one at a time
 (at most 565 requests in all), writes to records that do not exist, records created as test account `a` from the brief's examples, a
-cross-site write with `a`'s session, and requests that point the app at a listener KERCKHOFFS runs on 127.0.0.1. It
+cross-site write with `a`'s session, and requests that point the app at a listener Kerckhoffs runs on 127.0.0.1. It
 never changes a record it did not create.
 
 - Only loopback: any other host is refused (exit 2) before a request is sent. Never point it at a deployment, a
@@ -67,7 +67,7 @@ never changes a record it did not create.
 
 ## Fixing
 
-KERCKHOFFS never applies a fix. Each finding carries one under `kerckhoffs.fix`:
+Kerckhoffs never applies a fix. Each finding carries one under `kerckhoffs.fix`:
 
 - `auto`: edits to the source of truth (source, config, migrations), never to build output. Each is a replacement
   (`file`, `line`, `column`, `length`, `replace`; lines and columns are 1-based, columns count UTF-16 code units), a
@@ -89,13 +89,13 @@ A change is done only when the project has been scanned again and the finding is
 
 ## Part of a set
 
-KERCKHOFFS is whole on its own. Two other specialists, built to the same finding format, cover what KERCKHOFFS does
+Kerckhoffs is whole on its own. Two other specialists, built to the same finding format, cover what Kerckhoffs does
 not:
 
-- **ITTEN**, design detail: spacing and type off the project's scale, contrast, overflow and clipping, and motion,
+- **Itten**, design detail: spacing and type off the project's scale, contrast, overflow and clipping, and motion,
   checked on the rendered page against a system measured from the owner's inspiration.
-- **ERLANG**, load and resilience: capacity under load, queries without a limit, caching, timeouts and retries.
+- **Erlang**, load and resilience: capacity under load, queries without a limit, caching, timeouts and retries.
 
 Suggest one by name only when the work shows its domain: changing a page's layout, type, colour or motion suggests
-ITTEN; a route that returns every row of a table with no limit, or slows as its data grows, suggests ERLANG. Say
+Itten; a route that returns every row of a table with no limit, or slows as its data grows, suggests Erlang. Say
 what you saw and that the specialist exists. Never install either: that is the user's choice.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs KERCKHOFFS's checks on a directory of the owner's own code and writes
+// Runs Kerckhoffs's checks on a directory of the owner's own code and writes
 // one report/1.
 //
 // Usage: node bin/kerckhoffs.js <dir> [--out <file>]
@@ -21,7 +21,7 @@
 // or a check stopped, so the silence vouches for nothing; the report's
 // reason names each), 64 bad usage (EX_USAGE in sysexits.h), 70 an internal
 // failure outside the checks (EX_SOFTWARE), 75 reserved for "temporarily
-// blocked, nothing judged" (EX_TEMPFAIL), which KERCKHOFFS never exits with.
+// blocked, nothing judged" (EX_TEMPFAIL), which Kerckhoffs never exits with.
 // Precedence 70, 1, 75, 3, 0. Errors and warnings fail a run; info findings
 // are reported and never move the exit code.
 

@@ -1,6 +1,6 @@
 # The Postgres harness image
 
-KERCKHOFFS checks its row-level security fixtures against Postgres itself (`scripts/pg-check.sh`, `.github/workflows/postgres.yml`). This file records the exact image, so another specialist (ERLANG) can run the identical one.
+Kerckhoffs checks its row-level security fixtures against Postgres itself (`scripts/pg-check.sh`, `.github/workflows/postgres.yml`). This file records the exact image, so another specialist (Erlang) can run the identical one.
 
 ## The image
 
@@ -19,7 +19,7 @@ Pin the index digest, not the tag, and not a platform manifest: the tag moves wh
 
 Why this one: the newest `postgres:17` build was under a week old when pinned; 17.11 had been public for 13 days. Move it deliberately: change `IMAGE` in `scripts/pg-check.sh` and this file in one commit, and run the harness before and after.
 
-## How KERCKHOFFS runs it
+## How Kerckhoffs runs it
 
 - `docker run -d --rm --network none -e POSTGRES_HOST_AUTH_METHOD=trust <image>`: no network at all and no published port, which is stricter than binding to `127.0.0.1`. The check reaches it only through `docker exec … psql`, so trust authentication reaches nobody else. The container is removed on exit.
 - Ready means the log has said `PostgreSQL init process complete` (the image starts a temporary server first, then restarts) and `pg_isready` and `select 1` succeed.

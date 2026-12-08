@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 // Stripe's shape, no network: create returns what it was given.
 export const stripe = {
   paymentIntents: { create: async (x) => x },

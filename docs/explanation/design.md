@@ -45,7 +45,7 @@ Every finding except `brief-missing` carries a suggested fix. An `auto` fix is a
 | Name | Role | State |
 |---|---|---|
 | Kerckhoffs | Security: checks the owner's own code and deployments, never third-party sites. | 0.3.1 |
-| [ITTEN](https://github.com/atishaypahadiya/Itten) | Design detail: checks the rendered page up close against a system measured from the owner's inspiration. | 0.5.0 |
+| [Itten](https://github.com/atishaypahadiya/Itten) | Design detail: checks the rendered page up close against a system measured from the owner's inspiration. | 0.5.0 |
 | [Erlang](https://github.com/atishaypahadiya/Erlang) | Load and resilience: tests the owner's own services, never third-party or production systems without the owner's say-so. | 0.1.0 |
 
-Each one stands alone, and all of them write the same formats: findings in `finding/1` inside reports in `report/1`, as ITTEN defines them. Kerckhoffs 0.3.1 pins the schemas of ITTEN 0.3.5. Where two of them conflict, security floors come first, then accessibility floors, then craft.
+Each one stands alone, and all of them write the same formats: findings in `finding/1` inside reports in `report/1`, as Itten defines them. Kerckhoffs 0.3.1 pins the schemas of Itten 0.3.5. Where two of them conflict, security floors come first, then accessibility floors, then craft.

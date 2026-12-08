@@ -14,7 +14,7 @@
 //   server          nothing may pass;
 //   public          not judged: the owner has said anyone may do anything.
 // A command that lets the role past that is one finding, at the policies
-// responsible. An expression KERCKHOFFS cannot judge on a briefed table is a
+// responsible. An expression Kerckhoffs cannot judge on a briefed table is a
 // gap, and the report is partial. A command that an applicable policy
 // reading auth.users guards fails closed for a role that cannot read that
 // table (in Supabase, every client role): every such request errors. It is
@@ -205,7 +205,7 @@ function report(p, t, entry, cmd, hit, brief, bucket = null) {
 const clip = (s, n = 120) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 
 // Can't verify (unverified: why). A server-only table or write half that a
-// policy opens to clients under a condition KERCKHOFFS cannot evaluate is a
+// policy opens to clients under a condition Kerckhoffs cannot evaluate is a
 // warning: whatever the condition means, the brief says no client, so the
 // brief or the policy is wrong. On an owner or tenant table the condition
 // may scope it right: info, never failing the run. Either way a guided

@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { randomUUID } from 'node:crypto';
 import errorhandler from 'errorhandler';
 import { createApp } from './server/router.js';

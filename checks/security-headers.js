@@ -13,10 +13,10 @@
 //                            strict-origin-when-cross-origin
 //   stack-headers    HDR-07  X-Powered-By sent (set, or Express's default
 //                            left on), or a Server header with a version
-// Judged per project where KERCKHOFFS can see where headers are set: a
+// Judged per project where Kerckhoffs can see where headers are set: a
 // header table (vercel.json, netlify.toml, _headers, firebase.json
 // hosting, next.config headers()) or a server in the code. A project with
-// neither gets a note: its host may set headers KERCKHOFFS cannot read,
+// neither gets a note: its host may set headers Kerckhoffs cannot read,
 // and live mode (--live) shows what is actually served. The CSP checks
 // apply to projects that serve HTML. A header set anywhere in the project
 // counts as set: live mode shows whether the routes it requests get it.

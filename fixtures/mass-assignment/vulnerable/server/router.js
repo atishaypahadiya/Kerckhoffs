@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 import { createServer } from 'node:http';
 
 // A router in the shape Express uses: app.METHOD(path, ...handlers), app.use.

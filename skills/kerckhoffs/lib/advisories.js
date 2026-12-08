@@ -1,7 +1,7 @@
 // Advisory files the owner's own tooling wrote (docs/decisions.md D2): the JSON
 // of `npm audit --json` (report version 2, and the older version 1) or of
 // `osv-scanner --format json`, at paths named in kerckhoffs.config.json
-// ("advisories"). Read offline; KERCKHOFFS never fetches advisories.
+// ("advisories"). Read offline; Kerckhoffs never fetches advisories.
 //
 // Each file becomes entries: { name, advisories: [{ id, aliases, title, url,
 // severity }], covers(version), fixFor(version), lockfile }. covers() judges

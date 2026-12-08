@@ -1,2 +1,2 @@
-# KERCKHOFFS fixture. Local only, never deployed, never installed.
+# Kerckhoffs fixture. Local only, never deployed, never installed.
 pandas==2.2.3

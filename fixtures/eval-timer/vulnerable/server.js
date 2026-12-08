@@ -1,4 +1,4 @@
-// KERCKHOFFS fixture. Local only, never deployed, never installed.
+// Kerckhoffs fixture. Local only, never deployed, never installed.
 // Timers handed code as a string run it; timers handed a function call it.
 // The first decoy below came from a self-scan of lib/live.js.
 import { createApp } from './server/router.js';
