@@ -9,16 +9,16 @@ Check your Node.js version. It must print v22 or later.
 node --version
 ```
 
-Get version 0.4.1 into your home directory.
+Get version 0.4.2 into your home directory.
 
 <!-- run: needs=network -->
 ```bash
-git clone --depth 1 --branch v0.4.1 https://github.com/atishaypahadiya/Kerckhoffs.git ~/kerckhoffs
+git clone --depth 1 --branch v0.4.2 https://github.com/atishaypahadiya/Kerckhoffs.git ~/kerckhoffs
 ```
 
 Check that it runs. It prints its version and the commit it was cloned at.
 
-<!-- run: stdout="^kerckhoffs 0\.4\.1 " -->
+<!-- run: stdout="^kerckhoffs 0\.4\.2 " -->
 ```bash
 node ~/kerckhoffs/bin/kerckhoffs.js --version
 ```

@@ -2,6 +2,30 @@
 
 Each section is the release's notes, as published.
 
+## 0.4.2 (2026-12-09)
+
+An `--out` path that can't be written is bad usage, found before the scan starts. Nothing else changes.
+
+### Baseline-affecting
+
+- Nothing moves.
+
+### Changed
+
+- **`--out` is checked before the scan.** A path that is a directory, a file that can't be written, or a directory that can't be created or written exits 64 with one line on standard error naming the path and what is wrong, for example `--out dist/locked/r.json: the directory cannot be written (EACCES)`. Nothing is scanned or written.
+- **The exits for bad input files are tested**, in `scripts/cli-test.js`: the config refuses the run (2); an advisory file, the brief and the migrations path it names make the run partial; a missing or unreadable `<dir>`, and the GitHub Action's inputs, keep their exits.
+
+### Exit codes on existing projects
+
+- A bad `--out` path moves from 70 to 64: a directory, a file that can't be written, or a parent directory that can't be created or written. A report that can't be written once the scan has finished still exits 70.
+
+### Contract changes
+
+- The 64 and 70 rows now read:
+  - 64: the command was given wrongly: an unknown flag, a bad flag value, or a file named on the command line that is missing, unreadable or the wrong kind, including an --out path that can't be written. This is checked before any work starts, and nothing is written.
+  - 70: a failure outside the checks, including a report that can't be written once the run has finished.
+- A new sentence after the table: a file that belongs to the scanned project (config, brief, advisory file) refuses the run or makes it partial, and the report records why.
+
 ## 0.4.1 (2026-12-08)
 
 Everything Kerckhoffs prints writes the names Itten, Kerckhoffs and Erlang. Nothing else changes.

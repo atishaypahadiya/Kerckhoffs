@@ -1,6 +1,6 @@
 {
   "name": "kerckhoffs",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "A security scanner for apps on Supabase and Firebase. Find what an attacker would find, first.",
   "type": "module",

@@ -6,7 +6,8 @@
 //   node bin/kerckhoffs.js <dir> --out <file>    report to <file>
 //   node bin/kerckhoffs.js --out <file> <dir>    the same, flags first
 // Exit codes: 0 complete and clean, 1 findings, 2 refused, 3 partial with no
-// findings, 64 bad usage.
+// findings, 64 bad usage (an --out that cannot be written included), 70 a
+// report that cannot be written after the scan.
 //
 // Usage: node scripts/cli-test.js            exit 0 when every case holds
 
@@ -182,12 +183,17 @@ const unverifiable = (name, access) => {
   ok('<dir> that does not exist: refused, exit 2, and the refusal is written', r.status === 2 && rep?.status === 'refused' && rep.findings.length === 0 && !rep.reason.includes(ROOT), `exit ${r.status}`);
 }
 {
-  // A report that cannot be written (its parent is a file): an internal
-  // failure, 70, said on standard error; no finding is printed.
-  const blocker = join(OUT, 'blocker');
-  writeFileSync(blocker, 'a file, not a directory\n');
-  const r = cli(vulnerable, '--out', join(blocker, 'report.json'));
-  ok('<dir>: a report that cannot be written is an internal failure: exit 70, said on standard error, nothing on standard output', r.status === 70 && /^kerckhoffs: internal failure during writing the report to .*blocker\/report\.json \(E[A-Z]+/.test(r.stderr) && r.stdout === '', `exit ${r.status}: ${r.stderr.trim()}`);
+  // A write that fails once the scan is done stays an internal failure (70):
+  // the default report path is a directory, which no --out check sees.
+  const name = 'cli-unwritable-default';
+  const target = join(OUT, name);
+  cpSync(vulnerable, target, { recursive: true });
+  const at = join(ROOT, 'dist', 'reports', name, 'report.json');
+  rmSync(join(ROOT, 'dist', 'reports', name), { recursive: true, force: true });
+  mkdirSync(at, { recursive: true });
+  const r = cli(target);
+  rmSync(join(ROOT, 'dist', 'reports', name), { recursive: true, force: true });
+  ok('<dir>: a report that cannot be written after the scan is an internal failure: exit 70, one line on standard error, nothing on standard output', r.status === 70 && /^kerckhoffs: internal failure during writing the report to .*report\.json \(EISDIR/.test(r.stderr) && r.stderr.trim().split('\n').length === 1 && r.stdout === '', `exit ${r.status}: ${r.stderr.trim()}`);
 }
 {
   const r = cli('--version');
@@ -277,6 +283,158 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
     const r = cli(d, '--out', at);
     const rep = json(at);
     ok(`${label}: partial, exit 3, the reason saying no file was read`, r.status === 3 && rep?.status === 'partial' && /no file .* was read/.test(rep.reason ?? ''), `exit ${r.status}: ${rep?.status} ${rep?.reason ?? ''}`);
+  }
+}
+
+// Bad input files. A file named on the command line (--out) is bad usage:
+// 64, one line on standard error naming it, nothing scanned or written. A
+// file that belongs to the scanned project refuses the run (the config) or
+// makes it partial (an advisory file, the brief, the migrations it names),
+// and the report says why. No case prints a stack trace.
+{
+  const BAD = join(OUT, 'bad-input');
+  mkdirSync(BAD, { recursive: true });
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000049454e44ae426082', 'hex');
+  const project = (name) => {
+    const d = join(BAD, name);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, 'package.json'), '{ "name": "p", "version": "0.0.0", "private": true }\n');
+    writeFileSync(join(d, 'package-lock.json'), '{ "lockfileVersion": 3, "packages": { "": { "name": "p" } } }\n');
+    return d;
+  };
+  const noTrace = (r) => !/^\s+at |node:internal/m.test(r.stderr);
+  // Each kind of bad file: fill(path) makes it, undo(path) lets the scratch
+  // directory be removed again.
+  const kinds = [
+    ['JSON of the wrong kind (an array)', (f) => writeFileSync(f, '[]\n')],
+    ['JSON of the wrong kind (fields of the wrong type)', (f) => writeFileSync(f, '{ "exclude": 5, "advisories": 7, "tables": 3 }\n')],
+    ['not JSON', (f) => writeFileSync(f, 'not json {\n')],
+    ['binary', (f) => writeFileSync(f, PNG)],
+    ['unreadable', (f) => { writeFileSync(f, '{}\n'); chmodSync(f, 0o000); }, (f) => chmodSync(f, 0o600)],
+    ['a directory', (f) => mkdirSync(f)],
+  ];
+  const each = (label, dir, file, check) => {
+    for (const [kind, fill, undo] of kinds) {
+      rmSync(file, { recursive: true, force: true });
+      fill(file);
+      const at = join(BAD, 'report.json');
+      rmSync(at, { force: true });
+      const r = cli(dir, '--out', at);
+      undo?.(file);
+      rmSync(file, { recursive: true, force: true });
+      check(`${label}: ${kind}`, r, json(at));
+    }
+  };
+  const failingIn = (rep) => rep.findings.some((f) => f.severity !== 'info');
+
+  {
+    const r = cli(join(BAD, 'no-such-dir'), '--out', join(BAD, 'r.json'));
+    ok('bad input, <dir> missing: refused, exit 2, nothing on standard error', r.status === 2 && json(join(BAD, 'r.json'))?.status === 'refused' && r.stderr === '', `exit ${r.status}`);
+    writeFileSync(join(BAD, 'a-file'), PNG);
+    const f = cli(join(BAD, 'a-file'), '--out', join(BAD, 'r.json'));
+    ok('bad input, <dir> a file: refused, exit 2, the refusal saying it is not a directory', f.status === 2 && /cannot be read as a directory/.test(json(join(BAD, 'r.json'))?.reason ?? ''), `exit ${f.status}`);
+    const d = project('unreadable-dir');
+    chmodSync(d, 0o000);
+    const u = cli(d, '--out', join(BAD, 'r.json'));
+    chmodSync(d, 0o700);
+    ok('bad input, <dir> unreadable: partial, exit 3', u.status === 3 && json(join(BAD, 'r.json'))?.status === 'partial', `exit ${u.status}`);
+  }
+
+  {
+    const d = project('out');
+    const locked = join(BAD, 'locked');
+    mkdirSync(locked);
+    writeFileSync(join(BAD, 'blocker'), 'a file, not a directory\n');
+    writeFileSync(join(BAD, 'read-only.json'), '{}\n');
+    chmodSync(join(BAD, 'read-only.json'), 0o444);
+    chmodSync(locked, 0o500);
+    const cases = [
+      ['in a directory that cannot be written', join(locked, 'r.json'), /^--out \S+locked\/r\.json: the directory cannot be written \(EACCES\)$/],
+      ['under a directory that cannot be written', join(locked, 'new', 'r.json'), /^--out \S+locked\/new\/r\.json: the directory cannot be written \(EACCES\)$/],
+      ['an existing directory', locked, /^--out \S+locked: a directory, not a file \(EISDIR\)$/],
+      ['under a file', join(BAD, 'blocker', 'r.json'), /^--out \S+blocker\/r\.json: the directory cannot be created, \S+blocker is a file \(ENOTDIR\)$/],
+      ['a file that cannot be written', join(BAD, 'read-only.json'), /^--out \S+read-only\.json: the file cannot be written \(EACCES\)$/],
+    ];
+    for (const [label, at, line] of cases) {
+      const r = cli(d, '--out', at);
+      ok(`bad input, --out ${label}: exit 64, one line on standard error naming it, nothing on standard output`, r.status === 64 && line.test(r.stderr.trim()) && r.stderr.trim().split('\n').length === 1 && r.stdout === '' && noTrace(r), `exit ${r.status}: ${r.stderr.trim()}`);
+    }
+    chmodSync(locked, 0o700);
+    ok('bad input, --out: nothing was written', readdirSync(locked).length === 0 && readFileSync(join(BAD, 'read-only.json'), 'utf8') === '{}\n');
+    const fresh = join(BAD, 'new', 'deeper', 'r.json');
+    const r = cli(d, '--out', fresh);
+    ok('bad input, --out in directories that do not exist yet: they are made and the report written', [0, 1].includes(r.status) && json(fresh)?.status === 'complete', `exit ${r.status}`);
+  }
+
+  {
+    const d = project('config');
+    each('bad input, kerckhoffs.config.json', d, join(d, 'kerckhoffs.config.json'), (label, r, rep) =>
+      ok(`${label}: refused, exit 2, the refusal naming the config`, r.status === 2 && rep?.status === 'refused' && /^kerckhoffs\.config\.json /.test(rep.reason ?? '') && r.stderr === '', `exit ${r.status}: ${rep?.reason}`));
+  }
+
+  {
+    const d = project('advisory');
+    writeFileSync(join(d, 'kerckhoffs.config.json'), '{ "advisories": ["audit.json"] }\n');
+    const at = join(BAD, 'report.json');
+    const r = cli(d, '--out', at);
+    const rep = json(at);
+    ok('bad input, advisory file missing: partial, exit 3, the reason naming it', r.status === 3 && rep?.status === 'partial' && /advisory file audit\.json/.test(rep.reason ?? ''), `exit ${r.status}: ${rep?.reason}`);
+    each('bad input, advisory file', d, join(d, 'audit.json'), (label, r, rep) =>
+      ok(`${label}: partial, exit 3, the reason naming it`, r.status === 3 && rep?.status === 'partial' && /advisory file audit\.json/.test(rep.reason ?? '') && r.stderr === '', `exit ${r.status}: ${rep?.reason}`));
+  }
+
+  {
+    // The brief is read only when a check needs it: here, Supabase policies.
+    const d = project('brief-used');
+    writeFileSync(join(d, 'package.json'), '{ "name": "p", "version": "0.0.0", "private": true, "dependencies": { "@supabase/supabase-js": "2.45.0" } }\n');
+    mkdirSync(join(d, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(d, 'supabase', 'migrations', '0001_init.sql'), 'create table public.notes (id bigint primary key, user_id uuid);\nalter table public.notes enable row level security;\ncreate policy "n" on public.notes for select to authenticated using ((select auth.uid()) = user_id);\n');
+    each('bad input, kerckhoffs.brief.json in a project that needs it', d, join(d, 'kerckhoffs.brief.json'), (label, r, rep) =>
+      ok(`${label}: partial, exit ${rep && failingIn(rep) ? 1 : 3}, the reason naming the brief`, rep?.status === 'partial' && r.status === (failingIn(rep) ? 1 : 3) && /kerckhoffs\.brief\.json: /.test(rep.reason ?? '') && r.stderr === '', `exit ${r.status}: ${rep?.reason}`));
+    const n = project('brief-unused');
+    each('bad input, kerckhoffs.brief.json in a project that does not need it', n, join(n, 'kerckhoffs.brief.json'), (label, r, rep) => {
+      const unreadable = label.endsWith('unreadable');
+      ok(`${label}: ${unreadable ? 'partial, exit 3, an unreadable file' : 'not read, exit 0'}`, unreadable ? r.status === 3 && rep?.status === 'partial' : r.status === 0 && rep?.status === 'complete', `exit ${r.status}: ${rep?.reason}`);
+    });
+  }
+
+  {
+    const d = project('migrations');
+    const at = join(BAD, 'report.json');
+    for (const [label, path] of [['missing', 'db/missing'], ['a file', 'db-file']]) {
+      writeFileSync(join(d, 'db-file'), 'x');
+      writeFileSync(join(d, 'kerckhoffs.brief.json'), JSON.stringify({ supabase: { migrations: path } }) + '\n');
+      const r = cli(d, '--out', at);
+      ok(`bad input, the brief's migrations path ${label}: partial, exit 3`, r.status === 3 && json(at)?.status === 'partial' && r.stderr === '', `exit ${r.status}: ${json(at)?.reason}`);
+    }
+  }
+
+  {
+    // Through the GitHub Action: scripts/action.js with the environment
+    // action.yml gives it.
+    const action = (path, extra = {}) => spawnSync(process.execPath, [join(ROOT, 'scripts', 'action.js')], {
+      cwd: ROOT, encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, KERCKHOFFS_PATH: path, KERCKHOFFS_FAIL_ON: 'warnings', KERCKHOFFS_PARTIAL: 'fail', KERCKHOFFS_OUT: join(BAD, 'action'), ...extra },
+    });
+    const step = (label, r, code, line) => ok(`bad input, the Action, ${label}: exit ${code}, one line on standard error`, r.status === code && line.test(r.stderr.trim()) && r.stderr.trim().split('\n').length === 1 && noTrace(r), `exit ${r.status}: ${r.stderr.trim()}`);
+    step('path missing', action(join(BAD, 'no-such-dir')), 1, /^Kerckhoffs action: the step failed: the scan was refused$/);
+    step('path a file', action(join(BAD, 'a-file')), 1, /^Kerckhoffs action: the step failed: the scan was refused$/);
+    const c = project('action-config');
+    writeFileSync(join(c, 'kerckhoffs.config.json'), 'not json {\n');
+    step('config not JSON', action(c), 1, /^Kerckhoffs action: the step failed: the scan was refused$/);
+    writeFileSync(join(c, 'kerckhoffs.config.json'), PNG);
+    step('config binary', action(c), 1, /^Kerckhoffs action: the step failed: the scan was refused$/);
+    const a = project('action-advisory');
+    writeFileSync(join(a, 'kerckhoffs.config.json'), '{ "advisories": ["audit.json"] }\n');
+    writeFileSync(join(a, 'audit.json'), PNG);
+    step('advisory file binary', action(a), 1, /^Kerckhoffs action: the step failed: the scan was partial$/);
+    const b = project('action-brief');
+    writeFileSync(join(b, 'kerckhoffs.brief.json'), '[]\n');
+    const ran = action(b);
+    ok('bad input, the Action, a brief of the wrong kind in a project that does not need it: not read, exit 0', ran.status === 0 && ran.stderr === '', `exit ${ran.status}: ${ran.stderr.trim()}`);
+    const okd = project('action-ok');
+    step('fail-on not a value', action(okd, { KERCKHOFFS_FAIL_ON: 'sometimes' }), 64, /^Kerckhoffs action: fail-on must be errors, warnings or never, not sometimes$/);
+    step('partial not a value', action(okd, { KERCKHOFFS_PARTIAL: 'maybe' }), 64, /^Kerckhoffs action: partial must be fail or pass, not maybe$/);
   }
 }
 

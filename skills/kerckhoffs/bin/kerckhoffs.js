@@ -19,13 +19,14 @@
 // findings, 1 failing findings (whether or not the report is also partial),
 // 2 refused, 3 partial with no failing findings (a file could not be read,
 // or a check stopped, so the silence vouches for nothing; the report's
-// reason names each), 64 bad usage (EX_USAGE in sysexits.h), 70 an internal
-// failure outside the checks (EX_SOFTWARE), 75 reserved for "temporarily
+// reason names each), 64 bad usage (EX_USAGE in sysexits.h), an --out that
+// cannot be written included, 70 an internal failure outside the checks
+// (EX_SOFTWARE), 75 reserved for "temporarily
 // blocked, nothing judged" (EX_TEMPFAIL), which Kerckhoffs never exits with.
 // Precedence 70, 1, 75, 3, 0. Errors and warnings fail a run; info findings
 // are reported and never move the exit code.
 
-import { readFileSync, statSync, realpathSync } from 'node:fs';
+import { readFileSync, statSync, realpathSync, accessSync, constants } from 'node:fs';
 import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -189,7 +190,7 @@ export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
 export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
 
 // The commit of this checkout, from git, and whether tracked files differ
-// from it: 'kerckhoffs 0.4.1 <sha>', with ' (uncommitted changes)' after it
+// from it: 'kerckhoffs 0.4.2 <sha>', with ' (uncommitted changes)' after it
 // when they do, or 'commit unknown' outside a git checkout. Only --version
 // runs git; a scan never starts a process.
 // A copy that is not its own checkout (the Agent Skill, installed into
@@ -230,10 +231,29 @@ export function installedFrom(root = ROOT) {
 // bin link npm link and a global install make. Comparing real paths runs the
 // command through each of them, where comparing argv[1] as given ran
 // nothing and exited 0.
+// Why --out cannot be written, or null. Checked before the scan and without
+// creating anything, so a bad path costs no work and leaves nothing behind;
+// a write that still fails after the scan is an internal failure (70).
+export function unwritable(file) {
+  const at = resolve(file);
+  const found = (p) => { try { return statSync(p); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; } };
+  const shown = (p) => relative(process.cwd(), p) || '.';
+  try {
+    const st = found(at);
+    if (st?.isDirectory()) return 'a directory, not a file (EISDIR)';
+    if (st) { try { accessSync(at, constants.W_OK); return null; } catch (e) { return `the file cannot be written (${e.code})`; } }
+    let dir = dirname(at);
+    while (!found(dir)) dir = dirname(dir);
+    if (!statSync(dir).isDirectory()) return `the directory cannot be created, ${shown(dir)} is a file (ENOTDIR)`;
+    try { accessSync(dir, constants.W_OK | constants.X_OK); return null; } catch (e) { return `the directory cannot be written (${e.code})`; }
+  } catch (e) { return `the path cannot be reached (${e.code ?? e.message})`; }
+}
+
 const invoked = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
 if (process.argv[1] && invoked()) {
   // 70 (EX_SOFTWARE): a failure outside the checks, a bug in the command
-  // itself or a report that cannot be written. A check that throws never
+  // itself or a report that cannot be written once the scan is done. A
+  // check that throws never
   // reaches here: it is contained, and the report is partial and names it.
   const internal = (e, during = 'the run') => { console.error(`kerckhoffs: internal failure during ${during} (${describe(e)}), so no report can be relied on`); process.exit(70); };
   process.on('uncaughtException', internal);
@@ -252,6 +272,8 @@ if (process.argv[1] && invoked()) {
   const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] | --version'); if (why) console.error(why); process.exit(64); };
   if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live'].includes(a) && !values.has(i))) usage();
   if (liveAt >= 0 && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const outProblem = outAt >= 0 && unwritable(out);
+  if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
   try { r = liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }

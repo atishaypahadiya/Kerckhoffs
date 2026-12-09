@@ -1,6 +1,6 @@
 # Kerckhoffs contract
 
-What a caller can rely on when running Kerckhoffs, version 0.4.1. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push (`.github/workflows/self-test.yml`).
+What a caller can rely on when running Kerckhoffs, version 0.4.2. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push (`.github/workflows/self-test.yml`).
 
 ## Invocation
 
@@ -15,7 +15,7 @@ node bin/kerckhoffs.js --version
 - `--out <file>`: where to write the report. Without it the report goes to `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout, not the working directory.
 - `--version`: prints `kerckhoffs <version> <commit SHA>` and exits 0. The SHA is the full 40 characters of the checkout's HEAD, followed by a space and `(uncommitted changes)` when tracked files differ from it. A copy that is not its own git checkout (outside any checkout, or inside another repository, as the Agent Skill is once installed in a project) names no commit of git's: it prints `<ref> (skill installed from <repository>)` when `gh skill install` recorded its source in `SKILL.md`, and `commit unknown` otherwise. `--version` with anything else is bad usage.
 - `--live <url>`: also send requests to the app running at `<url>` (see [Live mode](#live-mode)). The URL must be `http://` or `https://` on `127.0.0.1`, `::1` or `localhost`; any other host, any other scheme, or credentials in the URL are refused (exit 2, the refusal written, nothing sent). A `--live` with no value or a value that is not a URL is bad usage (64).
-- Any other form (no directory, `--out` without a file, an unknown option) prints the usage line to stderr and exits 64, writing nothing.
+- Any other form (no directory, `--out` without a file, an unknown option) prints the usage line to stderr and exits 64, writing nothing. An `--out` that is a directory, or whose file or directory cannot be written or created, exits 64 before the scan with one line on stderr naming the path and what is wrong.
 
 ## As an Agent Skill
 
@@ -87,7 +87,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 - `measured`: always `[]`.
 - **No secret values.** A finding never contains a secret's value: a key is described by issuer, kind, prefix and length only, and a finding holding any value the check read is refused when it is built.
 
-**Standard output:** one line per finding (severity, check, `file:line`, message), then a summary line with the status, the count, how many binary files were skipped when any were, and the report's path. Standard error carries only the usage line, or the line that says what failed when the exit is 70.
+**Standard output:** one line per finding (severity, check, `file:line`, message), then a summary line with the status, the count, how many binary files were skipped when any were, and the report's path. Standard error carries only the usage line, the line naming an `--out` that cannot be written, or the line that says what failed when the exit is 70.
 
 ## Exit codes
 
@@ -97,9 +97,11 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 | 1 | errors or warnings (whether or not the report is also partial) |
 | 2 | refused |
 | 3 | partial, no errors or warnings: something could not be read, so the silence vouches for nothing (info findings may be present) |
-| 64 | bad usage (`EX_USAGE`) |
-| 70 | internal failure outside the checks (`EX_SOFTWARE`): a bug in the command itself, or a report that cannot be written. Standard error says what failed; any report left behind is not to be relied on. |
+| 64 | the command was given wrongly: an unknown flag, a bad flag value, or a file named on the command line that is missing, unreadable or the wrong kind, including an --out path that can't be written. This is checked before any work starts, and nothing is written. |
+| 70 | a failure outside the checks, including a report that can't be written once the run has finished. |
 | 75 | reserved (`EX_TEMPFAIL`, temporarily blocked with nothing judged); Kerckhoffs never exits with it |
+
+A file that belongs to the scanned project (config, brief, advisory file) refuses the run or makes it partial, and the report records why.
 
 These are the codes every specialist shares. When more than one applies, the first in this order wins: 70, 1, 75, 3, 0. Refused (2) and bad usage (64) judge nothing, so they never meet the others.
 

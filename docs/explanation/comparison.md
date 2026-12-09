@@ -2,7 +2,7 @@
 
 Two tools a person in this position may already use are [Semgrep Community Edition](https://github.com/semgrep/semgrep) and Supabase's database linter, [Splinter](https://github.com/supabase/splinter). This comparison is from their READMEs as of 26 November 2026 and from this repository's survey of prior art, [research/prior-art.md](../../research/prior-art.md).
 
-| | Kerckhoffs 0.4.1 | Semgrep Community Edition | Splinter |
+| | Kerckhoffs 0.4.2 | Semgrep Community Edition | Splinter |
 |---|---|---|---|
 | What it reads | JavaScript and TypeScript source, built bundles and source maps, Supabase migrations, Firebase rules, `.env` files and lockfiles. | Source code in more than 30 languages. | A running Postgres database, through SQL views over its catalog. |
 | Your own rules | No. The checks are fixed. | Yes. Rules are written to look like the code they match, and a registry holds more than 2,000 community rules. | New lints are added to the project as SQL views. |
