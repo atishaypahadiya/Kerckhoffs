@@ -153,7 +153,7 @@ export async function scanLive(dir, url, { started = new Date(), only = null, mo
   const t = parseTarget(url);
   if (t.usage) throw new Error(t.usage);
   if (t.refuse) return scan(dir, { started, refuse: t.refuse });
-  try { await resolveLoopback(t.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live ${t.target.hostHeader}: ${e.message}; KERCKHOFFS sends requests only to the owner's app on this machine, and nothing was sent` }); }
+  try { await resolveLoopback(t.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live ${t.target.hostHeader}: ${e.message}; Kerckhoffs sends requests only to the owner's app on this machine, and nothing was sent` }); }
   let root;
   try { root = realpathSync(resolve(dir)); } catch { return scan(dir, { started }); }
   const scope = readScope(root);
@@ -189,7 +189,7 @@ export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
 export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
 
 // The commit of this checkout, from git, and whether tracked files differ
-// from it: 'kerckhoffs 0.4.0 <sha>', with ' (uncommitted changes)' after it
+// from it: 'kerckhoffs 0.4.1 <sha>', with ' (uncommitted changes)' after it
 // when they do, or 'commit unknown' outside a git checkout. Only --version
 // runs git; a scan never starts a process.
 // A copy that is not its own checkout (the Agent Skill, installed into
@@ -265,6 +265,6 @@ if (process.argv[1] && invoked()) {
   // severity: "nothing found" and "nothing found, 3 unchecked" differ.
   const unverified = r.findings.filter((f) => f.kerckhoffs?.unverified).length;
   const skipped = r.kerckhoffs?.scope?.skipped ?? 0;
-  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition KERCKHOFFS can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
+  console.log(`${r.status}: ${r.findings.length} finding(s)${info ? `, ${info} of them info, which do not fail the run` : ''}${unverified ? `; ${unverified} can't be verified, a policy condition Kerckhoffs can't evaluate` : ''}${skipped ? `; ${skipped} binary file(s) skipped, named in the report` : ''}${r.reason ? ` (${r.reason})` : ''}. Report: ${relative(process.cwd(), path)}`);
   process.exit(exitCode(r));
 }

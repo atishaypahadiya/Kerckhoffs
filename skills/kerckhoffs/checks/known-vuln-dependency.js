@@ -71,7 +71,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const locks = lockfilesOf(root, gaps);
-  for (const l of locks) if (l.packages === null) notes.push(`${l.file}: a format KERCKHOFFS does not read; its packages are not checked`);
+  for (const l of locks) if (l.packages === null) notes.push(`${l.file}: a format Kerckhoffs does not read; its packages are not checked`);
   const readable = locks.filter((l) => l.packages?.length);
   const files = readScope(root).advisories ?? [];
   const sources = [];
@@ -93,7 +93,7 @@ export function run(root) {
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'info',
       fingerprint: fingerprint(CHECK, 'not-checked'),
-      message: `Dependencies were not checked against advisories: ${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${readable.reduce((n, l) => n + l.packages.length, 0)} packages, and no advisory file is configured. KERCKHOFFS never fetches advisories; run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
+      message: `Dependencies were not checked against advisories: ${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${readable.reduce((n, l) => n + l.packages.length, 0)} packages, and no advisory file is configured. Kerckhoffs never fetches advisories; run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
       floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },
       extension: ext(locations, 'Write an advisory file with your own tooling (npm audit --json > audit.json, or osv-scanner --format json --output osv.json) and add it to kerckhoffs.config.json: { "advisories": ["audit.json"] }.'),
     }));

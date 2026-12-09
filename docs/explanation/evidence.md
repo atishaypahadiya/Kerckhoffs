@@ -4,7 +4,7 @@ Numbers written with a hidden mark in this page's source are recomputed from the
 
 ## What it checks
 
-Version 0.4.0 reports <!--n:checks-->51<!--/n--> check ids: <!--n:checks-static-->50<!--/n--> from reading files, in <!--n:check-modules-->31<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
+Version 0.4.1 reports <!--n:checks-->51<!--/n--> check ids: <!--n:checks-static-->50<!--/n--> from reading files, in <!--n:check-modules-->31<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
 
 - Secrets: `secret-in-repo`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `service-key-in-request`, `secret-fallback`, `secret-in-url`, `live-key-in-tests`, and `served-dotfiles` with `--live` only.
 - Database rules: `rls-disabled`, `rls-permissive`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, and `brief-missing`.

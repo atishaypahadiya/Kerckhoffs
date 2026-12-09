@@ -367,7 +367,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       // An id goes into a request path, and that path into the report: a
       // finite number, or a string of at most 64 letters, digits, _ . ~ -.
       const ids = items.map((x) => (x && typeof x === 'object' && Object.hasOwn(x, 'id') ? x.id : undefined)).filter((x) => (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && /^[\w.~-]{1,64}$/.test(x))).slice(0, 3);
-      if (!ids.length) { notes.push(`live object-ownership: GET ${list} as b lists no records with an id KERCKHOFFS will send (a number, or up to 64 letters, digits, _ . ~ -), so GET ${r.path} is not replayed`); return; }
+      if (!ids.length) { notes.push(`live object-ownership: GET ${list} as b lists no records with an id Kerckhoffs will send (a number, or up to 64 letters, digits, _ . ~ -), so GET ${r.path} is not replayed`); return; }
       const ofA = await send({ path: list, as: 'a' });
       const ofAList = Array.isArray(ofA.json) ? ofA.json : Array.isArray(ofA.json?.items) ? ofA.json.items : Array.isArray(ofA.json?.data) ? ofA.json.data : [];
       const aIds = new Set(ofAList.map((x) => (x && typeof x === 'object' && Object.hasOwn(x, 'id') ? x.id : undefined)));
@@ -438,7 +438,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (!c.hit(`/r/${id}`)) return;
         const followed = c.hit(`/t/${id}`);
         add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
-          message: `${r.method} ${r.path}, given a URL on a listener KERCKHOFFS ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
+          message: `${r.method} ${r.path}, given a URL on a listener Kerckhoffs ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
           note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects.' });
       });
     } finally { await c.close(); }

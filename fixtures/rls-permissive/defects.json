@@ -303,7 +303,7 @@
     {
       "id": "k02m",
       "check": "rls-permissive",
-      "title": "payouts is declared server, and a select policy admits clients when private.is_staff(), a condition KERCKHOFFS cannot evaluate: the brief or the policy is wrong (staff are clients)",
+      "title": "payouts is declared server, and a select policy admits clients when private.is_staff(), a condition Kerckhoffs cannot evaluate: the brief or the policy is wrong (staff are clients)",
       "severity": "warning",
       "where": {
         "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
@@ -336,7 +336,7 @@
     {
       "id": "k02n",
       "check": "rls-permissive",
-      "title": "announcements is declared public-read (no client writes), and an insert policy admits clients when private.is_staff(), a condition KERCKHOFFS cannot evaluate: the brief or the policy is wrong",
+      "title": "announcements is declared public-read (no client writes), and an insert policy admits clients when private.is_staff(), a condition Kerckhoffs cannot evaluate: the brief or the policy is wrong",
       "severity": "warning",
       "where": {
         "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
@@ -894,7 +894,7 @@
     },
     {
       "id": "x02-20",
-      "title": "An owner-scoped select policy in a project whose other tables have conditions KERCKHOFFS cannot evaluate: nothing on this table",
+      "title": "An owner-scoped select policy in a project whose other tables have conditions Kerckhoffs cannot evaluate: nothing on this table",
       "where": {
         "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",
         "line": 37
@@ -979,7 +979,7 @@
     {
       "id": "k02r",
       "check": "rls-permissive",
-      "title": "Can't verify: an open select policy on an owner table narrowed by a restrictive one KERCKHOFFS cannot evaluate, which Postgres ands in: info, not an error (Postgres denies the stranger)",
+      "title": "Can't verify: an open select policy on an owner table narrowed by a restrictive one Kerckhoffs cannot evaluate, which Postgres ands in: info, not an error (Postgres denies the stranger)",
       "severity": "info",
       "where": {
         "file": "apps/backoffice/supabase/migrations/20260401000000_backoffice.sql",

@@ -65,7 +65,7 @@ export function run(root) {
   for (const p of projects) {
     notes.push(...p.notes);
     const anchor = anchorOf(p);
-    if (!anchor) { if (p.html) notes.push(`${p.project}: no header configuration KERCKHOFFS reads (vercel.json, netlify.toml, _headers, firebase.json hosting, next.config headers(), a server); headers not judged`); continue; }
+    if (!anchor) { if (p.html) notes.push(`${p.project}: no header configuration Kerckhoffs reads (vercel.json, netlify.toml, _headers, firebase.json hosting, next.config headers(), a server); headers not judged`); continue; }
     const where = `${anchor.file}:${anchor.line} (${anchor.via})`;
     const header = valuesOf(p, 'content-security-policy');
     const fromHeaders = header.filter((h) => h.via !== 'meta');

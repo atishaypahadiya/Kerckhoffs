@@ -883,7 +883,7 @@ for (const signup of [true, false]) {
   writeFileSync(join(B, 'supabase', 'migrations', '20260402000000_edit.sql'), 'create policy "notes: edit" on public.notes for update to authenticated using (private.is_staff());\n');
   const r = scan(d, { only: PCHECKS });
   const w = r.findings.find((x) => x.fingerprint === `${RP}|apps/backoffice/supabase|public.notes|update`);
-  ok('can\'t verify: on a write half declared server, an update admitting clients under such a condition is a warning naming the writes', r.status === 'complete' && w?.severity === 'warning' && /the brief says writes are server-only, but policy "notes: edit" admits clients when private\.is_staff\(\); KERCKHOFFS can't evaluate the condition; either the brief or the policy is wrong\./.test(w.message), `${w?.severity}: ${w?.message}`);
+  ok('can\'t verify: on a write half declared server, an update admitting clients under such a condition is a warning naming the writes', r.status === 'complete' && w?.severity === 'warning' && /the brief says writes are server-only, but policy "notes: edit" admits clients when private\.is_staff\(\); Kerckhoffs can't evaluate the condition; either the brief or the policy is wrong\./.test(w.message), `${w?.severity}: ${w?.message}`);
 }
 {
   // Buckets: info on an owner bucket, a warning on a server one.

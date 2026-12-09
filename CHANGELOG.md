@@ -2,6 +2,32 @@
 
 Each section is the release's notes, as published.
 
+## 0.4.1 (2026-12-08)
+
+Everything Kerckhoffs prints writes the names Itten, Kerckhoffs and Erlang. Nothing else changes.
+
+### Baseline-affecting
+
+- Nothing moves. Every finding keeps its fingerprint: a message is not part of one.
+
+### Changed
+
+- **Messages name the tool as Kerckhoffs**, not KERCKHOFFS, on standard output and in the report:
+  - Findings from `rls-permissive`, `public-key-open-table` and `firebase-open-rules` on a condition Kerckhoffs cannot evaluate, and the reasons they give.
+  - `ssrf`'s live finding, `secret-in-repo`'s finding on a name that says secret, `known-vuln-dependency`'s finding when no advisory file is configured, and "Routes in <language> are not read".
+  - Notes from `cookie-flags`, `security-headers`, `known-vuln-dependency` and live `object-ownership`.
+  - The summary line's count of findings that can't be verified.
+  - The reason a `--live` target that is not loopback is refused.
+- **The GitHub Action's errors** begin "Kerckhoffs action:".
+
+### Exit codes on existing projects
+
+- Nothing moves.
+
+### Contract changes
+
+- Nothing moves. Tool ids, field names and enum values stay lower case (`kerckhoffs`), and the schemas pinned from Itten at `f79c18f` are unchanged.
+
 ## 0.4.0 (2026-12-08)
 
 Adds an Agent Skill and a GitHub Action, reads files in any text encoding, and rebuilds live mode's rate-limit probe. Each change is built and tested.

@@ -47,8 +47,8 @@ export function summary(report, result, v) {
 export function main(env = process.env) {
   const failOn = env.KERCKHOFFS_FAIL_ON || 'warnings';
   const partial = env.KERCKHOFFS_PARTIAL || 'fail';
-  if (!['errors', 'warnings', 'never'].includes(failOn)) { console.error(`kerckhoffs action: fail-on must be errors, warnings or never, not ${failOn}`); return 64; }
-  if (!['fail', 'pass'].includes(partial)) { console.error(`kerckhoffs action: partial must be fail or pass, not ${partial}`); return 64; }
+  if (!['errors', 'warnings', 'never'].includes(failOn)) { console.error(`Kerckhoffs action: fail-on must be errors, warnings or never, not ${failOn}`); return 64; }
+  if (!['fail', 'pass'].includes(partial)) { console.error(`Kerckhoffs action: partial must be fail or pass, not ${partial}`); return 64; }
   const out = resolve(env.KERCKHOFFS_OUT || join(ROOT, 'dist', 'action'));
   mkdirSync(out, { recursive: true });
   const reportPath = join(out, 'report.json');
@@ -65,7 +65,7 @@ export function main(env = process.env) {
     appendFileSync(env.GITHUB_OUTPUT, [`status=${result.status}`, `errors=${result.errors}`, `warnings=${result.warnings}`, `info=${result.info}`, `exit-code=${code}`, `report-path=${report ? reportPath : ''}`].join('\n') + '\n');
   }
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary(report, result, v));
-  if (v.fail) console.error(`kerckhoffs action: the step failed: ${v.why}`);
+  if (v.fail) console.error(`Kerckhoffs action: the step failed: ${v.why}`);
   return v.fail ? 1 : 0;
 }
 

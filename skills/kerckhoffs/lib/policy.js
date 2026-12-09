@@ -188,7 +188,7 @@ export function judge(tokens, entry, table, ctx) {
   }
   const sub = subquery(t);
   if (sub) return sub(entry, table, ctx);
-  return { kind: 'unknown', why: `${s.length > 80 ? `${s.slice(0, 77)}...` : s} is not a shape KERCKHOFFS can judge` };
+  return { kind: 'unknown', why: `${s.length > 80 ? `${s.slice(0, 77)}...` : s} is not a shape Kerckhoffs can judge` };
 }
 
 // exists (select ... from <table> [as] alias where <conditions>): returns a
@@ -235,7 +235,7 @@ function subquery(t) {
   const conds = split(body, 'and');
   const eqs = conds.map((c) => split(strip(c), '=', 'op')).filter((x) => x.length === 2).map(([a, b]) => [column(a), column(b), a, b]);
   return (entry, table, ctx) => {
-    const unknown = { kind: 'unknown', why: `exists (${s.length > 60 ? `${s.slice(0, 57)}...` : s}) is not a shape KERCKHOFFS can judge for this table's brief` };
+    const unknown = { kind: 'unknown', why: `exists (${s.length > 60 ? `${s.slice(0, 57)}...` : s}) is not a shape Kerckhoffs can judge for this table's brief` };
     // Which table a column reference names, as Postgres resolves it: the
     // subquery's alias is the inner table; the outer table's name, unless
     // the alias shadows it, is the outer one; a bare name is the inner

@@ -199,8 +199,8 @@ function catchAllFinding(root, p, rs, g) {
   const warn = write && (certain || !role);
   const restricted = write && !certain
     ? role
-      ? `Its writes are restricted by a condition KERCKHOFFS cannot decide from the rules alone${why ? ` (${why})` : ''}, a role check, so this is information, not a warning: make sure only the people meant to write every ${group}, including any added later, pass it.`
-      : `Its writes depend on a condition KERCKHOFFS cannot decide from the rules alone${why ? ` (${why})` : ''} that is not a role check (a sign-in token claim compared with a fixed value, or another document), so it stays a warning: a claim such as an email address can be one the caller chose.`
+      ? `Its writes are restricted by a condition Kerckhoffs cannot decide from the rules alone${why ? ` (${why})` : ''}, a role check, so this is information, not a warning: make sure only the people meant to write every ${group}, including any added later, pass it.`
+      : `Its writes depend on a condition Kerckhoffs cannot decide from the rules alone${why ? ` (${why})` : ''} that is not a role check (a sign-in token claim compared with a fixed value, or another document), so it stays a warning: a claim such as an email address can be one the caller chose.`
     : null;
   const message = [`${rs.file}:${st.line}: \`${st.text}\` is a recursive catch-all over every ${item} in ${SERVICE[rs.service]} and grants ${verbs(methods)}.`, catchAllWhy(rs.service), restricted, declaredAs, fixNote].filter(Boolean).join(' ');
   const symbols = collections(rs, st, p.brief);

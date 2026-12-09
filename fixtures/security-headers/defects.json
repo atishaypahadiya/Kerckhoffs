@@ -132,7 +132,7 @@
     },
     {
       "id": "x20-04",
-      "title": "A static site with no header configuration KERCKHOFFS reads: noted, not judged (its host may set them)",
+      "title": "A static site with no header configuration Kerckhoffs reads: noted, not judged (its host may set them)",
       "where": {
         "file": "plain/index.html",
         "line": 1

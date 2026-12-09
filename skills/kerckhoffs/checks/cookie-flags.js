@@ -242,7 +242,7 @@ export function run(root) {
       cookies++;
       const t = tokens[c.at];
       const label = c.name ?? 'a cookie';
-      if (c.unreadable) { notes.push(`${file}:${t.line}: the options of ${label} (${c.lib}) are built where KERCKHOFFS does not read them; not judged`); continue; }
+      if (c.unreadable) { notes.push(`${file}:${t.line}: the options of ${label} (${c.lib}) are built where Kerckhoffs does not read them; not judged`); continue; }
       const missing = [];
       const rules = new Set();
       if (c.credential && !c.secure) { missing.push('Secure'); rules.add('HDR-10'); }

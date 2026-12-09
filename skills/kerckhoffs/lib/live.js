@@ -41,7 +41,7 @@ export function parseTarget(raw) {
   if (!['http:', 'https:'].includes(url.protocol)) return { refuse: `--live ${url.protocol}// is not http or https; nothing was sent` };
   if (url.username || url.password) return { refuse: '--live: a URL with credentials in it is refused (the brief names environment variables for test accounts); nothing was sent' };
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (isIP(host) ? !LOOPBACK.has(host === '0:0:0:0:0:0:0:1' ? '::1' : host) : host !== 'localhost') return { refuse: `--live ${url.host} is not loopback (127.0.0.1, ::1 or localhost); KERCKHOFFS sends requests only to the owner's app on this machine, and nothing was sent` };
+  if (isIP(host) ? !LOOPBACK.has(host === '0:0:0:0:0:0:0:1' ? '::1' : host) : host !== 'localhost') return { refuse: `--live ${url.host} is not loopback (127.0.0.1, ::1 or localhost); Kerckhoffs sends requests only to the owner's app on this machine, and nothing was sent` };
   const base = url.pathname.replace(/\/+$/, '');
   return { target: { origin: url.origin, protocol: url.protocol, host, port: Number(url.port) || (url.protocol === 'https:' ? 443 : 80), hostHeader: url.host, base, href: `${url.origin}${base}` } };
 }

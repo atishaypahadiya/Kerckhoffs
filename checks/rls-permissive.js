@@ -226,8 +226,8 @@ function unverified(p, t, entry, cmd, hit, bucket = null) {
   const said = bucket === null ? declaredText(entry) : declaredText(entry).replaceAll('the row\'s', 'the file\'s');
   const serverSaid = !isSplit(entry) && entry.access === 'server' ? 'server-only' : cmd === 'select' ? 'reads are server-only' : 'writes are server-only';
   const message = server
-    ? `${label}, ${cmd} (as ${roles.join(' and ')}): the brief says ${serverSaid}, but policy ${quoteList(policies)} admits clients when ${cond}; KERCKHOFFS can't evaluate the condition; either the brief or the policy is wrong.`
-    : `Can't verify: ${label}, ${cmd} (as ${roles.join(' and ')}): policy ${quoteList(policies)} lets ${rows} through when ${cond}, and KERCKHOFFS can't evaluate that against the brief, which says ${said}: ${first.why}. Check it by hand, or write it in a shape the brief can be compared with.`;
+    ? `${label}, ${cmd} (as ${roles.join(' and ')}): the brief says ${serverSaid}, but policy ${quoteList(policies)} admits clients when ${cond}; Kerckhoffs can't evaluate the condition; either the brief or the policy is wrong.`
+    : `Can't verify: ${label}, ${cmd} (as ${roles.join(' and ')}): policy ${quoteList(policies)} lets ${rows} through when ${cond}, and Kerckhoffs can't evaluate that against the brief, which says ${said}: ${first.why}. Check it by hand, or write it in a shape the brief can be compared with.`;
   const tenant = access === 'tenant';
   return finding({
     specialist: 'kerckhoffs',

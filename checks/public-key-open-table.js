@@ -139,8 +139,8 @@ function unverifiedJoin({ dir, t, id, entry, key, place, hits }, forbidden) {
   const quoted = cond.length > 120 ? `${cond.slice(0, 117)}...` : cond;
   const by = `policy ${policies.map((x) => `"${x.name}"`).join(', ')}`;
   const message = server
-    ? `The ${keyName(key)} is in client-served ${place.file} at line ${place.line}, column ${place.column}, and ${id} is declared ${accessLabel(entry)}, yet ${by} admits clients (${commands.map((c) => ACTION[c]).join(', ')}) when ${quoted}; KERCKHOFFS can't evaluate the condition; either the brief or the policy is wrong. If ${who} can pass it, the key is all they need.`
-    : `Can't verify: the ${keyName(key)} is in client-served ${place.file} at line ${place.line}, column ${place.column}, and ${by} on ${id} lets clients ${commands.map((c) => ACTION[c]).join(', ')} when ${quoted}, which KERCKHOFFS can't evaluate against the brief (${accessLabel(entry)}): ${hits[0].why}. Check it by hand.`;
+    ? `The ${keyName(key)} is in client-served ${place.file} at line ${place.line}, column ${place.column}, and ${id} is declared ${accessLabel(entry)}, yet ${by} admits clients (${commands.map((c) => ACTION[c]).join(', ')}) when ${quoted}; Kerckhoffs can't evaluate the condition; either the brief or the policy is wrong. If ${who} can pass it, the key is all they need.`
+    : `Can't verify: the ${keyName(key)} is in client-served ${place.file} at line ${place.line}, column ${place.column}, and ${by} on ${id} lets clients ${commands.map((c) => ACTION[c]).join(', ')} when ${quoted}, which Kerckhoffs can't evaluate against the brief (${accessLabel(entry)}): ${hits[0].why}. Check it by hand.`;
   return finding({
     specialist: 'kerckhoffs',
     check: CHECK,

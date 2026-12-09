@@ -121,7 +121,7 @@ export function run(root) {
         check: CHECK,
         severity: 'warning',
         fingerprint: fingerprint(CHECK, file, v.name),
-        message: `${file}:${v.line} sets ${v.name}, a name that says ${token.replace('_', ' ').toLowerCase()}, to a value, and the file is ${state}. KERCKHOFFS does not recognise the value as a key, so only the name says it is secret. If it is, rotate it and move it out of the repository: read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values.`,
+        message: `${file}:${v.line} sets ${v.name}, a name that says ${token.replace('_', ' ').toLowerCase()}, to a value, and the file is ${state}. Kerckhoffs does not recognise the value as a key, so only the name says it is secret. If it is, rotate it and move it out of the repository: read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values.`,
         floor: 'security',
         detection: ['config'],
         rules: ['SEC-04'],
