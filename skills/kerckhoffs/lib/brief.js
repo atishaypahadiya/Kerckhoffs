@@ -20,7 +20,10 @@ export function briefFor(root, base) {
     const d = dir === '.' ? '' : dir;
     const file = d ? `${d}/${BRIEF}` : BRIEF;
     if (existsSync(join(root, file))) {
-      if (!within(root, join(root, file))) return { brief: null, file, gaps: [`${file}: not read, a symlink on the way`] };
+      if (!within(root, join(root, file))) {
+        const why = within(root, join(root, file), 'dir') ? 'a directory, not a file' : 'a symlink on the way';
+        return { brief: null, file, gaps: [`${file}: not read, ${why}`] };
+      }
       let brief;
       try { brief = JSON.parse(readFileSync(join(root, file), 'utf8')); } catch (e) { return { brief: null, file, gaps: [`${file}: not valid JSON (${describe(e)})`] }; }
       const errors = validate(schema, brief);

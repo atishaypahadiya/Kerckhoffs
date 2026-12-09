@@ -391,6 +391,18 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
     writeFileSync(join(d, 'supabase', 'migrations', '0001_init.sql'), 'create table public.notes (id bigint primary key, user_id uuid);\nalter table public.notes enable row level security;\ncreate policy "n" on public.notes for select to authenticated using ((select auth.uid()) = user_id);\n');
     each('bad input, kerckhoffs.brief.json in a project that needs it', d, join(d, 'kerckhoffs.brief.json'), (label, r, rep) =>
       ok(`${label}: partial, exit ${rep && failingIn(rep) ? 1 : 3}, the reason naming the brief`, rep?.status === 'partial' && r.status === (failingIn(rep) ? 1 : 3) && /kerckhoffs\.brief\.json: /.test(rep.reason ?? '') && r.stderr === '', `exit ${r.status}: ${rep?.reason}`));
+    const at = join(BAD, 'report.json');
+    const brief = join(d, 'kerckhoffs.brief.json');
+    mkdirSync(brief);
+    let r = cli(d, '--out', at);
+    rmSync(brief, { recursive: true });
+    ok('bad input, kerckhoffs.brief.json a directory: the reason says it is a directory', /kerckhoffs\.brief\.json: not read, a directory, not a file/.test(json(at)?.reason ?? '') && !/symlink/.test(json(at)?.reason ?? ''), json(at)?.reason);
+    writeFileSync(join(d, 'real-brief.json'), '{ "brief": 1, "tables": {} }\n');
+    symlinkSync('real-brief.json', brief);
+    r = cli(d, '--out', at);
+    rmSync(brief);
+    rmSync(join(d, 'real-brief.json'));
+    ok('bad input, kerckhoffs.brief.json a symlink: the reason says a symlink is on the way', /kerckhoffs\.brief\.json: not read, a symlink on the way/.test(json(at)?.reason ?? '') && r.stderr === '', json(at)?.reason);
     const n = project('brief-unused');
     each('bad input, kerckhoffs.brief.json in a project that does not need it', n, join(n, 'kerckhoffs.brief.json'), (label, r, rep) => {
       const unreadable = label.endsWith('unreadable');

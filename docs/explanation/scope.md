@@ -8,15 +8,15 @@
 
 ## Next
 
-These are not in version 0.4.2, and nothing here promises when they ship.
+These are not in version 0.4.3, and nothing here promises when they ship.
 
-- Version 0.4.2 reads a UTF-16 file, such as generated database types, as UTF-16, and other text that is not UTF-8 as UTF-8 with U+FFFD for the bytes that are not. Reading other encodings as themselves is not built.
+- Version 0.4.3 reads a UTF-16 file, such as generated database types, as UTF-16, and other text that is not UTF-8 as UTF-8 with U+FFFD for the bytes that are not. Reading other encodings as themselves is not built.
 - Routes in other frameworks, and server code in Python, Go, Ruby and PHP, get an info finding saying they were not read. Reading them is not built.
 
 ## Known limits
 
 - Routes are read for Express and the Next.js App Router only. Within them, routes registered in a loop, routers mounted from another file, handlers passed through a wrapper and checks done in a helper are not followed.
-- In a file that is neither UTF-8 nor UTF-16, 0.4.2 reads the ASCII, with its lines and columns right; every other byte becomes U+FFFD, so non-ASCII text in it is not checked. A file is taken as UTF-16 when nine byte pairs in ten fit, so up to a tenth of one can be bytes in another encoding, read as the wrong characters.
+- In a file that is neither UTF-8 nor UTF-16, 0.4.3 reads the ASCII, with its lines and columns right; every other byte becomes U+FFFD, so non-ASCII text in it is not checked. A file is taken as UTF-16 when nine byte pairs in ten fit, so up to a tenth of one can be bytes in another encoding, read as the wrong characters.
 - Nothing is run and there is no type information, so a value is followed only as far as the file's own text shows it.
 - Without a brief, only what is open whatever the intent is judged. A brief that declares the wrong access produces wrong findings.
 - Migrations are read by Kerckhoffs's own SQL reader, not by Postgres. A statement it cannot follow makes the run partial instead of being guessed at.

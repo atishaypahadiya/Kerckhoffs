@@ -1,6 +1,6 @@
 # Kerckhoffs contract
 
-What a caller can rely on when running Kerckhoffs, version 0.4.2. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push (`.github/workflows/self-test.yml`).
+What a caller can rely on when running Kerckhoffs, version 0.4.3. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push (`.github/workflows/self-test.yml`).
 
 ## Invocation
 
@@ -97,7 +97,7 @@ A project (a directory with a `package.json`) that uses a framework that is not 
 | 1 | errors or warnings (whether or not the report is also partial) |
 | 2 | refused |
 | 3 | partial, no errors or warnings: something could not be read, so the silence vouches for nothing (info findings may be present) |
-| 64 | the command was given wrongly: an unknown flag, a bad flag value, or a file named on the command line that is missing, unreadable or the wrong kind, including an --out path that can't be written. This is checked before any work starts, and nothing is written. |
+| 64 | the command was given wrongly: an unknown flag, a bad flag value, or a file named on the command line, other than the directory to scan, that is missing, unreadable or the wrong kind, including an --out path that can't be written. This is checked before any work starts, and nothing is written. |
 | 70 | a failure outside the checks, including a report that can't be written once the run has finished. |
 | 75 | reserved (`EX_TEMPFAIL`, temporarily blocked with nothing judged); Kerckhoffs never exits with it |
 

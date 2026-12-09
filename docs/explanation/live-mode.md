@@ -1,6 +1,6 @@
 # Live mode
 
-With `--live <url>`, Kerckhoffs 0.4.2 also sends requests to your app running on your own machine, then merges what it observes with the static findings. This page explains the rules that mode follows and why. The exact rules are in [Live mode in the contract](../CONTRACT.md#live-mode), and the code is `checks/live.js` and `lib/live.js`.
+With `--live <url>`, Kerckhoffs 0.4.3 also sends requests to your app running on your own machine, then merges what it observes with the static findings. This page explains the rules that mode follows and why. The exact rules are in [Live mode in the contract](../CONTRACT.md#live-mode), and the code is `checks/live.js` and `lib/live.js`.
 
 ## Loopback only
 

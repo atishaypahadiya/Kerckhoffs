@@ -2,6 +2,22 @@
 
 Each section is the release's notes, as published.
 
+## 0.4.3 (2026-12-09)
+
+A `kerckhoffs.brief.json` that is a directory gets its own reason. Nothing else changes.
+
+### Baseline-affecting
+
+- Nothing moves.
+
+### Fixed
+
+- **A brief that is a directory** was reported as "not read, a symlink on the way". The reason now says `kerckhoffs.brief.json: not read, a directory, not a file`, and a symlinked brief keeps "a symlink on the way". The run is partial in both cases, as before.
+
+### Contract changes
+
+- The 64 row reads "a file named on the command line, other than the directory to scan, that is missing, unreadable or the wrong kind". A missing `<dir>` was refused (2) before this release and still is: no exit code moves.
+
 ## 0.4.2 (2026-12-09)
 
 An `--out` path that can't be written is bad usage, found before the scan starts. Nothing else changes.
