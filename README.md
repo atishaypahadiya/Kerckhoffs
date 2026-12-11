@@ -52,7 +52,7 @@ Run it on apps you own.
 
 ## Part of a set
 
-Three verifiers for your web app. [Itten](https://github.com/atishaypahadiya/Itten) verifies the design. Kerckhoffs verifies the security. [Erlang](https://github.com/atishaypahadiya/Erlang) verifies the load. Run one, or run all three. One format. One step in CI.
+Three verifiers for your web app. [Itten](https://github.com/atishaypahadiya/Itten) verifies the design. Kerckhoffs verifies the security. [Erlang](https://github.com/atishaypahadiya/Erlang) verifies the load. Run one, or run all three. They share a report format and run as one CI step.
 
 ## Documentation
 
