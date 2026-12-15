@@ -69,7 +69,7 @@ The static check will not be complete; authorisation can live in many shapes. It
 |---|---|---|
 | Scan the built output and source maps, not only source, with key patterns and the framework's prefix rules; tell publishable from secret keys (SEC-03); scan git history; find `process.env.X \|\| '<literal>'` for secret-named variables | `.env*` files tracked by git; secret-shaped names (`SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `sk_`) behind a public prefix | Fetch every script and source map the app serves and scan them; request `/.env`, `/.git/HEAD` and similar |
 
-**Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`, `secret-in-url`, `pii-in-url`, `secret-in-history`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`.
+**Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`, `secret-in-url`, `pii-in-url`, `secret-in-history`, `google-api-key`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`.
 
 Kerckhoffs does not verify a found key by calling its issuer. Verification sends the key to a third party, and the fixture keys are fakes. A key in the bundle is a finding whether or not it works.
 

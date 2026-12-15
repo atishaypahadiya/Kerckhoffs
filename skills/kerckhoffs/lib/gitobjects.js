@@ -13,6 +13,8 @@
 //                 here (a shallow clone's missing parents, an alternate's);
 //                 { type, data: null, size } when it is over max bytes
 //                 (default 64 MB);
+//   shallow       the commits .git/shallow lists (a shallow clone's
+//                 boundary, whose parents were never fetched), or null;
 //   close()       releases the open pack files.
 // Packs are read by position, never whole, so a large pack costs memory in
 // proportion to the objects read. A scanned repository may be hostile, so no
@@ -235,7 +237,9 @@ export function open(root) {
     } catch { /* no packed refs */ }
     return [...ids].sort();
   };
-  return { read, refs, notes, close: () => { for (const p of packs) closeSync(p.fd); } };
+  let shallow = null;
+  try { shallow = readFileSync(join(dir, 'shallow'), 'latin1').split('\n').map((l) => l.trim()).filter((l) => ID.test(l)); } catch { /* not a shallow clone */ }
+  return { read, refs, notes, shallow, close: () => { for (const p of packs) closeSync(p.fd); } };
 }
 
 // A commit's tree, parents and committer time (seconds).

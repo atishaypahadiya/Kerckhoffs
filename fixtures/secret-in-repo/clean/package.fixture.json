@@ -5,6 +5,8 @@
   "type": "module",
   "description": "Kerckhoffs fixture. Never installed, never published.",
   "dependencies": {
-    "stripe": "17.0.0"
+    "stripe": "17.0.0",
+    "@clerk/backend": "1.21.0",
+    "@google/genai": "1.0.0"
   }
 }

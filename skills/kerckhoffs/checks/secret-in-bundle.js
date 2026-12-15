@@ -17,7 +17,8 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { findKeys, keyPhrase } from '../lib/keys.js';
+import { findKeys, keyPhrase, issuerOf } from '../lib/keys.js';
+import { resolver } from '../lib/issuers.js';
 import { served, unhashed, lineColumn, mapFor, sourcePath } from '../lib/bundle.js';
 import * as sourcemap from '../lib/sourcemap.js';
 import { place, isOutput } from '../lib/fix.js';
@@ -66,7 +67,8 @@ function scanFile(root, file, framework, project, notes, gaps) {
   const out = [];
   let text;
   try { text = readFileSync(join(root, file), 'utf8'); } catch (e) { gaps.push(unread(file, e)); return out; }
-  const hits = findKeys(text);
+  const resolve = resolver(root);
+  const hits = findKeys(text).map((h) => ({ ...h, key: resolve(h.key, { file, text }) }));
   const forbidden = hits.map((h) => h.value);
   const isMap = file.endsWith('.map');
   let mapped = isMap ? null : mapFor(root, file, text);
@@ -136,7 +138,7 @@ function scanFile(root, file, framework, project, notes, gaps) {
         frameworks: [framework],
         basis: 'value',
         original: !!original,
-        secret: { issuer: k.issuer, kind: k.kind, ...(k.test !== undefined ? { test: k.test } : {}), ...(k.prefix ? { prefix: k.prefix } : {}), ...(k.role ? { role: k.role } : {}), length: k.length },
+        secret: { issuer: issuerOf(k), kind: k.kind, ...(k.test !== undefined ? { test: k.test } : {}), ...(k.prefix ? { prefix: k.prefix } : {}), ...(k.role ? { role: k.role } : {}), length: k.length },
         // Guided: moving a call to the server takes judgement. Without any
         // place in the source to point at, there is no fix to suggest.
         ...(trace.locations.length ? { fix: {

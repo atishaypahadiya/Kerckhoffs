@@ -85,6 +85,6 @@ export function format(r) {
   const out = r.rows.map((row) => `${row.caught ? 'caught' : 'MISSED'}  ${row.id.padEnd(6)} ${row.check.padEnd(22)} ${row.title ?? ''}`);
   for (const e of r.expectedRows ?? []) out.push(`${e.planted && e.clean ? 'seen  ' : 'ABSENT'}  ${e.id.padEnd(6)} ${e.check.padEnd(22)} expected on both twins${e.planted && e.clean ? '' : ` (missing on ${[!e.planted && 'planted', !e.clean && 'clean'].filter(Boolean).join(' and ')})`}: ${e.title ?? ''}`);
   for (const fp of r.falsePositives) out.push(`false positive (${fp.twin}${fp.decoy ? `, decoy ${fp.decoy}` : ''})  ${fp.fingerprint}  ${fp.message}`);
-  out.push('', `Caught ${r.caught}/${r.defects} planted (recall ${r.recall.toFixed(2)}). Precision ${r.truePositives}/${r.truePositives + r.falsePositives.length} = ${r.precision.toFixed(2)}. Clean twin: ${r.findingsOnClean} findings. Decoys reported: ${r.decoysReported.length}/${r.decoys}.${r.expected ? ` Expected on both twins: ${r.expected - r.expectedMissing.length}/${r.expected}.` : ''}`);
+  out.push('', `Caught ${r.caught}/${r.defects} planted (recall ${r.recall.toFixed(2)}). ${r.truePositives + r.falsePositives.length ? `Precision ${r.truePositives}/${r.truePositives + r.falsePositives.length} = ${r.precision.toFixed(2)}.` : 'No failing findings to judge for precision.'} Clean twin: ${r.findingsOnClean} findings. Decoys reported: ${r.decoysReported.length}/${r.decoys}.${r.expected ? ` Expected on both twins: ${r.expected - r.expectedMissing.length}/${r.expected}.` : ''}`);
   return out;
 }

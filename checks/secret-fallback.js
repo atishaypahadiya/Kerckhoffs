@@ -21,6 +21,7 @@ import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing } from '../lib/js.js';
 import { findKeys, keyPhrase } from '../lib/keys.js';
+import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -84,6 +85,7 @@ function fallbacks(tokens) {
 }
 
 export function run(root) {
+  const resolve = resolver(root);
   const findings = [];
   const notes = [];
   const gaps = [];
@@ -97,7 +99,7 @@ export function run(root) {
     for (const f of fallbacks(tokens)) {
       reads++;
       if (!f.literal) continue;
-      const key = findKeys(f.literal).find((k) => !k.key.public && k.index === 0 && k.length === f.literal.length);
+      const key = findKeys(f.literal).map((k) => ({ ...k, key: resolve(k.key, { file, variable: f.name, text }) })).find((k) => !k.key.public && k.index === 0 && k.length === f.literal.length);
       const why = key ? `the fallback is ${keyPhrase(key.key)}` : secretName(f.name) ? `${f.name} names a ${secretName(f.name)}` : null;
       if (!why) continue;
       counts[f.name] = (counts[f.name] ?? 0) + 1;

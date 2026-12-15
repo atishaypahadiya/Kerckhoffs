@@ -67,6 +67,26 @@
         "file": "server/firebase-admin.js",
         "line": 7
       }
+    },
+    {
+      "id": "k12g",
+      "check": "secret-in-repo",
+      "title": "A Google API key written into source, in a project that uses the Gemini API",
+      "severity": "error",
+      "where": {
+        "file": "server/ai.js",
+        "line": 4
+      }
+    },
+    {
+      "id": "k12h",
+      "check": "secret-in-repo",
+      "title": "A Clerk secret key written into source, told from Stripe's by the @clerk import",
+      "severity": "error",
+      "where": {
+        "file": "server/auth.js",
+        "line": 4
+      }
     }
   ],
   "decoys": [

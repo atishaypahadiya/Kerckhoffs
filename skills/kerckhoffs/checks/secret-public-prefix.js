@@ -31,7 +31,8 @@ import { references, projectOf, uniqueLines, projectFiles, envReads } from '../l
 import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
-import { classify, keyPhrase } from '../lib/keys.js';
+import { classify, keyPhrase, issuerOf } from '../lib/keys.js';
+import { resolver } from '../lib/issuers.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
@@ -74,6 +75,7 @@ export function secretToken(rest, value) {
 const BASE = { strength: 'MUST', cwe: ['CWE-798', 'CWE-540'], top10: ['A07:2025', 'A01:2025'] };
 
 export function run(root) {
+  const resolve = resolver(root);
   const findings = [];
   const notes = [];
   const gaps = [];
@@ -95,7 +97,8 @@ export function run(root) {
       const exposedBy = frameworks.filter((f) => f.prefixes.some((p) => v.name.startsWith(p)));
       if (!exposedBy.length) continue;
       const prefix = exposedBy[0].prefixes.find((p) => v.name.startsWith(p));
-      const key = classify(v.value);
+      const found = classify(v.value);
+      const key = found && resolve(found, { file, variable: v.name });
       if (key?.public) continue;
       const token = key ? null : secretToken(v.name.slice(prefix.length), v.value);
       if (!key && !token) continue;
@@ -110,7 +113,7 @@ export function run(root) {
         frameworks: exposedBy.map((f) => f.id),
         basis: key ? 'value' : 'name',
         // A JWT key has a role claim, not a documented prefix.
-        ...(key ? { secret: { issuer: key.issuer, kind: key.kind, ...(key.test !== undefined ? { test: key.test } : {}), ...(key.prefix ? { prefix: key.prefix } : {}), ...(key.role ? { role: key.role } : {}), length: key.length } } : { token }),
+        ...(key ? { secret: { issuer: issuerOf(key), kind: key.kind, ...(key.test !== undefined ? { test: key.test } : {}), ...(key.prefix ? { prefix: key.prefix } : {}), ...(key.role ? { role: key.role } : {}), length: key.length } } : { token }),
         fix: prefixFix(root, file, v, prefix, key),
       };
       const errors = validate(extensionSchema, extension);

@@ -187,6 +187,12 @@ export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCa
 // joined here from parts, so no tracked file holds it whole.
 export const fixtureLiveKey = () => ['sk', 'live', MARK].join('_');
 export const LIVE_KEY_PLACEHOLDER = 'KERCKHOFFS_STRIPE_LIVE_PLACEHOLDER'.padEnd(fixtureLiveKey().length, 'X');
+// A Google API key has no test format, and its shape (AIza and 35
+// characters) is one secret scanners match, so it is held to the same rule
+// as the live key: a placeholder of the same length in tracked files, the
+// key only in the copy under dist/, removed after the test.
+export const fixtureGoogleKey = () => ['AIza', 'Sy', MARK, '12345'].join('');
+export const GOOGLE_KEY_PLACEHOLDER = 'KERCKHOFFS_GOOGLE_KEY_PLACEHOLDER'.padEnd(fixtureGoogleKey().length, 'X');
 
 // Gives a copied twin its real names: package.fixture.json -> package.json,
 // package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
@@ -211,6 +217,11 @@ export function materialize(dir) {
     const p = join(e.parentPath, e.name);
     let text = readFileSync(p, 'utf8');
     let changed = false;
+    if (text.includes(GOOGLE_KEY_PLACEHOLDER)) {
+      n += text.split(GOOGLE_KEY_PLACEHOLDER).length - 1;
+      text = text.split(GOOGLE_KEY_PLACEHOLDER).join(fixtureGoogleKey());
+      changed = true;
+    }
     if (text.includes(LIVE_KEY_PLACEHOLDER)) {
       n += text.split(LIVE_KEY_PLACEHOLDER).length - 1;
       text = text.split(LIVE_KEY_PLACEHOLDER).join(fixtureLiveKey());
@@ -2519,7 +2530,7 @@ const DENY_APPS = [{
 const SECRET_REPO_APPS = [{
   dir: '',
   files: {
-    'package.fixture.json': serverManifest('kerckhoffs-fixture-k12', { stripe: '17.0.0' }),
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k12', { stripe: '17.0.0', '@clerk/backend': '1.21.0', '@google/genai': '1.0.0' }),
     '.gitignore': [
       'node_modules/',
       'dist/',
@@ -2546,6 +2557,18 @@ const SECRET_REPO_APPS = [{
       "import pg from 'pg';",
       '',
       { v: `export const pool = new pg.Pool({ connectionString: 'postgres://shop:${MARK}@db.shop-fixture.internal:5432/shop' });`, c: 'export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });', planted: 'k12e', title: 'A PostgreSQL connection string with its password, written into source' },
+    ],
+    'server/ai.js': [
+      SERVER_HEADER,
+      "import { GoogleGenAI } from '@google/genai';",
+      '',
+      { v: `export const ai = new GoogleGenAI({ apiKey: '${GOOGLE_KEY_PLACEHOLDER}' });`, c: 'export const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });', planted: 'k12g', title: 'A Google API key written into source, in a project that uses the Gemini API' },
+    ],
+    'server/auth.js': [
+      SERVER_HEADER,
+      "import { createClerkClient } from '@clerk/backend';",
+      '',
+      { v: `export const clerk = createClerkClient({ secretKey: 'sk_test_clerk_${MARK}' });`, c: 'export const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });', planted: 'k12h', title: "A Clerk secret key written into source, told from Stripe's by the @clerk import" },
     ],
     'server/firebase-admin.js': [
       SERVER_HEADER,
@@ -2713,6 +2736,41 @@ const SECRET_URL_APPS = [{
   },
 }];
 
+// google-api-key (k55, SEC-03, info): a Firebase web config in a project
+// that does not use the Gemini API. The key is public by design, so the
+// finding is info on both twins: restricting it happens in the Google Cloud
+// console, not in the code. Decoys: a Maps key outside a Firebase config, a
+// Firebase config in a test, and an apiKey that is not a Google key.
+const GOOGLE_KEY_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k55', { firebase: '11.0.0' }),
+    'src/firebase.js': [
+      '// Kerckhoffs fixture. Local only, never deployed.',
+      "import { initializeApp } from 'firebase/app';",
+      'const firebaseConfig = {',
+      { line: `  apiKey: '${GOOGLE_KEY_PLACEHOLDER}',`, expected: 'k55-info', severity: 'info', title: 'A Firebase web key: public by design, to be restricted to its APIs and referrers' },
+      "  authDomain: 'kerckhoffs-fixture.firebaseapp.com',",
+      "  projectId: 'kerckhoffs-fixture',",
+      "  appId: '1:000000000000:web:0000000000000000',",
+      '};',
+      'export const app = initializeApp(firebaseConfig);',
+    ],
+    'src/maps.js': [
+      '// Kerckhoffs fixture. Local only, never deployed.',
+      { line: `export const mapsOptions = { apiKey: '${GOOGLE_KEY_PLACEHOLDER}', zoom: 12 };`, decoy: 'x55-01', title: 'The same key as a Maps option, outside a Firebase config' },
+    ],
+    'src/search.js': [
+      '// Kerckhoffs fixture. Local only, never deployed.',
+      { line: "export const searchConfig = { apiKey: 'public-search-only', projectId: 'kerckhoffs-fixture' };", decoy: 'x55-02', title: 'An apiKey in a config of the same shape that is not a Google key' },
+    ],
+    'test/firebase.test.js': [
+      SERVER_HEADER,
+      { line: `export const testConfig = { apiKey: '${GOOGLE_KEY_PLACEHOLDER}', projectId: 'kerckhoffs-fixture' };`, decoy: 'x55-03', title: 'A Firebase config in a test' },
+    ],
+  },
+}];
+
 // pii-in-url (k50, SEC-09): an email address or phone number put in a URL.
 // The clean twin sends it in a POST body or keeps it in the session.
 // Decoys: a one-time verification link that names the account, a mailto
@@ -2870,6 +2928,35 @@ function buildHistoryCheck() {
   };
 }
 
+// secret-in-history in a shallow clone (k54, SEC-04): the first commit was
+// never fetched, so .git/shallow names the second. The vulnerable twin's
+// second commit wrote a Stripe test key into source and the third took it
+// out: history after the boundary is still read. A documented test format,
+// since Slack documents none and a Slack-shaped token is blocked by push
+// protection. Both twins get the info
+// finding that history before the boundary was not read.
+function buildShallowHistoryCheck() {
+  const files = { vulnerable: {}, clean: {} };
+  const key = `sk_test_${MARK}_notify`;
+  for (const twin of ['vulnerable', 'clean']) {
+    const commits = [
+      { message: 'First version, not fetched', time: 1767000000, missing: true, files: { 'README.md': '# Kerckhoffs fixture\n\nLocal only, never deployed.\n', 'package.json': serverManifest('kerckhoffs-fixture-k54') } },
+      { message: 'Charge on notify', time: 1767600000, files: { 'server/notify.js': twin === 'vulnerable' ? `${SERVER_HEADER}\nexport const key = '${key}';\n` : `${SERVER_HEADER}\nexport const key = process.env.STRIPE_SECRET_KEY;\n` } },
+      { message: 'Read the key from the environment', time: 1768204800, files: { 'server/notify.js': `${SERVER_HEADER}\nexport const key = process.env.STRIPE_SECRET_KEY;\n` } },
+    ];
+    const tree = {};
+    for (const c of commits) for (const [f, text] of Object.entries(c.files)) tree[f] = text;
+    for (const [f, text] of Object.entries(tree)) files[twin][f === 'package.json' ? 'package.fixture.json' : f] = text;
+    files[twin]['history.fixture.json'] = JSON.stringify({ note: 'Kerckhoffs fixture: the history gitHistory() writes into .git, as a shallow clone. Local only, never pushed.', commits }, null, 2) + '\n';
+  }
+  return {
+    files,
+    defects: [{ id: 'k54a', check: 'secret-in-history', title: 'A Stripe secret key committed after the shallow boundary and later removed', severity: 'error', where: { file: 'server/notify.js' } }],
+    decoys: [],
+    expected: [{ id: 'k54-info', check: 'secret-in-history', title: 'History before .git/shallow was not read: fetch the whole history', severity: 'info', where: { file: '.git/shallow' } }],
+  };
+}
+
 // Writes the history in dir/history.fixture.json into dir/.git as loose
 // objects, with main as the only branch, and removes the JSON, so the scan
 // sees only the files and their history. Written here rather than by git,
@@ -2884,9 +2971,12 @@ export function gitHistory(dir) {
     const data = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
     const id = createHash('sha1').update(data).digest('hex');
     mkdirSync(join(git, 'objects', id.slice(0, 2)), { recursive: true });
-    writeFileSync(join(git, 'objects', id.slice(0, 2), id.slice(2)), deflateSync(data));
+    const file = join(git, 'objects', id.slice(0, 2), id.slice(2));
+    writeFileSync(file, deflateSync(data));
+    written[id] = file;
     return id;
   };
+  const written = {};
   const writeTree = (entries) => {
     const dirs = {};
     const blobs = [];
@@ -2900,13 +2990,23 @@ export function gitHistory(dir) {
     all.sort((a, b) => ((a[0] === '40000' ? `${a[1]}/` : a[1]) < (b[0] === '40000' ? `${b[1]}/` : b[1]) ? -1 : 1));
     return put('tree', Buffer.concat(all.flatMap(([mode, n, id]) => [Buffer.from(`${mode} ${n}\0`), Buffer.from(id, 'hex')])));
   };
+  // A commit marked missing is hashed but its object removed, as in a
+  // shallow clone, where the boundary's tree is whole but its parent is not
+  // there; the commits whose parent is missing go in .git/shallow.
   const tree = {};
   let parent = null;
+  let parentMissing = false;
+  const shallow = [];
   for (const c of commits) {
     for (const [f, text] of Object.entries(c.files)) { if (text === null) delete tree[f]; else tree[f] = text; }
     const who = `Kerckhoffs fixture <fixture@kerckhoffs.invalid> ${c.time} +0000`;
-    parent = put('commit', Buffer.from(`tree ${writeTree(Object.entries(tree))}\n${parent ? `parent ${parent}\n` : ''}author ${who}\ncommitter ${who}\n\n${c.message}\n`));
+    const id = put('commit', Buffer.from(`tree ${writeTree(Object.entries(tree))}\n${parent ? `parent ${parent}\n` : ''}author ${who}\ncommitter ${who}\n\n${c.message}\n`));
+    if (c.missing) rmSync(written[id]);
+    if (!c.missing && parentMissing) shallow.push(id);
+    parentMissing = Boolean(c.missing);
+    parent = id;
   }
+  if (shallow.length) writeFileSync(join(git, 'shallow'), shallow.map((id) => `${id}\n`).join(''));
   mkdirSync(join(git, 'refs', 'heads'), { recursive: true });
   writeFileSync(join(git, 'refs', 'heads', 'main'), `${parent}\n`);
   writeFileSync(join(git, 'HEAD'), 'ref: refs/heads/main\n');
@@ -4969,9 +5069,11 @@ export const CHECKS = [
   { check: 'secret-in-repo', checks: ['secret-in-repo'], plan: 'k12', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_REPO_APPS }) },
   { check: 'secret-fallback', checks: ['secret-fallback'], plan: 'k13', make: () => buildRowsCheck({ check: 'secret-fallback', apps: FALLBACK_APPS }) },
   { check: 'secret-in-url', checks: ['secret-in-url'], plan: 'k43', make: () => buildRowsCheck({ check: 'secret-in-url', apps: SECRET_URL_APPS }) },
+  { check: 'google-api-key', checks: ['google-api-key'], plan: 'k55', make: () => buildRowsCheck({ check: 'google-api-key', apps: GOOGLE_KEY_APPS }) },
   { check: 'pii-in-url', checks: ['pii-in-url'], plan: 'k50', make: () => buildRowsCheck({ check: 'pii-in-url', apps: PII_APPS }) },
   { check: 'dockerfile', checks: ['dockerfile-copies-env', 'secret-build-arg'], plan: 'k51, k52', make: () => buildRowsCheck({ check: 'dockerfile', apps: DOCKER_APPS }) },
   { check: 'secret-in-history', checks: ['secret-in-history'], plan: 'k53', make: buildHistoryCheck },
+  { check: 'secret-in-history-shallow', checks: ['secret-in-history'], plan: 'k54', make: buildShallowHistoryCheck },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },

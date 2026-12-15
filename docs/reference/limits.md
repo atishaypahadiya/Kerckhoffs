@@ -36,6 +36,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `CACHE_BYTES` | `67108864` (`64 * 1024 * 1024`) | Delta bases kept decoded, so a chain is not decoded again for every object that rests on it. |
 | `MAX_OBJECT` | `67108864` (`64 * 1024 * 1024`) | Delta bases kept decoded, so a chain is not decoded again for every object that rests on it. |
 
+## lib/issuers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `MAX` | `1048576` (`1024 * 1024`) |  |
+
 ## lib/live.js
 
 | Constant | Value | Comment in the source |

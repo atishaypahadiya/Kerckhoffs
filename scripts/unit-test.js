@@ -16,6 +16,8 @@ import { SourceMap } from 'node:module';
 import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
 import { classify, findKeys, keyPhrase } from '../lib/keys.js';
 import { open as openGit, applyDelta } from '../lib/gitobjects.js';
+import { resolver } from '../lib/issuers.js';
+import { keyPhrase as phraseOf } from '../lib/keys.js';
 import { globMatcher } from '../lib/git.js';
 import { queryParams } from '../checks/secret-in-url.js';
 import { unhashed } from '../lib/bundle.js';
@@ -961,7 +963,6 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   }
   const not = [
     ['AWS documented example ID', k('AKIA', 'IOSFODNN7EXAMPLE')],
-    ['a Google API key (public for Firebase, secret for Gemini: only the name says which)', k('AIza', 'Sy', M, 'abcdefg')],
     ['a PEM block with its body elided', '-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----'],
     ['an encrypted private key, which needs its passphrase', k('-----BEGIN ENCRYPTED PRIVATE KEY-----\n', M, M, '\n-----END ENCRYPTED PRIVATE KEY-----')],
     ['a public key', k('-----BEGIN PUBLIC KEY-----\n', M, M, '\n-----END PUBLIC KEY-----')],
@@ -975,6 +976,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ['an sk- key of a kind OpenAI does not document', k('sk-', M)],
   ];
   for (const [what, value] of not) ok(`keys: not a key: ${what}`, findKeys(`x = "${value}"`).length === 0);
+  const google = findKeys(`x = "${k('AIza', 'Sy', M, '12345')}"`);
+  ok('keys: a Google API key is recognised, and public until the project says otherwise', google.length === 1 && google[0].key.issuer === 'google' && google[0].key.public === true);
   ok('keys: a candidate inside a longer identifier is not read (xghp_...)', findKeys(k('xghp', '_', M, 'abcdef12')).length === 0);
 }
 
@@ -1061,6 +1064,62 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('git objects: a file under the limit whose delta base is over it is read', o?.data?.length < 1024 * 1024 && createHash('sha1').update(`blob ${o.data.length}\0`).update(o.data).digest('hex') === small);
   }
   ok('git objects: no .git gives a reason, not an error', openGit(join(UNIT, 'no-such-repo')).reason === 'no .git at the scan root');
+}
+
+// Keys of a shared shape, decided from the project (lib/issuers.js).
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const sk = ['sk', 'test', M].join('_');
+  const gkey = ['AIza', 'Sy', M, '12345'].join('');
+  const project = (name, files) => {
+    const dir = join(UNIT, 'issuers', name);
+    rmSync(dir, { recursive: true, force: true });
+    for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+    return dir;
+  };
+  const pkg = (deps) => JSON.stringify({ name: 'x', dependencies: deps });
+  const key = classify(sk);
+  const both = resolver(project('both', { 'package.json': pkg({ stripe: '1', '@clerk/nextjs': '1' }) }));
+  ok('issuers: a CLERK_ name says Clerk', phraseOf(both(key, { file: 'a.js', variable: 'CLERK_SECRET_KEY' })) === 'a Clerk secret key');
+  ok('issuers: a STRIPE_ name says Stripe', phraseOf(both(key, { file: 'a.js', variable: 'STRIPE_SECRET_KEY' })) === 'a Stripe secret key');
+  ok("issuers: an @clerk import says Clerk when the name does not", phraseOf(both(key, { file: 'a.js', variable: 'SECRET', text: "import { clerkClient } from '@clerk/nextjs/server';" })) === 'a Clerk secret key');
+  ok('issuers: both dependencies and no other sign name both issuers', phraseOf(both(key, { file: 'a.js' })) === 'a Stripe or Clerk secret key');
+  const clerkOnly = resolver(project('clerk-only', { 'package.json': pkg({ '@clerk/clerk-react': '1' }) }));
+  ok('issuers: a Clerk dependency alone says Clerk', clerkOnly(key, { file: 'src/a.js' }).by.join() === 'clerk');
+  const none = resolver(project('none', { 'README.md': 'x' }));
+  ok('issuers: no sign at all names both issuers', none(key, { file: 'a.js' }).by.join() === 'stripe,clerk');
+  ok('issuers: a restricted key is Stripe only, never decided', none(classify(['rk', 'test', M].join('_')), {}).by === undefined);
+  const g = classify(gkey);
+  ok('issuers: a Google key is public in a project with no Gemini sign', none(g, {}).public === true);
+  ok('issuers: a dependency on @google/genai makes it secret', resolver(project('genai', { 'package.json': pkg({ '@google/genai': '1' }) }))(g, {}).public === false);
+  ok('issuers: a call to generativelanguage.googleapis.com makes it secret', resolver(project('host', { 'src/a.js': "fetch('https://generativelanguage.googleapis.com/v1beta/models')" }))(g, {}).public === false);
+  ok('issuers: a GEMINI_ name in an environment file makes it secret', /names GEMINI_API_KEY/.test(resolver(project('name', { '.env.local': 'GEMINI_API_KEY=' }))(g, {}).gemini ?? ''));
+  const fb = project('firebase', { 'package.json': pkg({ firebase: '11' }), 'src/a.js': `import { initializeApp } from 'firebase/app';\ninitializeApp({ apiKey: '${gkey}' });\n` });
+  const fbr = scan(fb, { only: ['google-api-key'] });
+  ok('google-api-key: a key passed to initializeApp is a Firebase config: info', fbr.findings.length === 1 && fbr.findings[0].severity === 'info' && !JSON.stringify(fbr).includes(M));
+  writeFileSync(join(fb, 'package.json'), pkg({ firebase: '11', '@google/generative-ai': '1' }));
+  const gem = scan(fb, { only: ['google-api-key', 'secret-in-repo'] });
+  ok('google-api-key: in a project that uses Gemini, the same key is an error from secret-in-repo instead', gem.findings.length === 1 && gem.findings[0].check === 'secret-in-repo' && gem.findings[0].severity === 'error' && /Gemini API \(package\.json depends on @google\/generative-ai\)/.test(gem.findings[0].message), gem.findings.map((f) => `${f.check} ${f.severity}`).join());
+}
+
+// secret-in-history's bounds: a version over 1 MB is named in the partial
+// reason; a parent missing from a clone that is not marked shallow is a gap.
+{
+  const repo = join(UNIT, 'history-bounds');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'data.json'), `[${'1,'.repeat(700 * 1024)}1]`);
+  g('add', '-A'); g('commit', '-q', '-m', 'big');
+  writeFileSync(join(repo, 'data.json'), '[]');
+  g('add', '-A'); g('commit', '-q', '-m', 'small');
+  const r = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a version over 1 MB makes the run partial and is named', r.status === 'partial' && [r.reason].some((x) => /1 file version over 1 MB in history not read: data\.json \([0-9a-f]{12}, 1\.4 MB\)/.test(x)), r.reason);
+  const first = g('rev-list', '--max-parents=0', 'main').trim();
+  rmSync(join(repo, '.git', 'objects', first.slice(0, 2), first.slice(2)));
+  const r2 = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a missing parent in a clone not marked shallow is a gap', r2.status === 'partial' && /not marked shallow/.test(r2.reason) && !r2.findings.length);
 }
 
 // .dockerignore patterns through the shared glob: a name without ** is

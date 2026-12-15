@@ -28,6 +28,7 @@ import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts } from '../lib/js.js';
 import { findKeys, keyPhrase } from '../lib/keys.js';
+import { resolver } from '../lib/issuers.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -48,12 +49,13 @@ const MAX = 1024 * 1024;
 export const unescape = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
 
 // What a value expression (a token list) is, when it is a secret: a
-// description, or null.
-function secretValue(toks) {
+// description, or null. resolve and at decide a key of a shared shape
+// (lib/issuers.js).
+function secretValue(toks, resolve = (k) => k, at = {}) {
   const flat = toks.filter((t) => t.type !== 'punct' || t.value === '.');
   for (const t of toks) {
     if (t.type === 'str') {
-      const k = findKeys(t.value).find((x) => !x.key.public);
+      const k = findKeys(t.value).map((x) => ({ ...x, key: resolve(x.key, at) })).find((x) => !x.key.public);
       if (k) return { what: keyPhrase(k.key), value: k.value };
     }
   }
@@ -70,7 +72,7 @@ function secretValue(toks) {
   if (!names.length || toks.some((t) => isPunct(t, '('))) return null;
   const last = names[names.length - 1].value;
   if (ONE_TIME.test(names.map((n) => n.value).join('.'))) return null;
-  return HOLDS.test(last) ? { what: `${names.map((n) => n.value).join('.')}, which holds one`, name: last } : null;
+  return HOLDS.test(last) ? { what: `the secret in ${names.map((n) => n.value).join('.')}`, name: last } : null;
 }
 
 // Query and fragment parameters set in a template or string token:
@@ -154,6 +156,7 @@ export function* paramsIn(tokens) {
 }
 
 export function run(root) {
+  const resolve = resolver(root);
   const findings = [];
   const notes = [];
   const gaps = [];
@@ -173,8 +176,8 @@ export function run(root) {
         severity: 'error',
         fingerprint: fingerprint(CHECK, file, param, String(counts[param])),
         message: fragment
-          ? `${file}:${at.line} puts ${v.what} in a URL, as the ${param} parameter ${how}. A fragment is not sent to the server, but it stays in browser history and every script on the page can read it, so the secret leaks to any of them. Return it in the body of a POST, or set it as a cookie (HttpOnly, Secure, SameSite); for OAuth, use the authorization code flow with PKCE instead of a token in the fragment.`
-          : `${file}:${at.line} puts ${v.what} in a URL, as the ${param} parameter ${how}. URLs are written to server and proxy logs and browser history, and are sent to other sites in the Referer header, so the secret leaks to anyone who reads them. Send it in a header instead (Authorization, or the header the API documents, such as x-api-key), or in the request body.`,
+          ? `${file}:${at.line} puts ${v.what} into a URL, as the ${param} parameter ${how}. A fragment is not sent to the server, but it stays in browser history and every script on the page can read it, so the secret leaks to any of them. Return it in the body of a POST, or set it as a cookie (HttpOnly, Secure, SameSite); for OAuth, use the authorization code flow with PKCE instead of a token in the fragment.`
+          : `${file}:${at.line} puts ${v.what} into a URL, as the ${param} parameter ${how}. URLs are written to server and proxy logs and browser history, and are sent to other sites in the Referer header, so the secret leaks to anyone who reads them. Send it in a header instead (Authorization, or the header the API documents, such as x-api-key), or in the request body.`,
         floor: 'security',
         detection: ['static'],
         rules: ['SEC-07'],
@@ -191,7 +194,7 @@ export function run(root) {
     };
     for (const q of paramsIn(tokens)) {
       if (!PARAM.test(q.param)) continue;
-      const v = secretValue(q.toks);
+      const v = secretValue(q.toks, resolve, { file, text });
       if (v) report(q.at, q.param, v, q.how, q.fragment);
     }
   });

@@ -14,15 +14,18 @@
 //
 // Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all, and
 // 64 MB any other object, a delta's base included. A file over 1 MB is
-// noted and skipped without being inflated; past any other bound, what it
-// leads to is not read, and the run is partial, naming the bound. A shallow
-// clone's history ends where the clone does, and the run notes it.
+// skipped without being inflated, and the run is partial, naming each one;
+// past any other bound, what it leads to is not read, and the run is
+// partial, naming the bound. A shallow clone's history ends where the clone
+// does, and an info finding says so, with how to fetch the rest: the
+// history that is there was read, so the run is not partial.
 
 import { readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { walk, isEnvFile } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { findKeys, keyPhrase, rotation } from '../lib/keys.js';
+import { findKeys, keyPhrase, rotation, issuerOf } from '../lib/keys.js';
+import { resolver } from '../lib/issuers.js';
 import { open, parseCommit, parseTree, tagTarget } from '../lib/gitobjects.js';
 import { excluded } from '../lib/scope.js';
 import { decode } from '../lib/isolate.js';
@@ -47,11 +50,12 @@ export function run(root) {
   const repo = open(root);
   if (repo.reason) return { findings, run: { commits: 0, files: 0, notes: [`history not read: ${repo.reason}`] }, incomplete: gaps };
   notes.push(...repo.notes);
+  const resolve = resolver(root);
   try {
     // Commits, from every ref, then oldest first.
     const commits = new Map();
     const queue = [];
-    let shallow = false;
+    let missing = false;
     let oversized = 0;
     for (let id of repo.refs()) {
       let o = repo.read(id);
@@ -64,13 +68,34 @@ export function run(root) {
       for (const p of commits.get(queue.pop()).parents) {
         if (commits.has(p)) continue;
         const o = repo.read(p);
-        if (!o) { shallow = true; continue; }
+        if (!o) { if (!repo.shallow?.length) missing = true; continue; }
         if (!o.data) { oversized++; continue; }
         commits.set(p, parseCommit(o.data));
         queue.push(p);
       }
     }
-    if (shallow) notes.push('a parent commit is not in .git (a shallow clone), so history before it is not read');
+    if (missing) gaps.push(`${CHECK}: a parent commit is not in .git and the clone is not marked shallow, so history before it was not read`);
+    if (repo.shallow?.length) {
+      const locations = [{ file: '.git/shallow' }];
+      findings.push(finding({
+        specialist: 'kerckhoffs',
+        check: CHECK,
+        severity: 'info',
+        fingerprint: fingerprint(CHECK, '.git/shallow'),
+        message: `History was not read past ${repo.shallow.length === 1 ? 'the commit' : `the ${repo.shallow.length} commits`} in .git/shallow: this is a shallow clone, so its earlier commits were never fetched, and a key committed in them was not looked for. In CI, fetch the whole history (actions/checkout with fetch-depth: 0); in a local clone, run git fetch --unshallow.`,
+        floor: 'security',
+        detection: ['static'],
+        rules: ['SEC-04'],
+        where: { locations },
+        extension: checked({
+          strength: 'MUST',
+          cwe: ['CWE-798', 'CWE-540'],
+          asvs: ['v5.0.0-13.3.1'],
+          top10: ['A07:2025', 'A01:2025'],
+          fix: { kind: 'guided', locations, note: 'Fetch the whole history before the scan: with: fetch-depth: 0 on actions/checkout, or git fetch --unshallow.' },
+        }, '.git/shallow'),
+      }));
+    }
     const order = [...commits].sort((a, b) => a[1].time - b[1].time || (a[0] < b[0] ? -1 : 1));
 
     // Every value still in the files: secret-in-repo reports those.
@@ -85,7 +110,7 @@ export function run(root) {
     const counts = {};
     let total = 0;
     let files = 0;
-    let large = 0;
+    const large = [];
     let stopped = false;
     for (const [commit, c] of order) {
       if (stopped) break;
@@ -106,11 +131,13 @@ export function run(root) {
           if (!blob) continue;
           // Over 1 MB by its own size: noted. Built on a base too large to
           // read, so its size is not known: a gap, as it may be small.
-          if (!blob.data) { if (blob.size === null) oversized++; else large++; continue; }
+          if (!blob.data) { if (blob.size === null) oversized++; else large.push(`${path} (${commit.slice(0, 12)}, ${(blob.size / 1024 / 1024).toFixed(1)} MB)`); continue; }
           total += blob.data.length;
           if (total > MAX_TOTAL) { gaps.push(`${CHECK}: more than ${MAX_TOTAL / 1024 / 1024} MB of files in history; the rest were not read`); stopped = true; break; }
           files++;
-          for (const k of findKeys(decode(blob.data))) {
+          const text = decode(blob.data);
+          for (const found of findKeys(text)) {
+            const k = { ...found, key: resolve(found.key, { file: path, text }) };
             if (k.key.public || current.has(k.value) || reported.has(k.value)) continue;
             if (k.key.test && TESTY.test(path)) continue;
             reported.add(k.value);
@@ -123,7 +150,7 @@ export function run(root) {
               check: CHECK,
               severity: 'error',
               fingerprint: fingerprint(CHECK, path, tag, String(counts[`${path}|${tag}`])),
-              message: `${path} held ${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''} in commit ${commit.slice(0, 12)} (${date}), and the key is no longer in the files. It is still in the repository's history, so anyone with a clone, a fork, or the commit's id on the host can read it. ${rotation(k.key)}: removing it from history does not undo the copies already made.`,
+              message: `${path} held ${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''} in commit ${commit.slice(0, 12)} (${date}), and the key is no longer in the files. It is still in the repository's history, so anyone with a clone, a fork, or the commit's id on the host can read it. ${rotation(k.key)}. Removing it from history does not undo the copies already made.`,
               floor: 'security',
               detection: ['static'],
               rules: ['SEC-04'],
@@ -135,8 +162,8 @@ export function run(root) {
                 top10: ['A07:2025', 'A01:2025'],
                 basis: 'value',
                 commit,
-                secret: { issuer: k.key.issuer, kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
-                fix: { kind: 'guided', locations, note: `${rotation(k.key)} first: the key was in commit ${commit.slice(0, 12)}, so every clone and fork has it. Then, if you want it out of history too, rewrite history (git filter-repo) and ask the host to drop cached views; that does not reach copies already made, which is why the key is replaced first.` },
+                secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
+                fix: { kind: 'guided', locations, note: `Do this first: ${rotation(k.key).replace(/^./, (c) => c.toLowerCase())}. The key was in commit ${commit.slice(0, 12)}, so every clone and fork has it. Then, if you want it out of history too, rewrite history (git filter-repo) and ask the host to drop cached views; that does not reach copies already made, which is why the key is replaced first.` },
               }, path),
             }, { forbidden: [k.value] }));
           }
@@ -144,7 +171,7 @@ export function run(root) {
       }
     }
     if (oversized) gaps.push(`${CHECK}: ${oversized} object${oversized === 1 ? '' : 's'} not read: a commit or tree over 64 MB, or a file stored as a change to an object over 64 MB; what is below them is not read either`);
-    if (large) notes.push(`${large} file version${large === 1 ? '' : 's'} over 1 MB in history, not read`);
+    if (large.length) gaps.push(`${CHECK}: ${large.length} file version${large.length === 1 ? '' : 's'} over 1 MB in history not read: ${large.slice(0, 10).join(', ')}${large.length > 10 ? `, and ${large.length - 10} more` : ''}`);
     return { findings, run: { commits: commits.size, files, notes }, incomplete: gaps };
   } finally {
     repo.close();

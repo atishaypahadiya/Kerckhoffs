@@ -26,7 +26,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { walk, isEnvFile, parse } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { findKeys, keyPhrase, rotation } from '../lib/keys.js';
+import { findKeys, keyPhrase, rotation, misuse, issuerOf } from '../lib/keys.js';
+import { resolver } from '../lib/issuers.js';
 import { ignoredBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
@@ -47,6 +48,7 @@ export function run(root) {
   const gaps = [];
   const ignored = ignoredBy(root);
   const index = tracked(root);
+  const resolve = resolver(root);
   if (index.reason && index.reason !== 'no .git at the scan root') notes.push(`git index: ${index.reason}; .gitignore rules decide what is committed`);
   const files = walk(root, (n) => TEXT.test(n) || NAMED.test(n) || isEnvFile(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
   // Every place each secret value appears, ignored files included: rotating
@@ -58,7 +60,7 @@ export function run(root) {
     const text = decode(readFileSync(join(root, file)));
     texts.set(file, text);
     for (const k of findKeys(text)) {
-      if (k.key.public) continue;
+      if (resolve(k.key, { file, text }).public) continue;
       const before = text.slice(0, k.index);
       const at = { file, line: before.split('\n').length, column: k.index - before.lastIndexOf('\n') };
       places.set(k.value, [...(places.get(k.value) ?? []), at]);
@@ -77,12 +79,13 @@ export function run(root) {
     const vars = env ? parse(text) : [];
     const counts = {};
     const keyLines = new Set();
-    for (const k of findKeys(text)) {
+    for (const found of findKeys(text)) {
+      const at = lineAt(found.index);
+      const variable = vars.find((v) => v.line === at.line)?.name;
+      const k = { ...found, key: resolve(found.key, { file, variable, text }) };
       if (k.key.public) continue;
       if (k.key.test && TESTY.test(file)) continue;
-      const at = lineAt(k.index);
       keyLines.add(at.line);
-      const variable = vars.find((v) => v.line === at.line)?.name;
       const tag = variable ?? `${k.key.issuer}-${k.key.kind}`;
       counts[tag] = (counts[tag] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
@@ -93,7 +96,7 @@ export function run(root) {
         check: CHECK,
         severity: !isTracked && index.paths ? 'warning' : 'error',
         fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
-        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository can use the key, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: read it from the environment, and add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}.`,
+        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: read it from the environment, and add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}.`,
         floor: 'security',
         detection: [env ? 'config' : 'static'],
         rules: ['SEC-04'],
@@ -105,7 +108,7 @@ export function run(root) {
           top10: ['A07:2025', 'A01:2025'],
           ...(variable ? { variable } : {}),
           basis: 'value',
-          secret: { issuer: k.key.issuer, kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
+          secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
           fix: { kind: 'guided', locations: [...locations, ...copies], note: `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: [k.value] }));
