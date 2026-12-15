@@ -205,3 +205,28 @@ export function findKeys(text) {
   }
   return out;
 }
+
+// findKeys over a long text in windows of `size` characters that overlap by
+// `overlap`, so no regular expression runs over the whole of a large file
+// version. Every key no longer than the overlap lies whole in some window. A
+// match that touches a window's inner edge may be a piece of a longer value,
+// so it is left to the window that holds it whole; each key is counted once,
+// by its position in the text.
+export function findKeysWindowed(text, { size = 1024 * 1024, overlap = 8 * 1024 } = {}) {
+  if (text.length <= size) return findKeys(text);
+  const out = [];
+  const seen = new Set();
+  for (let start = 0; start < text.length; start += size - overlap) {
+    const window = text.slice(start, start + size);
+    const last = start + size >= text.length;
+    for (const k of findKeys(window)) {
+      if ((start > 0 && k.index === 0) || (!last && k.index + k.length === window.length)) continue;
+      const index = start + k.index;
+      if (seen.has(index)) continue;
+      seen.add(index);
+      out.push({ ...k, index });
+    }
+    if (last) break;
+  }
+  return out;
+}

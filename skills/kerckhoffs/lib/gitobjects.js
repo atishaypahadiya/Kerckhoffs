@@ -31,7 +31,7 @@ const ID = /^[0-9a-f]{40}$/;
 // Delta bases kept decoded, so a chain is not decoded again for every
 // object that rests on it.
 const CACHE_BYTES = 64 * 1024 * 1024;
-const MAX_OBJECT = 64 * 1024 * 1024;
+export const MAX_OBJECT = 64 * 1024 * 1024;
 
 // zlib's output capped at the size declared: more is an error, not memory.
 function inflate(buf, size) {

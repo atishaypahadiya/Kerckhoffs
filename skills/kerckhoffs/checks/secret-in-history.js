@@ -12,11 +12,17 @@
 // a public key, a test key under a test, fixture, example or docs path, and
 // files the scan excludes.
 //
-// Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all, and
-// 64 MB any other object, a delta's base included. A file over 1 MB is
+// Bounded: 20000 commits, 64 MB an object (a file version, a commit, a tree
+// or a delta's base), and 256 MB of file content in all. A version is
+// inflated no further than the size its header declares, and one over 1 MB
+// is searched in overlapping windows (findKeysWindowed), so a large
+// package-lock.json is read like any other file. A version over 64 MB is
 // skipped without being inflated, and the run is partial, naming each one;
 // past any other bound, what it leads to is not read, and the run is
-// partial, naming the bound. A shallow clone's history ends where the clone
+// partial, naming the bound.
+//
+// secret-in-repo does not read a current file over 1 MB, so a key still in
+// one is reported here, saying where it still is. A shallow clone's history ends where the clone
 // does, and an info finding says so, with how to fetch the rest: the
 // history that is there was read, so the run is not partial.
 
@@ -24,9 +30,9 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { walk, isEnvFile } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { findKeys, keyPhrase, rotation, issuerOf } from '../lib/keys.js';
+import { findKeys, findKeysWindowed, keyPhrase, rotation, issuerOf } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
-import { open, parseCommit, parseTree, tagTarget } from '../lib/gitobjects.js';
+import { open, parseCommit, parseTree, tagTarget, MAX_OBJECT } from '../lib/gitobjects.js';
 import { excluded } from '../lib/scope.js';
 import { decode } from '../lib/isolate.js';
 import { TEXT, NAMED, TESTY } from './secret-in-repo.js';
@@ -98,10 +104,16 @@ export function run(root) {
     }
     const order = [...commits].sort((a, b) => a[1].time - b[1].time || (a[0] < b[0] ? -1 : 1));
 
-    // Every value still in the files: secret-in-repo reports those.
+    // Every value still in the files: secret-in-repo reports those, except
+    // in a file over 1 MB, which it does not read (inLarge: value -> file).
     const current = new Set();
+    const inLarge = new Map();
     for (const file of walk(root, (n) => TEXT.test(n) || NAMED.test(n) || isEnvFile(n))) {
-      try { if (statSync(join(root, file)).size <= MAX_FILE) for (const k of findKeys(decode(readFileSync(join(root, file))))) current.add(k.value); } catch { /* unreadable now: its history is still read */ }
+      try {
+        const size = statSync(join(root, file)).size;
+        if (size <= MAX_FILE) for (const k of findKeys(decode(readFileSync(join(root, file))))) current.add(k.value);
+        else if (size <= MAX_OBJECT) for (const k of findKeysWindowed(decode(readFileSync(join(root, file))))) if (!inLarge.has(k.value)) inLarge.set(k.value, file);
+      } catch { /* unreadable now: its history is still read */ }
     }
 
     const seenTrees = new Set();
@@ -127,16 +139,16 @@ export function run(root) {
           if (e.mode === '40000') { if (!excluded(join(root, path))) stack.push([e.id, `${path}/`]); continue; }
           if (!/^100(?:644|755)$/.test(e.mode) || seenBlobs.has(e.id) || !wanted(path) || excluded(join(root, path))) continue;
           seenBlobs.add(e.id);
-          const blob = repo.read(e.id, MAX_FILE);
+          const blob = repo.read(e.id, MAX_OBJECT);
           if (!blob) continue;
-          // Over 1 MB by its own size: noted. Built on a base too large to
+          // Over 64 MB by its own size: named. Built on a base too large to
           // read, so its size is not known: a gap, as it may be small.
           if (!blob.data) { if (blob.size === null) oversized++; else large.push(`${path} (${commit.slice(0, 12)}, ${(blob.size / 1024 / 1024).toFixed(1)} MB)`); continue; }
           total += blob.data.length;
           if (total > MAX_TOTAL) { gaps.push(`${CHECK}: more than ${MAX_TOTAL / 1024 / 1024} MB of files in history; the rest were not read`); stopped = true; break; }
           files++;
           const text = decode(blob.data);
-          for (const found of findKeys(text)) {
+          for (const found of findKeysWindowed(text)) {
             const k = { ...found, key: resolve(found.key, { file: path, text }) };
             if (k.key.public || current.has(k.value) || reported.has(k.value)) continue;
             if (k.key.test && TESTY.test(path)) continue;
@@ -150,7 +162,7 @@ export function run(root) {
               check: CHECK,
               severity: 'error',
               fingerprint: fingerprint(CHECK, path, tag, String(counts[`${path}|${tag}`])),
-              message: `${path} held ${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''} in commit ${commit.slice(0, 12)} (${date}), and the key is no longer in the files. It is still in the repository's history, so anyone with a clone, a fork, or the commit's id on the host can read it. ${rotation(k.key)}. Removing it from history does not undo the copies already made.`,
+              message: `${path} held ${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''} in commit ${commit.slice(0, 12)} (${date}), and the key is ${inLarge.has(k.value) ? `still in ${inLarge.get(k.value)}, a file over 1 MB that secret-in-repo does not read` : 'no longer in the files'}. It is still in the repository's history, so anyone with a clone, a fork, or the commit's id on the host can read it. ${rotation(k.key)}. Removing it from history does not undo the copies already made.`,
               floor: 'security',
               detection: ['static'],
               rules: ['SEC-04'],
@@ -171,7 +183,7 @@ export function run(root) {
       }
     }
     if (oversized) gaps.push(`${CHECK}: ${oversized} object${oversized === 1 ? '' : 's'} not read: a commit or tree over 64 MB, or a file stored as a change to an object over 64 MB; what is below them is not read either`);
-    if (large.length) gaps.push(`${CHECK}: ${large.length} file version${large.length === 1 ? '' : 's'} over 1 MB in history not read: ${large.slice(0, 10).join(', ')}${large.length > 10 ? `, and ${large.length - 10} more` : ''}`);
+    if (large.length) gaps.push(`${CHECK}: ${large.length} file version${large.length === 1 ? '' : 's'} over 64 MB in history not read: ${large.slice(0, 10).join(', ')}${large.length > 10 ? `, and ${large.length - 10} more` : ''}`);
     return { findings, run: { commits: commits.size, files, notes }, incomplete: gaps };
   } finally {
     repo.close();

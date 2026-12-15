@@ -17,6 +17,7 @@ import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
 import { classify, findKeys, keyPhrase } from '../lib/keys.js';
 import { open as openGit, applyDelta } from '../lib/gitobjects.js';
 import { resolver } from '../lib/issuers.js';
+import { findKeysWindowed } from '../lib/keys.js';
 import { keyPhrase as phraseOf } from '../lib/keys.js';
 import { globMatcher } from '../lib/git.js';
 import { queryParams } from '../checks/secret-in-url.js';
@@ -1102,20 +1103,63 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('google-api-key: in a project that uses Gemini, the same key is an error from secret-in-repo instead', gem.findings.length === 1 && gem.findings[0].check === 'secret-in-repo' && gem.findings[0].severity === 'error' && /Gemini API \(package\.json depends on @google\/generative-ai\)/.test(gem.findings[0].message), gem.findings.map((f) => `${f.check} ${f.severity}`).join());
 }
 
-// secret-in-history's bounds: a version over 1 MB is named in the partial
-// reason; a parent missing from a clone that is not marked shallow is a gap.
+// Large file versions: searched in 1 MB windows that overlap by 8 KB, each
+// key counted once by its position.
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const size = 1024 * 1024;
+  const step = size - 8 * 1024;
+  const edge = ['sk', 'test', M, 'edge'].join('_');
+  const inOverlap = ['sk', 'test', M, 'overlap'].join('_');
+  const text = Array.from({ length: 3 * size }, () => ' ');
+  const put = (at, v) => { for (let i = 0; i < v.length; i++) text[at + i] = v[i]; };
+  put(size - 30, edge);
+  put(step + 100, inOverlap);
+  const joined = text.join('');
+  const found = findKeysWindowed(joined);
+  ok('windows: a key across a window\'s edge is found whole, once, at its position', found.filter((k) => k.value === edge).length === 1 && found.find((k) => k.value === edge).index === size - 30, found.map((k) => `${k.index}:${k.length}`).join());
+  ok('windows: a key inside the overlap is counted once', found.filter((k) => k.value === inOverlap).length === 1);
+  ok('windows: no piece of a key is reported as a key of its own', found.length === 2);
+
+  const repo = join(UNIT, 'history-large');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'package-lock.json'), joined);
+  g('add', '-A'); g('commit', '-q', '-m', 'a 3 MB version with a key on a window boundary');
+  writeFileSync(join(repo, 'package-lock.json'), '{}');
+  g('add', '-A'); g('commit', '-q', '-m', 'small');
+  const r = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a 3 MB version is read: its key on a window boundary is found, once, and the run is complete', r.status === 'complete' && r.findings.length === 2 && !JSON.stringify(r).includes(M), `${r.status} ${r.reason ?? ''} ${r.findings.length}`);
+  g('gc', '-q');
+  const packed = scan(repo, { only: ['secret-in-history'] });
+  ok('history: the same, read from a pack', packed.status === 'complete' && packed.findings.length === 2);
+
+  writeFileSync(join(repo, 'package-lock.json'), joined);
+  const still = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a key still in a current file over 1 MB, which secret-in-repo does not read, is reported, saying where it is', still.findings.length === 2 && still.findings.every((f) => /still in package-lock\.json, a file over 1 MB that secret-in-repo does not read/.test(f.message)));
+  writeFileSync(join(repo, 'package-lock.json'), '{}');
+
+  writeFileSync(join(repo, 'big.json'), '1,'.repeat(33 * size));
+  g('add', '-A'); g('commit', '-q', '-m', 'over 64 MB');
+  const big = scan(repo, { only: ['secret-in-history'] });
+  ok('history: a version over 64 MB makes the run partial and is named', big.status === 'partial' && /1 file version over 64 MB in history not read: big\.json \([0-9a-f]{12}, 66\.0 MB\)/.test(big.reason), big.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// secret-in-history: a parent missing from a clone that is not marked
+// shallow is a gap.
 {
   const repo = join(UNIT, 'history-bounds');
   rmSync(repo, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
   const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
   g('init', '-q', '-b', 'main');
-  writeFileSync(join(repo, 'data.json'), `[${'1,'.repeat(700 * 1024)}1]`);
-  g('add', '-A'); g('commit', '-q', '-m', 'big');
+  writeFileSync(join(repo, 'data.json'), '[1]');
+  g('add', '-A'); g('commit', '-q', '-m', 'first');
   writeFileSync(join(repo, 'data.json'), '[]');
-  g('add', '-A'); g('commit', '-q', '-m', 'small');
-  const r = scan(repo, { only: ['secret-in-history'] });
-  ok('history: a version over 1 MB makes the run partial and is named', r.status === 'partial' && [r.reason].some((x) => /1 file version over 1 MB in history not read: data\.json \([0-9a-f]{12}, 1\.4 MB\)/.test(x)), r.reason);
+  g('add', '-A'); g('commit', '-q', '-m', 'second');
   const first = g('rev-list', '--max-parents=0', 'main').trim();
   rmSync(join(repo, '.git', 'objects', first.slice(0, 2), first.slice(2)));
   const r2 = scan(repo, { only: ['secret-in-history'] });

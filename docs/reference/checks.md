@@ -591,11 +591,17 @@ path. Not reported: a key that is still in the files (secret-in-repo's),
 a public key, a test key under a test, fixture, example or docs path, and
 files the scan excludes.
 
-Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all, and
-64 MB any other object, a delta's base included. A file over 1 MB is
+Bounded: 20000 commits, 64 MB an object (a file version, a commit, a tree
+or a delta's base), and 256 MB of file content in all. A version is
+inflated no further than the size its header declares, and one over 1 MB
+is searched in overlapping windows (findKeysWindowed), so a large
+package-lock.json is read like any other file. A version over 64 MB is
 skipped without being inflated, and the run is partial, naming each one;
 past any other bound, what it leads to is not read, and the run is
-partial, naming the bound. A shallow clone's history ends where the clone
+partial, naming the bound.
+
+secret-in-repo does not read a current file over 1 MB, so a key still in
+one is reported here, saying where it still is. A shallow clone's history ends where the clone
 does, and an info finding says so, with how to fetch the rest: the
 history that is there was read, so the run is not partial.
 ```
