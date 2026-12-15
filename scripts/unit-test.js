@@ -18,6 +18,7 @@ import { classify, findKeys, keyPhrase } from '../lib/keys.js';
 import { open as openGit, applyDelta } from '../lib/gitobjects.js';
 import { resolver } from '../lib/issuers.js';
 import { findKeysWindowed } from '../lib/keys.js';
+import { BUDGETS } from '../checks/secret-in-history.js';
 import { keyPhrase as phraseOf } from '../lib/keys.js';
 import { globMatcher } from '../lib/git.js';
 import { queryParams } from '../checks/secret-in-url.js';
@@ -1146,6 +1147,42 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const big = scan(repo, { only: ['secret-in-history'] });
   ok('history: a version over 64 MB makes the run partial and is named', big.status === 'partial' && /1 file version over 64 MB in history not read: big\.json \([0-9a-f]{12}, 66\.0 MB\)/.test(big.reason), big.reason);
   rmSync(repo, { recursive: true, force: true });
+}
+
+// secret-in-history's two budgets: lockfiles, and everything else. Each
+// stops only its own versions, and the reason names which was passed. The
+// budgets are lowered here so no test writes a gigabyte.
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const repo = join(UNIT, 'history-budgets');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  const commit = (files, message) => { for (const [f, t] of Object.entries(files)) writeFileSync(join(repo, f), t); g('add', '-A'); g('commit', '-q', '-m', message); };
+  const filler = (n, tag) => `${tag}\n${'x'.repeat(60 * 1024)}\n${n}\n`;
+  g('init', '-q', '-b', 'main');
+  commit({ 'yarn.lock': `# yarn lockfile v1\nregistry-token "${['sk', 'test', M, 'yarn'].join('_')}"\n`, 'server.js': `export const k = '${['sk', 'test', M, 'server'].join('_')}';\n` }, 'keys');
+  commit({ 'yarn.lock': '# yarn lockfile v1\n', 'server.js': 'export const k = process.env.K;\n' }, 'keys out');
+  for (let i = 0; i < 3; i++) commit({ 'package-lock.json': filler(i, '{"lockfileVersion": 3}'), 'notes.md': filler(i, '# notes') }, `churn ${i}`);
+  const saved = { ...BUDGETS };
+  try {
+    BUDGETS.lockfiles = 100 * 1024;
+    const r = scan(repo, { only: ['secret-in-history'] });
+    ok('history budgets: past the lockfile budget the run is partial and the reason names it, not the other one', r.status === 'partial' && /the lockfile budget \(100 KB of package-lock\.json, npm-shrinkwrap\.json, pnpm-lock\.yaml, yarn\.lock, bun\.lock versions\) was passed; 2 lockfile versions not read/.test(r.reason) && !/other than lockfiles/.test(r.reason), r.reason);
+    ok('history budgets: other files are still read past the lockfile budget, and yarn.lock is read', r.findings.length === 2 && r.findings.some((f) => f.where.locations[0].file === 'yarn.lock') && r.findings.some((f) => f.where.locations[0].file === 'server.js'));
+    Object.assign(BUDGETS, saved, { other: 100 * 1024 });
+    const o = scan(repo, { only: ['secret-in-history'] });
+    ok('history budgets: past the other budget the reason names it, and lockfiles are still read', o.status === 'partial' && /the budget for files other than lockfiles \(100 KB\) was passed; 2 file versions not read/.test(o.reason) && !/the lockfile budget/.test(o.reason), o.reason);
+    Object.assign(BUDGETS, saved);
+    const full = scan(repo, { only: ['secret-in-history'] });
+    ok('history budgets: under both, the run is complete', full.status === 'complete' && full.findings.length === 2);
+    writeFileSync(join(repo, 'yarn.lock'), `# yarn lockfile v1\nregistry-token "${['sk', 'test', M, 'yarn'].join('_')}"\n`);
+    const still = scan(repo, { only: ['secret-in-history'] });
+    ok('history: a key still in yarn.lock, which secret-in-repo does not read, is reported, saying where it is', still.findings.some((f) => /still in yarn\.lock, a lockfile secret-in-repo does not read/.test(f.message)) && !JSON.stringify(still).includes(M));
+  } finally {
+    Object.assign(BUDGETS, saved);
+    rmSync(repo, { recursive: true, force: true });
+  }
 }
 
 // secret-in-history: a parent missing from a clone that is not marked

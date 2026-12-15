@@ -572,7 +572,6 @@ variable and what the key is (issuer, kind, prefix, length).
 |---|---|---|
 | `MAX_COMMITS` | `20000` |  |
 | `MAX_FILE` | `1048576` (`1024 * 1024`) |  |
-| `MAX_TOTAL` | `268435456` (`256 * 1024 * 1024`) |  |
 
 ### Header comment
 
@@ -592,18 +591,23 @@ a public key, a test key under a test, fixture, example or docs path, and
 files the scan excludes.
 
 Bounded: 20000 commits, 64 MB an object (a file version, a commit, a tree
-or a delta's base), and 256 MB of file content in all. A version is
+or a delta's base), 1 GB of lockfile versions and 256 MB of every other
+file's. Lockfiles get their own budget because they are most of a busy
+project's history (a monorepo measured 635 MB of package-lock.json
+against 183 MB of everything else), yet can hold a private registry's
+token in a resolved URL, so they are read, not skipped. A version is
 inflated no further than the size its header declares, and one over 1 MB
-is searched in overlapping windows (findKeysWindowed), so a large
-package-lock.json is read like any other file. A version over 64 MB is
-skipped without being inflated, and the run is partial, naming each one;
-past any other bound, what it leads to is not read, and the run is
-partial, naming the bound.
+is searched in overlapping windows (findKeysWindowed). A version over
+64 MB is skipped without being inflated, and the run is partial, naming
+each one; past a budget, the versions it covers are not read and the
+others still are; past any other bound, what it leads to is not read.
+Either way the run is partial, naming the bound.
 
-secret-in-repo does not read a current file over 1 MB, so a key still in
-one is reported here, saying where it still is. A shallow clone's history ends where the clone
-does, and an info finding says so, with how to fetch the rest: the
-history that is there was read, so the run is not partial.
+secret-in-repo does not read a current file over 1 MB, nor yarn.lock or
+bun.lock, so a key still in one is reported here, saying where it still
+is. A shallow clone's history ends where the clone does, and an info
+finding says so, with how to fetch the rest: the history that is there
+was read, so the run is not partial.
 ```
 
 ## checks/secret-fallback.js
