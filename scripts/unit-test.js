@@ -1158,7 +1158,15 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   rmSync(repo, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
   const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
-  const commit = (files, message) => { for (const [f, t] of Object.entries(files)) writeFileSync(join(repo, f), t); g('add', '-A'); g('commit', '-q', '-m', message); };
+  // Commits are read oldest first, by time then id: distinct dates keep the
+  // order fixed when the test runs within one second.
+  let when = 1767000000;
+  const commit = (files, message) => {
+    for (const [f, t] of Object.entries(files)) writeFileSync(join(repo, f), t);
+    g('add', '-A');
+    const date = `${when += 60} +0000`;
+    execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+  };
   const filler = (n, tag) => `${tag}\n${'x'.repeat(60 * 1024)}\n${n}\n`;
   g('init', '-q', '-b', 'main');
   commit({ 'yarn.lock': `# yarn lockfile v1\nregistry-token "${['sk', 'test', M, 'yarn'].join('_')}"\n`, 'server.js': `export const k = '${['sk', 'test', M, 'server'].join('_')}';\n` }, 'keys');
