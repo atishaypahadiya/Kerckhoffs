@@ -14,7 +14,10 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SourceMap } from 'node:module';
 import { decodeVlq, parse, originalPosition } from '../lib/sourcemap.js';
-import { classify, findKeys } from '../lib/keys.js';
+import { classify, findKeys, keyPhrase } from '../lib/keys.js';
+import { open as openGit, applyDelta } from '../lib/gitobjects.js';
+import { globMatcher } from '../lib/git.js';
+import { queryParams } from '../checks/secret-in-url.js';
 import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
@@ -79,13 +82,14 @@ for (const f of maps) {
 
 // Keys.
 ok('classify: Stripe secret', classify('sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY')?.kind === 'secret key' && classify('sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY').public === false);
-ok('classify: Stripe publishable is public', classify('pk_test_x')?.public === true);
+ok('classify: Stripe publishable is public', classify('pk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY')?.public === true);
+ok('classify: under 12 characters after the prefix is not a key', classify('sk_live_x') === null && classify('pk_test_abc') === null);
 ok('classify: service_role JWT by role claim', classify(fixtureJwt('service_role'))?.role === 'service_role' && classify(fixtureJwt('service_role')).public === false);
 ok('classify: anon JWT is public', classify(fixtureJwt('anon'))?.public === true);
 ok('classify: a JWT with another role is not a key', classify(fixtureJwt('authenticated')) === null);
 ok('classify: not a JWT payload', classify('eyJhbGciOiJub25lIn0.eyJub3QganNvbg.x') === null);
 ok('findKeys: risk_test_level is not sk_test_', findKeys('var risk_test_level=3').length === 0);
-ok('findKeys: a key after a quote is found', findKeys('a="sk_test_abc"').length === 1);
+ok('findKeys: a key after a quote is found', findKeys('a="sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY"').length === 1);
 ok('findKeys: never returns more than it matched', findKeys(`x=${fixtureJwt('service_role')};`)[0]?.length === fixtureJwt('service_role').length);
 
 // Hash-free names.
@@ -923,6 +927,113 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('decode: text with a stray NUL and a byte that is not UTF-8 is read, not skipped', kind(Buffer.concat([Buffer.from([0xff, 0x00, 0x0a]), Buffer.from(later.repeat(4))])).includes(later));
   ok('decode: a NUL far into text that is not UTF-8 changes nothing', kind(Buffer.concat([Buffer.from('café\n'.repeat(3000), 'latin1'), Buffer.from([0x00]), Buffer.from(later)])).includes(later));
   ok('decode: binary data that begins after 8000 bytes of text is still Binary', kind(Buffer.concat([Buffer.from('a\n'.repeat(4000)), ...Array(40).fill(png)])).startsWith('Binary: '));
+}
+
+// Keys of every issuer lib/keys.js knows, built here from the documented
+// prefix and the fixture mark, so no key-shaped value is committed in full.
+{
+  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+  const k = (...parts) => parts.join('');
+  const cases = [
+    [k('whsec', '_', M), 'a Stripe webhook signing secret'],
+    [k('sk-ant-admin01-', M), 'an Anthropic Admin API key'],
+    [k('sk-ant-api03-', M), 'an Anthropic API key'],
+    [k('sk-proj-', M), 'an OpenAI project API key'],
+    [k('sk-svcacct-', M), 'an OpenAI service account key'],
+    [k('sk-admin-', M), 'an OpenAI admin key'],
+    [k('ghp', '_', M, 'abcdef12'), 'a GitHub personal access token (classic)'],
+    [k('github_pat', '_', M, '_', M), 'a GitHub fine-grained personal access token'],
+    [k('ghs', '_', M, 'abcdef12'), 'a GitHub App installation access token'],
+    [k('AKIA', 'KERCKHOFFS0FIXTURE'.slice(0, 16)), 'an AWS access key ID'],
+    [k('ASIA', 'KERCKHOFFS0FIXTURE'.slice(0, 16)), 'an AWS temporary access key ID'],
+    [k('xoxb-', '1234567890-', M.replace(/_/g, '')), 'a Slack bot token'],
+    [k('xapp-', '1-', M.replace(/_/g, '')), 'a Slack app-level token'],
+    [k('SG.', M, '.', M), 'a SendGrid API key'],
+    [k('-----BEGIN OPENSSH PRIVATE KEY-----\n', M, '\n', M, '\n-----END OPENSSH PRIVATE KEY-----'), 'an OpenSSH private key'],
+    [k('-----BEGIN EC PRIVATE KEY-----\\n', M, '\\n', M, '\\n-----END EC PRIVATE KEY-----'), 'an EC private key'],
+    [k('mongodb+srv://app:', M, '@cluster0.fixture.mongodb.net/shop'), 'a MongoDB connection string with a password'],
+    [k('rediss://default:', M, '@cache.fixture.internal:6380'), 'a Redis connection string with a password'],
+  ];
+  for (const [value, phrase] of cases) {
+    const found = findKeys(`const v = "${value}";`);
+    ok(`keys: ${phrase} is recognised by its documented prefix, the secret part included`, found.length === 1 && (found[0].value === value || (value.startsWith(found[0].value) && found[0].value.includes(M))) && keyPhrase(found[0].key) === phrase && !found[0].key.public, found.map((f) => keyPhrase(f.key)).join(', '));
+  }
+  const not = [
+    ['AWS documented example ID', k('AKIA', 'IOSFODNN7EXAMPLE')],
+    ['a Google API key (public for Firebase, secret for Gemini: only the name says which)', k('AIza', 'Sy', M, 'abcdefg')],
+    ['a PEM block with its body elided', '-----BEGIN PRIVATE KEY-----\nMIIE...\n-----END PRIVATE KEY-----'],
+    ['an encrypted private key, which needs its passphrase', k('-----BEGIN ENCRYPTED PRIVATE KEY-----\n', M, M, '\n-----END ENCRYPTED PRIVATE KEY-----')],
+    ['a public key', k('-----BEGIN PUBLIC KEY-----\n', M, M, '\n-----END PUBLIC KEY-----')],
+    ['a database URL on localhost', 'postgres://app:hunter2hunter2@localhost:5432/app'],
+    ['a database URL on a one-label container host', 'postgres://app:hunter2hunter2@db:5432/app'],
+    ['a database URL with a placeholder password', 'postgres://app:[YOUR-PASSWORD]@db.fixture.supabase.co:5432/postgres'],
+    ['a database URL with the password from the environment', 'postgres://app:${DB_PASSWORD}@db.fixture.internal/app'],
+    ['a database URL on a documentation host', 'postgres://app:hunter2hunter2@db.example.com/app'],
+    ['a database URL with no password', 'postgres://app@db.fixture.internal/app'],
+    ['a GitHub token of one repeated character', k('ghp', '_', 'x'.repeat(36))],
+    ['an sk- key of a kind OpenAI does not document', k('sk-', M)],
+  ];
+  for (const [what, value] of not) ok(`keys: not a key: ${what}`, findKeys(`x = "${value}"`).length === 0);
+  ok('keys: a candidate inside a longer identifier is not read (xghp_...)', findKeys(k('xghp', '_', M, 'abcdef12')).length === 0);
+}
+
+// The git object reader, against objects git itself wrote: loose, packed
+// with offset deltas, and packed with reference deltas. Every object read is
+// checked against its id, a SHA-1 of what git stored, so a wrong byte fails.
+{
+  const repo = join(UNIT, 'git-objects');
+  rmSync(repo, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  let body = '';
+  for (let i = 0; i < 40; i++) {
+    body += `line ${i}: ${'lorem ipsum '.repeat(i % 7 + 1)}\n`;
+    writeFileSync(join(repo, 'notes.txt'), body);
+    writeFileSync(join(repo, `f${i % 5}.js`), `export const n = ${i};\n${body}`);
+    git('add', '-A');
+    git('commit', '-q', '-m', `commit ${i}`);
+  }
+  git('tag', '-a', 'v1', '-m', 'a tag');
+  const verify = (label) => {
+    const ids = git('cat-file', '--batch-all-objects', '--batch-check=%(objectname) %(objecttype)').trim().split('\n').map((l) => l.split(' '));
+    const r = openGit(repo);
+    let wrong = 0;
+    for (const [id, type] of ids) {
+      const o = r.read(id);
+      const h = o && createHash('sha1').update(`${o.type} ${o.data.length}\0`).update(o.data).digest('hex');
+      if (!o || o.type !== type || h !== id) wrong++;
+    }
+    const heads = r.refs();
+    r.close();
+    ok(`git objects: ${label}: every object reads back to its id`, wrong === 0 && ids.length > 120, `${ids.length} objects, ${wrong} wrong`);
+    ok(`git objects: ${label}: the refs name main and the tag`, heads.includes(git('rev-parse', 'main').trim()) && heads.includes(git('rev-parse', 'v1').trim()));
+  };
+  verify('loose');
+  git('-c', 'pack.depth=50', 'repack', '-adfq');
+  git('pack-refs', '--all');
+  verify('packed, offset deltas');
+  git('-c', 'repack.useDeltaBaseOffset=false', 'repack', '-adfq');
+  verify('packed, reference deltas');
+  ok('git objects: a delta that copies past its base is refused', (() => { try { applyDelta(Buffer.from('abc'), Buffer.from([3, 10, 0x90, 10])); return false; } catch { return true; } })());
+  ok('git objects: no .git gives a reason, not an error', openGit(join(UNIT, 'no-such-repo')).reason === 'no .git at the scan root');
+}
+
+// .dockerignore patterns through the shared glob: a name without ** is
+// matched from the context root, as Docker does.
+{
+  ok('glob: .env matches the root .env only', globMatcher('.env')('.env') && !globMatcher('.env')('api/.env'));
+  ok('glob: **/.env* matches at any depth', globMatcher('**/.env*')('.env') && globMatcher('**/.env*')('a/b/.env.local'));
+  ok('glob: * stops at a slash', globMatcher('*.env')('x.env') && !globMatcher('*.env')('a/x.env'));
+}
+
+// URL parameters, including fragments.
+{
+  const params = (src) => tokenize(src).filter((t) => t.type === 'str' || t.type === 'tpl').flatMap((t) => queryParams(t).map((q) => `${q.param}${q.fragment ? '#' : '?'}`));
+  ok('url: a fragment after a path is a fragment', params('x = `/app#access_token=${t}`').join() === 'access_token#');
+  ok('url: a string that is a fragment is one', params('location.hash = `#access_token=${t}`').join() === 'access_token#');
+  ok('url: a colour is not a fragment', params('c = "#fff"').length === 0);
+  ok('url: a query parameter after a fragment is still the fragment', params('u = "/a?x=1#y=2"').join() === 'x?,y#');
 }
 
 rmSync(UNIT, { recursive: true, force: true });

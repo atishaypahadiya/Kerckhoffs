@@ -47,6 +47,16 @@
         "file": "server/session.js",
         "line": 11
       }
+    },
+    {
+      "id": "k43e",
+      "check": "secret-in-url",
+      "title": "An access token handed to the browser in a URL fragment",
+      "severity": "error",
+      "where": {
+        "file": "server/oauth.js",
+        "line": 6
+      }
     }
   ],
   "decoys": [
@@ -63,6 +73,14 @@
       "title": "A one-time reset token in an emailed link: the flow needs it in the URL",
       "where": {
         "file": "server/mail.js",
+        "line": 9
+      }
+    },
+    {
+      "id": "x43-05",
+      "title": "A fragment that names a step on a page, not a secret",
+      "where": {
+        "file": "server/oauth.js",
         "line": 9
       }
     },

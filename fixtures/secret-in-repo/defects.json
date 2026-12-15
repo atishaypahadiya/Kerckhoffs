@@ -47,6 +47,26 @@
         "file": "docker-compose.yml",
         "line": 7
       }
+    },
+    {
+      "id": "k12e",
+      "check": "secret-in-repo",
+      "title": "A PostgreSQL connection string with its password, written into source",
+      "severity": "error",
+      "where": {
+        "file": "server/db.js",
+        "line": 4
+      }
+    },
+    {
+      "id": "k12f",
+      "check": "secret-in-repo",
+      "title": "A service account's private key (PKCS #8), written into source",
+      "severity": "error",
+      "where": {
+        "file": "server/firebase-admin.js",
+        "line": 7
+      }
     }
   ],
   "decoys": [
@@ -80,6 +100,38 @@
       "where": {
         "file": ".env.example",
         "line": 3
+      }
+    },
+    {
+      "id": "x12-07",
+      "title": "The local database's default URL, on this machine",
+      "where": {
+        "file": ".env.example",
+        "line": 4
+      }
+    },
+    {
+      "id": "x12-08",
+      "title": "A database URL with a placeholder for the password",
+      "where": {
+        "file": ".env.example",
+        "line": 5
+      }
+    },
+    {
+      "id": "x12-09",
+      "title": "AWS's own documented example access key ID",
+      "where": {
+        "file": "README.md",
+        "line": 5
+      }
+    },
+    {
+      "id": "x12-10",
+      "title": "A private key header with the body elided, as documentation shows one",
+      "where": {
+        "file": "README.md",
+        "line": 7
       }
     },
     {

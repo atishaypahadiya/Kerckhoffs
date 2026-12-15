@@ -17,7 +17,7 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
-import { findKeys } from '../lib/keys.js';
+import { findKeys, keyPhrase } from '../lib/keys.js';
 import { served, unhashed, lineColumn, mapFor, sourcePath } from '../lib/bundle.js';
 import * as sourcemap from '../lib/sourcemap.js';
 import { place, isOutput } from '../lib/fix.js';
@@ -31,7 +31,7 @@ export const CHECK = 'secret-in-bundle';
 export const SOURCES_CHECK = 'source-map-sources';
 export const CHECKS = [CHECK, SOURCES_CHECK];
 
-const describe = (k) => `${k.issuer === 'stripe' ? 'Stripe' : k.issuer === 'supabase' ? 'Supabase' : k.issuer} ${k.kind} (${k.role ? 'by its role claim' : `${k.prefix}…`}, ${k.length} characters)`;
+const describe = (k) => `${keyPhrase(k)} (${k.role ? 'by its role claim' : `${k.prefix}…`}, ${k.length} characters)`;
 
 const SECRET_BASE = { strength: 'MUST', cwe: ['CWE-798', 'CWE-540'], top10: ['A07:2025', 'A01:2025'], asvs: ['v5.0.0-13.3.1'] };
 const SOURCES_BASE = { strength: 'SHOULD', cwe: ['CWE-489'], top10: ['A02:2025'], asvs: ['v5.0.0-13.4.2'] };
@@ -126,7 +126,7 @@ function scanFile(root, file, framework, project, notes, gaps) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, unhashed(file), id, kind),
-      message: `A ${describe(k)} is in client-served build output, ${file} at line ${pos.line}, column ${pos.column}; every visitor downloads it.${original ? ` The source map leads back to ${original.file}:${original.line}.` : ''} Read the key only in server code, rotate it, and rebuild.`,
+      message: `${describe(k).replace(/^a/, 'A')} is in client-served build output, ${file} at line ${pos.line}, column ${pos.column}; every visitor downloads it.${original ? ` The source map leads back to ${original.file}:${original.line}.` : ''} Read the key only in server code, rotate it, and rebuild.`,
       floor: 'security',
       detection: ['static'],
       rules: ['SEC-01', 'SEC-03'],

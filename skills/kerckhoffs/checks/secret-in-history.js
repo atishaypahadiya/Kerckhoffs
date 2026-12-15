@@ -1,0 +1,144 @@
+// secret-in-history (SEC-04): a key that was committed and is no longer in
+// the files. Deleting it from the files leaves it in every clone, fork and
+// cached copy of the repository; GitHub's own guidance is to "first revoke
+// or rotate the secret" [S81].
+//
+// Reads the history in .git through lib/gitobjects.js (no git process):
+// every commit the branches, tags and remote branches reach, oldest first,
+// and every file in their trees that secret-in-repo would read (by name:
+// source, config and environment files; not build output), once per
+// distinct content. A key is reported at the oldest commit that has it, by
+// path. Not reported: a key that is still in the files (secret-in-repo's),
+// a public key, a test key under a test, fixture, example or docs path, and
+// files the scan excludes.
+//
+// Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all. Past a
+// bound, the rest of the history is not read, and the run is partial,
+// naming the bound. A shallow clone's history ends where the clone does,
+// and the run notes it.
+
+import { readFileSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { walk, isEnvFile } from '../lib/env.js';
+import { OUTPUT_DIRS } from '../lib/refs.js';
+import { findKeys, keyPhrase, rotation } from '../lib/keys.js';
+import { open, parseCommit, parseTree, tagTarget } from '../lib/gitobjects.js';
+import { excluded } from '../lib/scope.js';
+import { decode } from '../lib/isolate.js';
+import { TEXT, NAMED, TESTY } from './secret-in-repo.js';
+import { finding, fingerprint } from '../core/finding.js';
+import { checked } from '../lib/extension.js';
+
+export const CHECK = 'secret-in-history';
+const MAX_COMMITS = 20000;
+const MAX_FILE = 1024 * 1024;
+const MAX_TOTAL = 256 * 1024 * 1024;
+
+const wanted = (path) => {
+  const name = basename(path);
+  return (TEXT.test(name) || NAMED.test(name) || isEnvFile(name)) && !path.split('/').some((p) => OUTPUT_DIRS.has(p));
+};
+
+export function run(root) {
+  const findings = [];
+  const notes = [];
+  const gaps = [];
+  const repo = open(root);
+  if (repo.reason) return { findings, run: { commits: 0, files: 0, notes: [`history not read: ${repo.reason}`] }, incomplete: gaps };
+  notes.push(...repo.notes);
+  try {
+    // Commits, from every ref, then oldest first.
+    const commits = new Map();
+    const queue = [];
+    for (let id of repo.refs()) {
+      let o = repo.read(id);
+      while (o?.type === 'tag') { id = tagTarget(o.data); o = id ? repo.read(id) : null; }
+      if (o?.type === 'commit' && !commits.has(id)) { commits.set(id, parseCommit(o.data)); queue.push(id); }
+    }
+    let shallow = false;
+    while (queue.length) {
+      if (commits.size > MAX_COMMITS) { gaps.push(`${CHECK}: the history has more than ${MAX_COMMITS} commits; the oldest were not read`); break; }
+      for (const p of commits.get(queue.pop()).parents) {
+        if (commits.has(p)) continue;
+        const o = repo.read(p);
+        if (!o) { shallow = true; continue; }
+        commits.set(p, parseCommit(o.data));
+        queue.push(p);
+      }
+    }
+    if (shallow) notes.push('a parent commit is not in .git (a shallow clone), so history before it is not read');
+    const order = [...commits].sort((a, b) => a[1].time - b[1].time || (a[0] < b[0] ? -1 : 1));
+
+    // Every value still in the files: secret-in-repo reports those.
+    const current = new Set();
+    for (const file of walk(root, (n) => TEXT.test(n) || NAMED.test(n) || isEnvFile(n))) {
+      try { if (statSync(join(root, file)).size <= MAX_FILE) for (const k of findKeys(decode(readFileSync(join(root, file))))) current.add(k.value); } catch { /* unreadable now: its history is still read */ }
+    }
+
+    const seenTrees = new Set();
+    const seenBlobs = new Set();
+    const reported = new Set();
+    const counts = {};
+    let total = 0;
+    let files = 0;
+    let large = 0;
+    let stopped = false;
+    for (const [commit, c] of order) {
+      if (stopped) break;
+      const stack = [[c.tree, '']];
+      while (stack.length && !stopped) {
+        const [tree, prefix] = stack.pop();
+        if (!tree || seenTrees.has(tree)) continue;
+        seenTrees.add(tree);
+        const o = repo.read(tree);
+        if (!o) continue;
+        for (const e of parseTree(o.data)) {
+          const path = `${prefix}${e.name}`;
+          if (e.mode === '40000') { if (!excluded(join(root, path))) stack.push([e.id, `${path}/`]); continue; }
+          if (!/^100(?:644|755)$/.test(e.mode) || seenBlobs.has(e.id) || !wanted(path) || excluded(join(root, path))) continue;
+          seenBlobs.add(e.id);
+          const blob = repo.read(e.id);
+          if (!blob) continue;
+          if (blob.data.length > MAX_FILE) { large++; continue; }
+          total += blob.data.length;
+          if (total > MAX_TOTAL) { gaps.push(`${CHECK}: more than ${MAX_TOTAL / 1024 / 1024} MB of files in history; the rest were not read`); stopped = true; break; }
+          files++;
+          for (const k of findKeys(decode(blob.data))) {
+            if (k.key.public || current.has(k.value) || reported.has(k.value)) continue;
+            if (k.key.test && TESTY.test(path)) continue;
+            reported.add(k.value);
+            const tag = `${k.key.issuer}-${k.key.kind}`;
+            counts[`${path}|${tag}`] = (counts[`${path}|${tag}`] ?? 0) + 1;
+            const date = new Date(c.time * 1000).toISOString().slice(0, 10);
+            const locations = [{ file: path }];
+            findings.push(finding({
+              specialist: 'kerckhoffs',
+              check: CHECK,
+              severity: 'error',
+              fingerprint: fingerprint(CHECK, path, tag, String(counts[`${path}|${tag}`])),
+              message: `${path} held ${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''} in commit ${commit.slice(0, 12)} (${date}), and the key is no longer in the files. It is still in the repository's history, so anyone with a clone, a fork, or the commit's id on the host can read it. ${rotation(k.key)}: removing it from history does not undo the copies already made.`,
+              floor: 'security',
+              detection: ['static'],
+              rules: ['SEC-04'],
+              where: { locations },
+              extension: checked({
+                strength: 'MUST',
+                cwe: ['CWE-798', 'CWE-540'],
+                asvs: ['v5.0.0-13.3.1'],
+                top10: ['A07:2025', 'A01:2025'],
+                basis: 'value',
+                commit,
+                secret: { issuer: k.key.issuer, kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
+                fix: { kind: 'guided', locations, note: `${rotation(k.key)} first: the key was in commit ${commit.slice(0, 12)}, so every clone and fork has it. Then, if you want it out of history too, rewrite history (git filter-repo) and ask the host to drop cached views; that does not reach copies already made, which is why the key is replaced first.` },
+              }, path),
+            }, { forbidden: [k.value] }));
+          }
+        }
+      }
+    }
+    if (large) notes.push(`${large} file version${large === 1 ? '' : 's'} over 1 MB in history, not read`);
+    return { findings, run: { commits: commits.size, files, notes }, incomplete: gaps };
+  } finally {
+    repo.close();
+  }
+}

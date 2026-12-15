@@ -31,7 +31,7 @@ import { references, projectOf, uniqueLines, projectFiles, envReads } from '../l
 import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
-import { classify } from '../lib/keys.js';
+import { classify, keyPhrase } from '../lib/keys.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { validate } from '../core/schema.js';
@@ -101,7 +101,7 @@ export function run(root) {
       if (!key && !token) continue;
       const who = exposedBy.map((f) => f.name).join(' and ');
       const message = key
-        ? `${v.name} holds a ${cap(key.issuer)} ${key.kind} (${key.role ? 'by its role claim' : `${key.prefix}…`}, ${key.length} characters). ${who} exposes ${prefix} variables to client code, so the key ships to every visitor. Keep it in an unprefixed variable that only server code reads, and rotate it.`
+        ? `${v.name} holds ${keyPhrase(key)} (${key.role ? 'by its role claim' : `${key.prefix}…`}, ${key.length} characters). ${who} exposes ${prefix} variables to client code, so the key ships to every visitor. Keep it in an unprefixed variable that only server code reads, and rotate it.`
         : `${v.name} is named as a secret (${token}) but carries the public prefix ${prefix}, which ${who} exposes to client code. If it holds a secret, drop the prefix and read it on the server only; if it is public, rename it so it does not look secret.`;
       const extension = {
         ...BASE,
@@ -248,6 +248,5 @@ function nameColumn(root, file, v) {
   return m[1].length + 1;
 }
 
-const cap = (s) => ({ stripe: 'Stripe', supabase: 'Supabase' }[s] ?? s);
 const posixDir = (file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.');
 const rel = (root, dir) => (dir === root ? '.' : dir.slice(root.length + 1).split('\\').join('/'));

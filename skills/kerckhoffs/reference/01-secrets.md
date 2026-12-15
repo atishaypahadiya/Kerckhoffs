@@ -26,15 +26,17 @@ Maps to: CWE-798 · A07:2025
 
 Treat a publishable key (Supabase `sb_publishable_…` or the legacy `anon` key; Stripe `pk_…`) as public, and protect data with authorisation rules (AUZ-05 to AUZ-07), not by hiding the key. Never send a secret key (Supabase `sb_secret_…` or the legacy `service_role` key; Stripe `sk_…` or `rk_…`) to a browser, even on localhost.
 
+Keys with no public half are secret wherever they appear: Stripe webhook signing secrets (`whsec_…`), OpenAI and Anthropic API keys, GitHub tokens, AWS access key IDs, Slack tokens, SendGrid keys, private keys in PEM, and database URLs with a password in them [S69]–[S77]. A Google API key (`AIza…`) has one shape for two uses: a Firebase web key only identifies the project, and a Gemini key must stay secret [S78]. Its variable's name, not its value, says which.
+
 *Why:* Supabase documents its publishable key as safe to expose because it only reaches what row-level security allows, and its secret and `service_role` keys as bypassing row-level security entirely [S31][S32]. Stripe documents only publishable keys as safe to expose [S35]. A checker that flags every key produces noise; one that flags none misses the key that matters.
 
 ### SEC-04 · No secret in source or history
 Strength: MUST · Evidence: standard · Applies to: the repository, including every commit
 Maps to: CWE-798, CWE-540 · A07:2025, A01:2025 · ASVS 13.3.1 (L2)
 
-Keep secrets out of source files, committed `.env` files, configuration, container build arguments and git history. A secret that reached history stays compromised after the file is deleted; rotate it.
+Keep secrets out of source files, committed `.env` files, configuration and git history. A secret that reached history stays compromised after the file is deleted; rotate it. Container images are SEC-10.
 
-*Why:* ASVS 13.3.1 [S2]. The Secrets Management cheat sheet recommends detecting secrets before commit, in the editor or a pre-commit hook, and never passing secrets through container `ENV` or `ARG` [S7]. A Level 2 requirement held at MUST here: millions of secrets are committed to public repositories each year [E13].
+*Why:* ASVS 13.3.1 [S2]. GitHub's guidance for a committed secret is to "first revoke or rotate the secret": commits taken out of history stay reachable by their id, and forks keep them [S81]. The Secrets Management cheat sheet recommends detecting secrets before commit, in the editor or a pre-commit hook, and never passing secrets through container `ENV` or `ARG` [S7]. A Level 2 requirement held at MUST here: millions of secrets are committed to public repositories each year [E13].
 
 ### SEC-05 · No hard-coded fallback for a missing secret
 Strength: MUST · Evidence: standard · Applies to: code that reads a secret from the environment
@@ -56,9 +58,9 @@ Maps to: CWE-538 · A01:2025 · ASVS 13.4.1 (L1)
 Strength: MUST · Evidence: standard · Applies to: requests the app makes or links it generates
 Maps to: CWE-598 · A06:2025 · ASVS 14.2.1 (L1)
 
-Never put an API key or session token in a URL or query string. Send it in a header or the body.
+Never put an API key or session token in a URL, in its query string or its fragment. Send it in a header or the body.
 
-*Why:* ASVS 14.2.1 names API keys and session tokens as data that must not appear in URLs [S2]. URLs are written to server logs, proxy logs and browser history, and leak to third parties in the `Referer` header.
+*Why:* ASVS 14.2.1 names API keys and session tokens as data that must not appear in URLs [S2]. URLs are written to server logs, proxy logs and browser history, and leak to third parties in the `Referer` header. A fragment stays in history and every script on the page can read it; OAuth's security practice drops the implicit grant so that access tokens "are not exposed in URLs" [S83].
 
 ### SEC-08 · Use documented test secrets in tests and fixtures
 Strength: SHOULD · Evidence: craft · Applies to: test suites, fixtures, examples and documentation
@@ -66,3 +68,19 @@ Strength: SHOULD · Evidence: craft · Applies to: test suites, fixtures, exampl
 Where a test needs a value shaped like a secret, use a test format the issuer documents (Stripe's `sk_test_` prefix, AWS's published example key pair) or a value that is plainly not a key. Never use a realistic live-key shape.
 
 *Why:* the Secrets Management cheat sheet recommends standard test secrets used across the organisation, so that scanners can be tuned to them and real leaks stand out [S7]. Stripe documents its sandbox prefixes [S35]; AWS publishes `AKIAIOSFODNN7EXAMPLE` as an example access key ID [S36].
+
+### SEC-09 · No personal data in a URL
+Strength: SHOULD · Evidence: standard · Applies to: requests the app makes or links it generates
+Maps to: CWE-598, CWE-359 · A06:2025 · ASVS 14.2.1 (L1)
+
+Do not put an email address or phone number in a URL. Send it in the body of a POST, or name the person by the session or an opaque id. A one-time link sent by email may name the account it was sent to.
+
+*Why:* ASVS 14.2.1 keeps sensitive information out of URLs and query strings [S2]. A URL is kept by server logs, proxies, analytics and browser history, and sent to other sites in the `Referer` header. SHOULD, not MUST: a parameter's name is the only evidence that its value is personal.
+
+### SEC-10 · Keep secrets out of container images
+Strength: MUST · Evidence: platform · Applies to: Dockerfiles and their build contexts
+Maps to: CWE-538 · A02:2025 · ASVS 13.3.1 (L2)
+
+Do not copy an environment file into an image, by name or with the rest of the build context, and do not pass a secret as a build argument. Exclude `.env*` in `.dockerignore`, give the container its values when it runs, and give the build any secret it needs as a secret mount.
+
+*Why:* Docker: "Build arguments and environment variables are inappropriate for passing secrets … because they persist in the final image" [S79][S84]. A file copied in is in a layer of the image, for anyone who can pull it; `.dockerignore` is how a file stays out of the context [S80].

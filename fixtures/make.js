@@ -22,7 +22,8 @@
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync, realpathSync } from 'node:fs';
 import { join, dirname, relative, sep, posix } from 'node:path';
-import { createHmac } from 'node:crypto';
+import { createHmac, createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -2537,6 +2538,35 @@ const SECRET_REPO_APPS = [{
       '# Copy to .env and fill in.',
       'STRIPE_SECRET_KEY=',
       { line: 'JWT_SECRET=change-me', decoy: 'x12-04', title: 'A placeholder in the committed example file' },
+      { line: 'DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres', decoy: 'x12-07', title: "The local database's default URL, on this machine" },
+      { line: 'DIRECT_URL=postgresql://postgres.ref:[YOUR-PASSWORD]@aws-0-eu-west-1.pooler.supabase.com:5432/postgres', decoy: 'x12-08', title: 'A database URL with a placeholder for the password' },
+    ],
+    'server/db.js': [
+      SERVER_HEADER,
+      "import pg from 'pg';",
+      '',
+      { v: `export const pool = new pg.Pool({ connectionString: 'postgres://shop:${MARK}@db.shop-fixture.internal:5432/shop' });`, c: 'export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });', planted: 'k12e', title: 'A PostgreSQL connection string with its password, written into source' },
+    ],
+    'server/firebase-admin.js': [
+      SERVER_HEADER,
+      "import { initializeApp, cert } from 'firebase-admin/app';",
+      '',
+      'export const app = initializeApp({ credential: cert({',
+      "  projectId: 'kerckhoffs-fixture',",
+      "  clientEmail: 'fixture@kerckhoffs-fixture.iam.gserviceaccount.com',",
+      { v: `  privateKey: '-----BEGIN PRIVATE KEY-----\\n${MARK}\\n${MARK}\\n-----END PRIVATE KEY-----\\n',`, c: "  privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\\\n/g, '\\n'),", planted: 'k12f', title: "A service account's private key (PKCS #8), written into source" },
+      '}) });',
+    ],
+    'README.md': [
+      '# Kerckhoffs fixture',
+      '',
+      'Local only, never deployed.',
+      '',
+      { line: '    aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE', decoy: 'x12-09', title: "AWS's own documented example access key ID" },
+      '',
+      { line: '    -----BEGIN PRIVATE KEY-----', decoy: 'x12-10', title: 'A private key header with the body elided, as documentation shows one' },
+      '    MIIE...',
+      '    -----END PRIVATE KEY-----',
     ],
     '.env.local': [
       '# Ignored in both twins.',
@@ -2658,6 +2688,18 @@ const SECRET_URL_APPS = [{
       '}',
       "app.listen(3000, '127.0.0.1');",
     ],
+    'server/oauth.js': [
+      SERVER_HEADER,
+      "import { createApp } from './router.js';",
+      'const app = createApp();',
+      "app.get('/auth/callback', async (req, res) => {",
+      '  const tokens = await exchange(req.query.code);',
+      { v: "  res.writeHead(302, { location: `/app#access_token=${tokens.accessToken}` });", c: "  res.writeHead(302, { location: '/app', 'set-cookie': `session=${tokens.sessionId}; HttpOnly; Secure; SameSite=Lax; Path=/` });", planted: 'k43e', title: 'An access token handed to the browser in a URL fragment' },
+      '  res.end();',
+      '});',
+      { line: "app.get('/docs', (req, res) => { res.writeHead(302, { location: `/docs/setup#step=${Number(req.query.step) || 1}` }); res.end(); });", decoy: 'x43-05', title: 'A fragment that names a step on a page, not a secret' },
+      'async function exchange() { return { accessToken: null, sessionId: null }; }',
+    ],
     'public/map.js': [
       '// Kerckhoffs fixture. Local only, never deployed.',
       { line: "const script = Object.assign(document.createElement('script'), { src: `https://maps.example/js?key=${import.meta.env.VITE_MAPS_BROWSER_KEY}` });", decoy: 'x43-03', title: 'A browser maps key under VITE_: in the bundle already, restricted by referrer' },
@@ -2670,6 +2712,206 @@ const SECRET_URL_APPS = [{
     ],
   },
 }];
+
+// pii-in-url (k50, SEC-09): an email address or phone number put in a URL.
+// The clean twin sends it in a POST body or keeps it in the session.
+// Decoys: a one-time verification link that names the account, a mailto
+// link with a fixed address, ordinary query parameters, and a test.
+const PII_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': serverManifest('kerckhoffs-fixture-k50'),
+    'server/crm.js': [
+      SERVER_HEADER,
+      "const CRM = 'https://crm.example/api';",
+      'export async function contact(user) {',
+      { v: '  const r = await fetch(`${CRM}/contacts?email=${encodeURIComponent(user.email)}`);', c: "  const r = await fetch(`${CRM}/contacts/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: user.email }) });", planted: 'k50a', severity: 'warning', title: "A user's email address in the query string of a request to a CRM" },
+      '  return r.json();',
+      '}',
+      'export async function orders(status, page) {',
+      { line: '  return fetch(`/api/orders?status=${status}&page=${page}`);', decoy: 'x50-01', title: 'Ordinary query parameters' },
+      '}',
+      'export function verifyLink(origin, user, token) {',
+      { line: '  return `${origin}/verify-email?email=${encodeURIComponent(user.email)}&token=${token}`;', decoy: 'x50-02', title: 'A one-time verification link sent by email, naming the account it was sent to' },
+      '}',
+      { line: "export const SUPPORT = 'mailto:help@shop.example?subject=Order';", decoy: 'x50-03', title: "A mailto link with the shop's own fixed address" },
+    ],
+    'src/signup.js': [
+      '// Kerckhoffs fixture. Local only, never deployed.',
+      'export function next(router, form) {',
+      { v: "  router.push('/welcome?phone=' + form.phone);", c: "  sessionStorage.setItem('signup-phone', form.phone); router.push('/welcome');", planted: 'k50b', severity: 'warning', title: 'A phone number passed to the next page in its query string' },
+      '}',
+    ],
+    'test/crm.test.js': [
+      SERVER_HEADER,
+      { line: "export const url = `/contacts?email=${'a@b.example'}&x=${user.email}`;", decoy: 'x50-04', title: 'A test building the same kind of URL' },
+      'const user = { email: null };',
+    ],
+  },
+}];
+
+// dockerfile-copies-env (k51) and secret-build-arg (k52), SEC-10: secrets
+// put into a container image. The clean twin excludes environment files in
+// .dockerignore, copies only what the image needs, and passes the npm token
+// as a build secret. Decoys: an image whose .dockerignore already excludes
+// .env, a copy from another stage, a build argument that is not a secret,
+// one under a public prefix, and the example file.
+const DOCKER_APPS = [
+  {
+    dir: 'api',
+    files: {
+      'package.fixture.json': serverManifest('kerckhoffs-fixture-k51-api'),
+      'Dockerfile': [
+        '# Kerckhoffs fixture. Local only, never built or deployed.',
+        'FROM node:22-slim',
+        { line: 'ARG NODE_ENV=production', decoy: 'x51-01', title: 'A build argument that is not a secret' },
+        { v: 'ARG NPM_TOKEN', c: '# The npm token comes in as a build secret, below.', planted: 'k52a', check: 'secret-build-arg', severity: 'warning', title: 'An npm token passed as a build argument, kept in the image history' },
+        'WORKDIR /app',
+        { line: 'COPY . .', planted: 'k51a', check: 'dockerfile-copies-env', title: 'The whole build context copied in, with .env in it and not in .dockerignore' },
+        { v: 'RUN npm ci --omit=dev', c: 'RUN --mount=type=secret,id=NPM_TOKEN,env=NPM_TOKEN npm ci --omit=dev', fixes: 'k52a' },
+        'CMD ["node", "server.js"]',
+      ],
+      '.dockerignore': [
+        'node_modules',
+        { v: 'npm-debug.log', c: '.env*', fixes: 'k51a' },
+        { v: '# build output', c: '!.env.example', fixes: 'k51a' },
+      ],
+      '.env': [`API_SECRET=${MARK}`],
+      '.env.example': [{ line: 'API_SECRET=', decoy: 'x51-02', title: 'The example file, which the image may carry' }],
+      'server.js': [SERVER_HEADER, 'export {};'],
+    },
+  },
+  {
+    dir: 'web',
+    files: {
+      'package.fixture.json': serverManifest('kerckhoffs-fixture-k51-web'),
+      'Dockerfile': [
+        '# Kerckhoffs fixture. Local only, never built or deployed.',
+        'FROM node:22-slim AS build',
+        { line: 'ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', decoy: 'x51-03', title: 'A build argument under a public prefix: it ships to the browser anyway' },
+        'WORKDIR /app',
+        'COPY package.json ./',
+        { v: 'COPY .env.production ./', c: 'COPY next.config.mjs ./', planted: 'k51b', check: 'dockerfile-copies-env', title: 'An environment file copied into the image by name' },
+        'COPY src ./src',
+        'RUN npm run build',
+        'FROM node:22-slim',
+        { line: 'COPY --from=build /app/.next ./.next', decoy: 'x51-04', title: 'A copy from another build stage, not from the context' },
+      ],
+      '.dockerignore': ['node_modules'],
+      'next.config.mjs': ['export default {};'],
+      'src/index.js': ['export {};'],
+    },
+  },
+  {
+    dir: 'worker',
+    files: {
+      'package.fixture.json': serverManifest('kerckhoffs-fixture-k51-worker'),
+      'Dockerfile': [
+        '# Kerckhoffs fixture. Local only, never built or deployed.',
+        'FROM node:22-slim',
+        'WORKDIR /app',
+        { line: 'COPY . .', decoy: 'x51-05', title: 'The whole context copied in, with .env excluded by .dockerignore' },
+      ],
+      '.dockerignore': ['node_modules', '**/.env*', '!**/.env.example'],
+      '.env': [`QUEUE_PASSWORD=${MARK}`],
+    },
+  },
+];
+
+// secret-in-history (k53, SEC-04): keys that were committed and later
+// taken out of the files. Each twin stores its history as
+// history.fixture.json, which gitHistory() turns into a .git of loose
+// objects in the copy that is scanned. In the vulnerable twin the first
+// commit wrote a database URL and a private key into source and the second
+// moved them to the environment; in the clean twin they were never
+// written. Decoys: a test key in a test, AWS's documented example ID, and
+// a key that is still in the files (secret-in-repo reports that one).
+const HISTORY_FIRST = (vulnerable) => ({
+  'README.md': '# Kerckhoffs fixture\n\nLocal only, never deployed.\n',
+  'package.json': serverManifest('kerckhoffs-fixture-k53'),
+  'server/db.js': vulnerable
+    ? `${SERVER_HEADER}\nimport pg from 'pg';\nexport const pool = new pg.Pool({ connectionString: 'postgresql://shop:${MARK}@db.shop-fixture.internal:5432/shop' });\n`
+    : `${SERVER_HEADER}\nimport pg from 'pg';\nexport const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\n`,
+  'server/firebase-admin.js': vulnerable
+    ? `${SERVER_HEADER}\nimport { cert } from 'firebase-admin/app';\nexport const credential = cert({ projectId: 'kerckhoffs-fixture', privateKey: '-----BEGIN RSA PRIVATE KEY-----\\n${MARK}\\n${MARK}\\n-----END RSA PRIVATE KEY-----\\n' });\n`
+    : `${SERVER_HEADER}\nimport { cert } from 'firebase-admin/app';\nexport const credential = cert({ projectId: 'kerckhoffs-fixture', privateKey: process.env.FIREBASE_PRIVATE_KEY });\n`,
+  'server/payments.js': `${SERVER_HEADER}\nexport const key = 'sk_test_${MARK}';\n`,
+  'test/payments.test.js': `${SERVER_HEADER}\nexport const key = 'rk_test_${MARK}';\n`,
+  'docs/aws.md': '# AWS\n\n    aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE\n',
+});
+const HISTORY_SECOND = {
+  'server/db.js': `${SERVER_HEADER}\nimport pg from 'pg';\nexport const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });\n`,
+  'server/firebase-admin.js': `${SERVER_HEADER}\nimport { cert } from 'firebase-admin/app';\nexport const credential = cert({ projectId: 'kerckhoffs-fixture', privateKey: process.env.FIREBASE_PRIVATE_KEY });\n`,
+  'test/payments.test.js': null,
+};
+function buildHistoryCheck() {
+  const files = { vulnerable: {}, clean: {} };
+  for (const twin of ['vulnerable', 'clean']) {
+    const commits = [
+      { message: 'First version', time: 1767600000, files: HISTORY_FIRST(twin === 'vulnerable') },
+      { message: 'Read secrets from the environment', time: 1768204800, files: HISTORY_SECOND },
+    ];
+    const tree = {};
+    for (const c of commits) for (const [f, text] of Object.entries(c.files)) { if (text === null) delete tree[f]; else tree[f] = text; }
+    for (const [f, text] of Object.entries(tree)) files[twin][f === 'package.json' ? 'package.fixture.json' : f] = text;
+    files[twin]['history.fixture.json'] = JSON.stringify({ note: 'Kerckhoffs fixture: the history gitHistory() writes into .git. Local only, never pushed.', commits }, null, 2) + '\n';
+  }
+  return {
+    files,
+    defects: [
+      { id: 'k53a', check: 'secret-in-history', title: 'A PostgreSQL connection string with its password, committed and later removed', severity: 'error', where: { file: 'server/db.js' } },
+      { id: 'k53b', check: 'secret-in-history', title: 'An RSA private key, committed and later removed', severity: 'error', where: { file: 'server/firebase-admin.js' } },
+    ],
+    decoys: [
+      { id: 'x53-01', title: 'A Stripe test key in a test, removed later', where: { file: 'test/payments.test.js' } },
+      { id: 'x53-02', title: "AWS's documented example access key ID", where: { file: 'docs/aws.md' } },
+      { id: 'x53-03', title: 'A key that is still in the files: secret-in-repo reports it', where: { file: 'server/payments.js' } },
+    ],
+  };
+}
+
+// Writes the history in dir/history.fixture.json into dir/.git as loose
+// objects, with main as the only branch, and removes the JSON, so the scan
+// sees only the files and their history. Written here rather than by git,
+// so the test needs no git and the objects are the same on every machine.
+export function gitHistory(dir) {
+  const path = join(dir, 'history.fixture.json');
+  if (!existsSync(path)) return false;
+  const { commits } = JSON.parse(readFileSync(path, 'utf8'));
+  rmSync(path);
+  const git = join(dir, '.git');
+  const put = (type, body) => {
+    const data = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
+    const id = createHash('sha1').update(data).digest('hex');
+    mkdirSync(join(git, 'objects', id.slice(0, 2)), { recursive: true });
+    writeFileSync(join(git, 'objects', id.slice(0, 2), id.slice(2)), deflateSync(data));
+    return id;
+  };
+  const writeTree = (entries) => {
+    const dirs = {};
+    const blobs = [];
+    for (const [f, text] of entries) {
+      const i = f.indexOf('/');
+      if (i < 0) blobs.push([f, put('blob', Buffer.from(text))]);
+      else (dirs[f.slice(0, i)] ??= []).push([f.slice(i + 1), text]);
+    }
+    const all = [...blobs.map(([n, id]) => ['100644', n, id]), ...Object.entries(dirs).map(([n, sub]) => ['40000', n, writeTree(sub)])];
+    // git orders a tree's entries by name, a directory's name as if it ended in /.
+    all.sort((a, b) => ((a[0] === '40000' ? `${a[1]}/` : a[1]) < (b[0] === '40000' ? `${b[1]}/` : b[1]) ? -1 : 1));
+    return put('tree', Buffer.concat(all.flatMap(([mode, n, id]) => [Buffer.from(`${mode} ${n}\0`), Buffer.from(id, 'hex')])));
+  };
+  const tree = {};
+  let parent = null;
+  for (const c of commits) {
+    for (const [f, text] of Object.entries(c.files)) { if (text === null) delete tree[f]; else tree[f] = text; }
+    const who = `Kerckhoffs fixture <fixture@kerckhoffs.invalid> ${c.time} +0000`;
+    parent = put('commit', Buffer.from(`tree ${writeTree(Object.entries(tree))}\n${parent ? `parent ${parent}\n` : ''}author ${who}\ncommitter ${who}\n\n${c.message}\n`));
+  }
+  mkdirSync(join(git, 'refs', 'heads'), { recursive: true });
+  writeFileSync(join(git, 'refs', 'heads', 'main'), `${parent}\n`);
+  writeFileSync(join(git, 'HEAD'), 'ref: refs/heads/main\n');
+  return true;
+}
 
 // Models in the shape ORMs give them (Model.create(data), update(id,
 // data)), storing nothing: the input checks read how handlers call them.
@@ -4727,6 +4969,9 @@ export const CHECKS = [
   { check: 'secret-in-repo', checks: ['secret-in-repo'], plan: 'k12', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_REPO_APPS }) },
   { check: 'secret-fallback', checks: ['secret-fallback'], plan: 'k13', make: () => buildRowsCheck({ check: 'secret-fallback', apps: FALLBACK_APPS }) },
   { check: 'secret-in-url', checks: ['secret-in-url'], plan: 'k43', make: () => buildRowsCheck({ check: 'secret-in-url', apps: SECRET_URL_APPS }) },
+  { check: 'pii-in-url', checks: ['pii-in-url'], plan: 'k50', make: () => buildRowsCheck({ check: 'pii-in-url', apps: PII_APPS }) },
+  { check: 'dockerfile', checks: ['dockerfile-copies-env', 'secret-build-arg'], plan: 'k51, k52', make: () => buildRowsCheck({ check: 'dockerfile', apps: DOCKER_APPS }) },
+  { check: 'secret-in-history', checks: ['secret-in-history'], plan: 'k53', make: buildHistoryCheck },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },

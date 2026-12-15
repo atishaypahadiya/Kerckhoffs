@@ -63,13 +63,13 @@ The static check will not be complete; authorisation can live in many shapes. It
 
 **Evidence: strong.** A scan of over 5,600 deployed apps found more than 400 exposed secrets, including Supabase service keys "trivially retrievable from frontend bundles" [E10]. Third-party API keys and service account credentials hardcoded into client-side JavaScript are a recurring finding [E11]. Hardcoded fallback signing secrets appeared in apps from all three agents in one study [E6]. On public GitHub, 23.8 million new secrets were committed in 2024, and repositories using GitHub Copilot leaked at a rate 40% above average [E13]. In 2025, commits using one commercial coding agent leaked secrets at 3.2% against a 1.5% baseline, and leaks of AI-service keys rose 81% [E19]. Of about 130,000 sites built on 13 vibe-coding platforms, about one in five exposed at least one secret in client-side code or public files, including more than 16,000 Firebase and 3,000 Supabase credentials; the key types are not stated, and some may be public by design (SEC-03) [E18].
 
-**Rules.** SEC-01 to SEC-07. **CWE-798, CWE-540, CWE-538.**
+**Rules.** SEC-01 to SEC-10. **CWE-798, CWE-540, CWE-538, CWE-598, CWE-359.**
 
 | Static | Config | Local |
 |---|---|---|
 | Scan the built output and source maps, not only source, with key patterns and the framework's prefix rules; tell publishable from secret keys (SEC-03); scan git history; find `process.env.X \|\| '<literal>'` for secret-named variables | `.env*` files tracked by git; secret-shaped names (`SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `sk_`) behind a public prefix | Fetch every script and source map the app serves and scan them; request `/.env`, `/.git/HEAD` and similar |
 
-**Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`, `secret-in-url`, `live-key-in-tests`.
+**Checks:** `secret-in-bundle`, `secret-public-prefix`, `secret-in-repo`, `secret-fallback`, `served-dotfiles`, `secret-in-url`, `pii-in-url`, `secret-in-history`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`.
 
 Kerckhoffs does not verify a found key by calling its issuer. Verification sends the key to a third party, and the fixture keys are fakes. A key in the bundle is a finding whether or not it works.
 

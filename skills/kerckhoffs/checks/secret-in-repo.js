@@ -26,7 +26,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { walk, isEnvFile, parse } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { findKeys } from '../lib/keys.js';
+import { findKeys, keyPhrase, rotation } from '../lib/keys.js';
 import { ignoredBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
@@ -34,9 +34,9 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
 export const CHECK = 'secret-in-repo';
-const TEXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|ini|cfg|conf|properties|sh|bash|zsh|py|rb|go|java|kt|php|cs|rs|swift|vue|svelte|astro|html?|md|txt|tf|tfvars|sql|xml|gradle|npmrc|env)$/i;
-const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass)$/;
-const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
+export const TEXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|ini|cfg|conf|properties|sh|bash|zsh|py|rb|go|java|kt|php|cs|rs|swift|vue|svelte|astro|html?|md|txt|tf|tfvars|sql|xml|gradle|npmrc|env)$/i;
+export const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass)$/;
+export const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|\$[A-Z_]+|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
 const MAX = 1024 * 1024;
@@ -87,13 +87,13 @@ export function run(root) {
       counts[tag] = (counts[tag] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
       const copies = (places.get(k.value) ?? []).filter((p) => !(p.file === file && p.line === at.line));
-      const what = `${k.key.issuer === 'stripe' ? 'a Stripe' : 'a Supabase'} ${k.key.kind}${k.key.test ? ' (a test key)' : ''}`;
+      const what = `${keyPhrase(k.key)}${k.key.test ? ' (a test key)' : ''}`;
       findings.push(finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: !isTracked && index.paths ? 'warning' : 'error',
         fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
-        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository can use the key, and it stays in history after the file changes. Rotate the key with ${k.key.issuer === 'stripe' ? 'Stripe' : 'Supabase'}, then keep the new one out of the repository: read it from the environment, and add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}.`,
+        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository can use the key, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: read it from the environment, and add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}.`,
         floor: 'security',
         detection: [env ? 'config' : 'static'],
         rules: ['SEC-04'],

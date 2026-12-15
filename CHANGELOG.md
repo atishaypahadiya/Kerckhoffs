@@ -2,6 +2,41 @@
 
 Each section is the release's notes, as published.
 
+## 0.5.0 (2026-12-15)
+
+Kerckhoffs recognises keys from more issuers, reads git history, and checks URLs and Dockerfiles for more ways a secret or personal data gets out.
+
+### Baseline-affecting
+
+- **New check ids** can appear on an unchanged project: `secret-in-history`, `pii-in-url`, `dockerfile-copies-env` and `secret-build-arg`.
+- **A value Kerckhoffs now recognises** is reported by its value. In an `.env` file, a line that was a name-only warning (fingerprint `secret-in-repo|<file>|<NAME>`) becomes an error with the value-based fingerprint (`secret-in-repo|<file>|<NAME>|<n>`), so a baseline entry for the warning no longer matches it. Under a public prefix, `secret-public-prefix` keeps its fingerprint and moves from warning to error.
+- **A Stripe or Supabase value with fewer than 12 characters after its prefix**, or one character repeated (`sk_live_x`, `sk_test_xxxx`), is no longer counted as a key. Every documented key is longer. Findings on such values go away; a name-based finding on the same line still applies.
+- Existing Stripe and Supabase findings keep their fingerprints. Messages that named the issuer now come from one list, and read as before for these two.
+
+### Added
+
+- **More issuers' keys** (SEC-03), each from its issuer's documentation (`reference/SOURCES.md`, S69 to S78): Stripe webhook signing secrets (`whsec_`), Anthropic and OpenAI API keys, GitHub tokens, AWS access key IDs, Slack tokens, SendGrid keys, private keys in PEM, and database URLs with a password in them. Every check that reads key values uses the list: `secret-in-repo`, `secret-in-bundle`, `secret-in-url`, `secret-fallback`, `secret-public-prefix` and the new `secret-in-history`. Not keys: AWS's documented example ID, a PEM block with its body elided, an encrypted private key, a database URL on this machine, on a one-label container host, on a host reserved for examples, or with a placeholder password. A Google API key (`AIza…`) is not classified at all: a Firebase web key and a Gemini key have the same shape, so only its variable's name can say which.
+- **`secret-in-history`** (SEC-04, error): a key that was committed and is no longer in the files, named by path and the oldest commit that has it. History is read from the object files in `.git` (loose objects, packs, both kinds of delta); git is never run. A key still in the files is left to `secret-in-repo`, and a test key under a test path is not reported. A run that passes 20,000 commits or 256 MB of file content is partial, naming the bound.
+- **`secret-in-url` reads fragments** (SEC-07): `#access_token=…` is reported, with its own reason (history and every script on the page, not the server's logs). Parameters joined with `+` (`'/x?api_key=' + key`) are read too.
+- **`pii-in-url`** (SEC-09, warning): an email address or phone number in a query string or fragment, in the same shapes `secret-in-url` reads. A one-time link sent by email (reset, verify, invite, confirm, magic link, unsubscribe) may name the account; a fixed address in code is the app's own.
+- **`dockerfile-copies-env`** (SEC-10, error): a `COPY` or `ADD` that puts an environment file into an image, by name or through `COPY . .` while `.dockerignore` does not exclude it.
+- **`secret-build-arg`** (SEC-10, warning): an `ARG` whose name says it holds a secret.
+- **Rules SEC-09 and SEC-10**, and 17 sources (S69 to S85). SEC-03, SEC-04 and SEC-07 name the new issuers, history and fragments.
+- **Fixtures**: three new pairs (`pii-in-url`, `dockerfile`, `secret-in-history`) and new rows in `secret-in-repo` (k12e, k12f) and `secret-in-url` (k43e). The history twin is written into `.git` by the test, with no git needed. Keys of the other issuers are tested in `scripts/unit-test.js`, and the history reader is checked there against repositories git itself wrote: loose, packed with offset deltas, and packed with reference deltas.
+
+### Exit codes on existing projects
+
+- **0 to 1**: a project with a newly recognised key in its files, a key left in its history, a secret in a URL fragment or a `+`-joined query string, an email address or phone number in a URL, a Dockerfile that copies an environment file, or a build argument named for a secret.
+- **0 to 3**: a project whose history passes 20,000 commits or 256 MB of file content, or whose `.git` holds an object that can't be read, with no other findings. `secret-in-history` alone is partial; every other check runs.
+- **1 to 0**: a project whose only findings were on Stripe or Supabase values under 12 characters after the prefix.
+- Nothing else moves.
+
+### Contract changes
+
+- The check ids `secret-in-history`, `pii-in-url`, `dockerfile-copies-env` and `secret-build-arg` are added to the list a finding's `check` comes from.
+- The kerckhoffs extension gains `commit`, the full id of the oldest commit holding a key that `secret-in-history` reports.
+- The Network section says a scan reads files only and starts no process: history comes from the object files in `.git`, and git itself is never run.
+
 ## 0.4.3 (2026-12-09)
 
 A `kerckhoffs.brief.json` that is a directory gets its own reason. Nothing else changes.

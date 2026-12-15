@@ -4,9 +4,9 @@ Numbers written with a hidden mark in this page's source are recomputed from the
 
 ## What it checks
 
-Version 0.4.3 reports <!--n:checks-->51<!--/n--> check ids: <!--n:checks-static-->50<!--/n--> from reading files, in <!--n:check-modules-->31<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
+Version 0.5.0 reports <!--n:checks-->55<!--/n--> check ids: <!--n:checks-static-->54<!--/n--> from reading files, in <!--n:check-modules-->34<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
 
-- Secrets: `secret-in-repo`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `service-key-in-request`, `secret-fallback`, `secret-in-url`, `live-key-in-tests`, and `served-dotfiles` with `--live` only.
+- Secrets: `secret-in-repo`, `secret-in-history`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `service-key-in-request`, `secret-fallback`, `secret-in-url`, `pii-in-url`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`, and `served-dotfiles` with `--live` only.
 - Database rules: `rls-disabled`, `rls-permissive`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, and `brief-missing`.
 - Authorisation on routes: `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`.
 - Trusting values from the client: `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`.
@@ -15,7 +15,7 @@ Version 0.4.3 reports <!--n:checks-->51<!--/n--> check ids: <!--n:checks-static-
 - Limits and errors: `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`, `error-detail`, `debug-mode`, `secret-in-log`.
 - Dependencies: `missing-package`, `lockfile-missing`, `sri-missing`, `known-vuln-dependency`.
 
-Each finding cites rules from `reference/`, a set of <!--n:rules-->52<!--/n--> rules with <!--n:sources-->68<!--/n--> sources behind them, written so a person can use it without the tool.
+Each finding cites rules from `reference/`, a set of <!--n:rules-->54<!--/n--> rules with <!--n:sources-->85<!--/n--> sources behind them, written so a person can use it without the tool.
 
 ## On the fixtures
 
@@ -23,9 +23,9 @@ Each fixture is a planted twin and a clean twin of the same small app, written f
 
 | | Pairs | Planted defects | Decoys that must stay silent |
 |---|---|---|---|
-| Read as files | <!--n:fixture-pairs-static-->32<!--/n--> | <!--n:planted-static-->180<!--/n--> | <!--n:decoys-static-->242<!--/n--> |
+| Read as files | <!--n:fixture-pairs-static-->35<!--/n--> | <!--n:planted-static-->190<!--/n--> | <!--n:decoys-static-->259<!--/n--> |
 | Run on loopback | 1 | <!--n:planted-live-->21<!--/n--> | <!--n:decoys-live-->5<!--/n--> |
-| All | <!--n:fixture-pairs-->33<!--/n--> | <!--n:planted-->201<!--/n--> | <!--n:decoys-->247<!--/n--> |
+| All | <!--n:fixture-pairs-->36<!--/n--> | <!--n:planted-->211<!--/n--> | <!--n:decoys-->264<!--/n--> |
 
 Every planted defect is caught, no decoy is reported and the clean twins give no findings: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
 

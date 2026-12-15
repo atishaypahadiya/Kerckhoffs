@@ -24,7 +24,7 @@ import { scan, exitCode } from '../bin/kerckhoffs.js';
 import { write, check } from '../core/report.js';
 import { validate } from '../core/schema.js';
 import { score, format, passed } from '../core/fixture-score.js';
-import { diff, CHECKS, materialize, realNames, LIVE_KEY_PLACEHOLDER } from '../fixtures/make.js';
+import { diff, CHECKS, materialize, realNames, gitHistory, LIVE_KEY_PLACEHOLDER } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'fixtures');
@@ -39,6 +39,7 @@ export function copyTwin(name, twin, to = join(OUT, name, 'work', twin)) {
   cpSync(join(ROOT, 'fixtures', name, twin), to, { recursive: true });
   realNames(to);
   materialize(to);
+  gitHistory(to);
   return holdsLiveKey(join(ROOT, 'fixtures', name, twin));
 }
 

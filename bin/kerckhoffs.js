@@ -53,6 +53,9 @@ import * as denyByDefault from '../checks/deny-by-default.js';
 import * as secretInRepo from '../checks/secret-in-repo.js';
 import * as secretFallback from '../checks/secret-fallback.js';
 import * as secretInUrl from '../checks/secret-in-url.js';
+import * as piiInUrl from '../checks/pii-in-url.js';
+import * as dockerfile from '../checks/dockerfile.js';
+import * as secretInHistory from '../checks/secret-in-history.js';
 import * as massAssignment from '../checks/mass-assignment.js';
 import * as clientDerivedValue from '../checks/client-derived-value.js';
 import * as inputBounds from '../checks/input-bounds.js';
@@ -73,7 +76,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretFallback, secretInUrl, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
@@ -190,7 +193,7 @@ export const failing = (r) => r.findings.filter((f) => f.severity !== 'info');
 export const exitCode = (r) => (r.status === 'refused' ? 2 : failing(r).length ? 1 : r.status === 'partial' ? 3 : 0);
 
 // The commit of this checkout, from git, and whether tracked files differ
-// from it: 'kerckhoffs 0.4.3 <sha>', with ' (uncommitted changes)' after it
+// from it: 'kerckhoffs 0.5.0 <sha>', with ' (uncommitted changes)' after it
 // when they do, or 'commit unknown' outside a git checkout. Only --version
 // runs git; a scan never starts a process.
 // A copy that is not its own checkout (the Agent Skill, installed into
