@@ -12,9 +12,10 @@
 // a public key, a test key under a test, fixture, example or docs path, and
 // files the scan excludes.
 //
-// Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all. Past a
-// bound, the rest of the history is not read, and the run is partial,
-// naming the bound. A shallow clone's history ends where the clone does,
+// Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all, and
+// 64 MB a commit or tree. A file over its bound is noted and skipped
+// without being inflated; past any other bound, what it leads to is not
+// read, and the run is partial, naming the bound. A shallow clone's history ends where the clone does,
 // and the run notes it.
 
 import { readFileSync, statSync } from 'node:fs';
@@ -52,16 +53,18 @@ export function run(root) {
     const queue = [];
     for (let id of repo.refs()) {
       let o = repo.read(id);
-      while (o?.type === 'tag') { id = tagTarget(o.data); o = id ? repo.read(id) : null; }
-      if (o?.type === 'commit' && !commits.has(id)) { commits.set(id, parseCommit(o.data)); queue.push(id); }
+      while (o?.type === 'tag' && o.data) { id = tagTarget(o.data); o = id ? repo.read(id) : null; }
+      if (o?.type === 'commit' && o.data && !commits.has(id)) { commits.set(id, parseCommit(o.data)); queue.push(id); }
     }
     let shallow = false;
+    let oversized = 0;
     while (queue.length) {
       if (commits.size > MAX_COMMITS) { gaps.push(`${CHECK}: the history has more than ${MAX_COMMITS} commits; the oldest were not read`); break; }
       for (const p of commits.get(queue.pop()).parents) {
         if (commits.has(p)) continue;
         const o = repo.read(p);
         if (!o) { shallow = true; continue; }
+        if (!o.data) { oversized++; continue; }
         commits.set(p, parseCommit(o.data));
         queue.push(p);
       }
@@ -92,14 +95,15 @@ export function run(root) {
         seenTrees.add(tree);
         const o = repo.read(tree);
         if (!o) continue;
+        if (!o.data) { oversized++; continue; }
         for (const e of parseTree(o.data)) {
           const path = `${prefix}${e.name}`;
           if (e.mode === '40000') { if (!excluded(join(root, path))) stack.push([e.id, `${path}/`]); continue; }
           if (!/^100(?:644|755)$/.test(e.mode) || seenBlobs.has(e.id) || !wanted(path) || excluded(join(root, path))) continue;
           seenBlobs.add(e.id);
-          const blob = repo.read(e.id);
+          const blob = repo.read(e.id, MAX_FILE);
           if (!blob) continue;
-          if (blob.data.length > MAX_FILE) { large++; continue; }
+          if (!blob.data) { large++; continue; }
           total += blob.data.length;
           if (total > MAX_TOTAL) { gaps.push(`${CHECK}: more than ${MAX_TOTAL / 1024 / 1024} MB of files in history; the rest were not read`); stopped = true; break; }
           files++;
@@ -136,6 +140,7 @@ export function run(root) {
         }
       }
     }
+    if (oversized) gaps.push(`${CHECK}: ${oversized} commit${oversized === 1 ? '' : 's'} or tree${oversized === 1 ? '' : 's'} over 64 MB, not read, nor what is below them`);
     if (large) notes.push(`${large} file version${large === 1 ? '' : 's'} over 1 MB in history, not read`);
     return { findings, run: { commits: commits.size, files, notes }, incomplete: gaps };
   } finally {

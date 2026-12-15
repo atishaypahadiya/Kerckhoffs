@@ -38,6 +38,7 @@ import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
 import { wildcardReach } from '../checks/csrf.js';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { scanLive } from '../bin/kerckhoffs.js';
 import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
 import { unreadFrameworks } from '../lib/route-frameworks.js';
@@ -1016,6 +1017,26 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   git('-c', 'repack.useDeltaBaseOffset=false', 'repack', '-adfq');
   verify('packed, reference deltas');
   ok('git objects: a delta that copies past its base is refused', (() => { try { applyDelta(Buffer.from('abc'), Buffer.from([3, 10, 0x90, 10])); return false; } catch { return true; } })());
+  {
+    // A blob that declares 20 MB is not inflated when the caller allows 1 MB;
+    // one whose content runs past the size it declares is refused.
+    const bomb = join(UNIT, 'git-bomb');
+    rmSync(bomb, { recursive: true, force: true });
+    const put = (body, declared = body.length) => {
+      const data = Buffer.concat([Buffer.from(`blob ${declared}\0`), body]);
+      const id = createHash('sha1').update(data).digest('hex');
+      mkdirSync(join(bomb, '.git', 'objects', id.slice(0, 2)), { recursive: true });
+      writeFileSync(join(bomb, '.git', 'objects', id.slice(0, 2), id.slice(2)), deflateSync(data));
+      return id;
+    };
+    const big = put(Buffer.alloc(20 * 1024 * 1024));
+    const lying = put(Buffer.alloc(5 * 1024 * 1024), 10);
+    const r = openGit(bomb);
+    const o = r.read(big, 1024 * 1024);
+    ok('git objects: a blob over the limit is not inflated, and says its size', o?.type === 'blob' && o.data === null && o.size === 20 * 1024 * 1024);
+    ok('git objects: an object larger than its header says is refused', (() => { try { r.read(lying); return false; } catch (e) { return /larger than its header/.test(e.message); } })());
+    r.close();
+  }
   ok('git objects: no .git gives a reason, not an error', openGit(join(UNIT, 'no-such-repo')).reason === 'no .git at the scan root');
 }
 

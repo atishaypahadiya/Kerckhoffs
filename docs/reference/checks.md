@@ -560,9 +560,10 @@ path. Not reported: a key that is still in the files (secret-in-repo's),
 a public key, a test key under a test, fixture, example or docs path, and
 files the scan excludes.
 
-Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all. Past a
-bound, the rest of the history is not read, and the run is partial,
-naming the bound. A shallow clone's history ends where the clone does,
+Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all, and
+64 MB a commit or tree. A file over its bound is noted and skipped
+without being inflated; past any other bound, what it leads to is not
+read, and the run is partial, naming the bound. A shallow clone's history ends where the clone does,
 and the run notes it.
 ```
 

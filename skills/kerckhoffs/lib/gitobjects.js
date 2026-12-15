@@ -9,22 +9,35 @@
 // index of version 1), or a reader:
 //   refs()        the commit ids the branches, tags and remote branches
 //                 name (packed-refs included), and HEAD;
-//   read(id)      { type, data } for an object, or null when it is not
+//   read(id, max) { type, data } for an object, or null when it is not
 //                 here (a shallow clone's missing parents, an alternate's);
+//                 { type, data: null, size } when it is over max bytes
+//                 (default 64 MB);
 //   close()       releases the open pack files.
 // Packs are read by position, never whole, so a large pack costs memory in
-// proportion to the objects read. Objects in objects/info/alternates are not
+// proportion to the objects read. A scanned repository may be hostile, so no
+// object is inflated past the size its header declares, and one that
+// declares more than max is not inflated at all. Objects in objects/info/alternates are not
 // read; the reader says so in notes.
 
 import { readFileSync, readdirSync, openSync, readSync, closeSync, fstatSync, lstatSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { inflateSync } from 'node:zlib';
+import { inflateSync, constants } from 'node:zlib';
 
 const TYPES = { 1: 'commit', 2: 'tree', 3: 'blob', 4: 'tag' };
 const ID = /^[0-9a-f]{40}$/;
 // Delta bases kept decoded, so a chain is not decoded again for every
 // object that rests on it.
 const CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_OBJECT = 64 * 1024 * 1024;
+
+// zlib's output capped at the size declared: more is an error, not memory.
+function inflate(buf, size) {
+  let out;
+  try { out = inflateSync(buf, { maxOutputLength: Math.max(1, size) }); } catch (e) { if (e.code === 'ERR_BUFFER_TOO_LARGE') throw new Error('an object larger than its header says'); throw e; }
+  if (out.length !== size) throw new Error('an object that is not the size its header names');
+  return out;
+}
 
 function readAt(fd, position, length) {
   const buf = Buffer.alloc(length);
@@ -50,12 +63,15 @@ function readIndex(path) {
   return byId;
 }
 
-// Applies a git delta to its base.
-export function applyDelta(base, delta) {
+// Applies a git delta to its base; a result over max bytes is refused
+// before it is built.
+export function applyDelta(base, delta, max = MAX_OBJECT) {
   let p = 0;
   const size = () => { let v = 0; let s = 0; let c; do { c = delta[p++]; v += (c & 0x7f) * 2 ** s; s += 7; } while (c & 0x80); return v; };
   if (size() !== base.length) throw new Error('a delta whose base is not the size it names');
-  const out = Buffer.alloc(size());
+  const length = size();
+  if (length > max) return null;
+  const out = Buffer.alloc(length);
   let o = 0;
   while (p < delta.length) {
     const cmd = delta[p++];
@@ -92,8 +108,8 @@ class Pack {
     this.end = new Map(starts.map((s, i) => [s, i + 1 < starts.length ? starts[i + 1] : this.size - 20]));
   }
 
-  // { type, data } at an offset; base(id) reads a REF_DELTA's base.
-  at(offset, base, cache) {
+  // { type, data } at an offset; base(id, max) reads a REF_DELTA's base.
+  at(offset, base, cache, max) {
     const hit = cache.get(this, offset);
     if (hit) return hit;
     const end = this.end.get(offset);
@@ -110,16 +126,19 @@ class Pack {
       c = head[p++];
       let rel = c & 0x7f;
       while (c & 0x80) { c = head[p++]; rel = (rel + 1) * 128 + (c & 0x7f); }
-      baseObject = this.at(offset - rel, base, cache);
+      baseObject = this.at(offset - rel, base, cache, max);
     } else if (type === 7) {
-      baseObject = base(head.toString('hex', p, p + 20));
+      baseObject = base(head.toString('hex', p, p + 20), max);
       p += 20;
       if (!baseObject) return null;
     }
-    const data = inflateSync(readAt(this.fd, offset + p, end - offset - p));
-    if (data.length !== size) throw new Error('an object that is not the size its header names');
-    const out = baseObject ? { type: baseObject.type, data: applyDelta(baseObject.data, data) } : { type: TYPES[type], data };
+    if (baseObject && !baseObject.data) return { type: baseObject.type, data: null, size: baseObject.size };
+    if (size > max) return { type: baseObject?.type ?? TYPES[type], data: null, size };
+    const data = inflate(readAt(this.fd, offset + p, end - offset - p), size);
+    const built = baseObject ? applyDelta(baseObject.data, data, max) : data;
+    const out = built ? { type: baseObject ? baseObject.type : TYPES[type], data: built } : { type: baseObject.type, data: null, size: max + 1 };
     if (!out.type) throw new Error(`an object of unknown type ${type}`);
+    if (!out.data) return out;
     cache.put(this, offset, out);
     return out;
   }
@@ -159,18 +178,24 @@ export function open(root) {
     try { packs.push(new Pack(join(dir, 'objects', 'pack', n.replace(/\.idx$/, '.pack')), index)); } catch (e) { notes.push(`objects/pack/${n}: ${e.message}`); }
   }
   const cache = makeCache();
-  const read = (id) => {
+  const read = (id, max = MAX_OBJECT) => {
     if (!ID.test(id)) return null;
     for (const pack of packs) {
       const off = pack.index.get(id);
-      if (off !== undefined) return pack.at(off, read, cache);
+      if (off !== undefined) return pack.at(off, read, cache, max);
     }
-    let raw;
-    try { raw = inflateSync(readFileSync(join(dir, 'objects', id.slice(0, 2), id.slice(2)))); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
-    const nul = raw.indexOf(0);
-    const [type, size] = raw.toString('latin1', 0, nul).split(' ');
-    if (Number(size) !== raw.length - nul - 1) throw new Error(`object ${id.slice(0, 12)}: not the size its header names`);
-    return { type, data: raw.subarray(nul + 1) };
+    let file;
+    try { file = readFileSync(join(dir, 'objects', id.slice(0, 2), id.slice(2))); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    // The header first, inflated from the first 1 KB of the file, which
+    // cannot grow past about 1 MB; then the whole object, only if the size
+    // the header declares is within max.
+    const head = inflateSync(file.subarray(0, 1024), { finishFlush: constants.Z_SYNC_FLUSH });
+    const nul = head.indexOf(0);
+    const [type, declared] = head.toString('latin1', 0, nul < 0 ? head.length : nul).split(' ');
+    const size = Number(declared);
+    if (nul < 0 || !Number.isSafeInteger(size)) throw new Error(`object ${id.slice(0, 12)}: a header that cannot be read`);
+    if (size > max) return { type, data: null, size };
+    return { type, data: inflate(file, nul + 1 + size).subarray(nul + 1) };
   };
   const refs = () => {
     const ids = new Set();
