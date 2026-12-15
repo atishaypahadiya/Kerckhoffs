@@ -63,6 +63,14 @@ function readIndex(path) {
   return byId;
 }
 
+// The size of what a delta builds: the second number in its header.
+function resultSize(delta) {
+  let p = 0;
+  const size = () => { let v = 0; let s = 0; let c; do { c = delta[p++]; v += (c & 0x7f) * 2 ** s; s += 7; } while (c & 0x80 && p < delta.length); return v; };
+  size();
+  return size();
+}
+
 // Applies a git delta to its base; a result over max bytes is refused
 // before it is built.
 export function applyDelta(base, delta, max = MAX_OBJECT) {
@@ -109,9 +117,11 @@ class Pack {
   }
 
   // { type, data } at an offset; base(id, max) reads a REF_DELTA's base.
+  // max bounds the object asked for; a delta's base, which may be larger
+  // than the object built from it, is read under MAX_OBJECT.
   at(offset, base, cache, max) {
     const hit = cache.get(this, offset);
-    if (hit) return hit;
+    if (hit) return hit.data.length > max ? { type: hit.type, data: null, size: hit.data.length } : hit;
     const end = this.end.get(offset);
     if (end === undefined) throw new Error('an offset that starts no object');
     const head = readAt(this.fd, offset, Math.min(32, end - offset));
@@ -126,19 +136,23 @@ class Pack {
       c = head[p++];
       let rel = c & 0x7f;
       while (c & 0x80) { c = head[p++]; rel = (rel + 1) * 128 + (c & 0x7f); }
-      baseObject = this.at(offset - rel, base, cache, max);
+      baseObject = this.at(offset - rel, base, cache, MAX_OBJECT);
     } else if (type === 7) {
-      baseObject = base(head.toString('hex', p, p + 20), max);
+      baseObject = base(head.toString('hex', p, p + 20), MAX_OBJECT);
       p += 20;
       if (!baseObject) return null;
     }
-    if (baseObject && !baseObject.data) return { type: baseObject.type, data: null, size: baseObject.size };
-    if (size > max) return { type: baseObject?.type ?? TYPES[type], data: null, size };
+    // A base over MAX_OBJECT: what is built on it is not read, and its size
+    // is not known.
+    if (baseObject && !baseObject.data) return { type: baseObject.type, data: null, size: null };
+    if (!baseObject && !TYPES[type]) throw new Error(`an object of unknown type ${type}`);
+    if (size > (baseObject ? MAX_OBJECT : max)) return { type: baseObject?.type ?? TYPES[type], data: null, size: baseObject ? null : size };
     const data = inflate(readAt(this.fd, offset + p, end - offset - p), size);
-    const built = baseObject ? applyDelta(baseObject.data, data, max) : data;
-    const out = built ? { type: baseObject ? baseObject.type : TYPES[type], data: built } : { type: baseObject.type, data: null, size: max + 1 };
-    if (!out.type) throw new Error(`an object of unknown type ${type}`);
-    if (!out.data) return out;
+    if (baseObject) {
+      const result = resultSize(data);
+      if (result > max) return { type: baseObject.type, data: null, size: result };
+    }
+    const out = { type: baseObject ? baseObject.type : TYPES[type], data: baseObject ? applyDelta(baseObject.data, data, max) : data };
     cache.put(this, offset, out);
     return out;
   }

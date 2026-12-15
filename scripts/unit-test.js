@@ -1037,6 +1037,29 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('git objects: an object larger than its header says is refused', (() => { try { r.read(lying); return false; } catch (e) { return /larger than its header/.test(e.message); } })());
     r.close();
   }
+  {
+    // A small file stored as a delta of a large one: the base is over the
+    // file limit, the file is not, and it is read.
+    const repo2 = join(UNIT, 'git-delta-base');
+    rmSync(repo2, { recursive: true, force: true });
+    mkdirSync(repo2, { recursive: true });
+    const g = (...args) => execFileSync('git', ['-C', repo2, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+    g('init', '-q', '-b', 'main');
+    const line = (i) => `line ${i} ${'abcdefghij'.repeat(i % 9 + 1)}\n`;
+    writeFileSync(join(repo2, 'big.txt'), Array.from({ length: 18000 }, (_, i) => line(i)).join(''));
+    g('add', '-A'); g('commit', '-q', '-m', 'big');
+    writeFileSync(join(repo2, 'big.txt'), Array.from({ length: 15000 }, (_, i) => line(i)).join(''));
+    g('add', '-A'); g('commit', '-q', '-m', 'small');
+    g('-c', 'pack.depth=50', 'repack', '-adfq');
+    const small = g('rev-parse', 'main:big.txt').trim();
+    const pack = readdirSync(join(repo2, '.git', 'objects', 'pack')).find((f) => f.endsWith('.idx'));
+    const stored = g('verify-pack', '-v', join('.git', 'objects', 'pack', pack)).split('\n').find((l) => l.startsWith(small)) ?? '';
+    ok('git objects: git stored the small file as a delta of the 1.1 MB one (the case below needs it)', / 1 [0-9a-f]{40}$/.test(stored.trim()), stored);
+    const r = openGit(repo2);
+    const o = r.read(small, 1024 * 1024);
+    r.close();
+    ok('git objects: a file under the limit whose delta base is over it is read', o?.data?.length < 1024 * 1024 && createHash('sha1').update(`blob ${o.data.length}\0`).update(o.data).digest('hex') === small);
+  }
   ok('git objects: no .git gives a reason, not an error', openGit(join(UNIT, 'no-such-repo')).reason === 'no .git at the scan root');
 }
 

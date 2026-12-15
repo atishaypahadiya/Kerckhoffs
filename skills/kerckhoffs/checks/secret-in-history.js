@@ -13,10 +13,10 @@
 // files the scan excludes.
 //
 // Bounded: 20000 commits, 1 MB a file, 256 MB of file content in all, and
-// 64 MB a commit or tree. A file over its bound is noted and skipped
-// without being inflated; past any other bound, what it leads to is not
-// read, and the run is partial, naming the bound. A shallow clone's history ends where the clone does,
-// and the run notes it.
+// 64 MB any other object, a delta's base included. A file over 1 MB is
+// noted and skipped without being inflated; past any other bound, what it
+// leads to is not read, and the run is partial, naming the bound. A shallow
+// clone's history ends where the clone does, and the run notes it.
 
 import { readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -51,13 +51,14 @@ export function run(root) {
     // Commits, from every ref, then oldest first.
     const commits = new Map();
     const queue = [];
+    let shallow = false;
+    let oversized = 0;
     for (let id of repo.refs()) {
       let o = repo.read(id);
       while (o?.type === 'tag' && o.data) { id = tagTarget(o.data); o = id ? repo.read(id) : null; }
-      if (o?.type === 'commit' && o.data && !commits.has(id)) { commits.set(id, parseCommit(o.data)); queue.push(id); }
+      if (o && !o.data) { oversized++; continue; }
+      if (o?.type === 'commit' && !commits.has(id)) { commits.set(id, parseCommit(o.data)); queue.push(id); }
     }
-    let shallow = false;
-    let oversized = 0;
     while (queue.length) {
       if (commits.size > MAX_COMMITS) { gaps.push(`${CHECK}: the history has more than ${MAX_COMMITS} commits; the oldest were not read`); break; }
       for (const p of commits.get(queue.pop()).parents) {
@@ -103,7 +104,9 @@ export function run(root) {
           seenBlobs.add(e.id);
           const blob = repo.read(e.id, MAX_FILE);
           if (!blob) continue;
-          if (!blob.data) { large++; continue; }
+          // Over 1 MB by its own size: noted. Built on a base too large to
+          // read, so its size is not known: a gap, as it may be small.
+          if (!blob.data) { if (blob.size === null) oversized++; else large++; continue; }
           total += blob.data.length;
           if (total > MAX_TOTAL) { gaps.push(`${CHECK}: more than ${MAX_TOTAL / 1024 / 1024} MB of files in history; the rest were not read`); stopped = true; break; }
           files++;
@@ -140,7 +143,7 @@ export function run(root) {
         }
       }
     }
-    if (oversized) gaps.push(`${CHECK}: ${oversized} commit${oversized === 1 ? '' : 's'} or tree${oversized === 1 ? '' : 's'} over 64 MB, not read, nor what is below them`);
+    if (oversized) gaps.push(`${CHECK}: ${oversized} object${oversized === 1 ? '' : 's'} not read: a commit or tree over 64 MB, or a file stored as a change to an object over 64 MB; what is below them is not read either`);
     if (large) notes.push(`${large} file version${large === 1 ? '' : 's'} over 1 MB in history, not read`);
     return { findings, run: { commits: commits.size, files, notes }, incomplete: gaps };
   } finally {
