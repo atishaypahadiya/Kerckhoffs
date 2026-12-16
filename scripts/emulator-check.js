@@ -1,5 +1,5 @@
 // The k04 fixtures against Firebase's own rules engines: the Cloud Firestore,
-// Realtime Database and Cloud Storage emulators (fixtures/PLAN.md, k04).
+// Realtime Database and Cloud Storage emulators (fixtures/CATALOGUE.md, k04).
 // Every planted, decoy and expected row of firebase-open-rules and
 // firebase-rules-permissive carries a probe, one request
 // ({ service, path, method, as, seed?, data?, expect? } in defects.json).

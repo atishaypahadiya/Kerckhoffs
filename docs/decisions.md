@@ -1,6 +1,6 @@
 # Decisions
 
-These are the owner's decisions behind parts of Kerckhoffs that a check alone could not settle. Each one names what it decided and when. Code comments and fixtures/PLAN.md cite them as D1 to D7.
+These are the owner's decisions behind parts of Kerckhoffs that a check alone could not settle. Each one names what it decided and when. Code comments and fixtures/CATALOGUE.md cite them as D1 to D7.
 
 ## D1. Live mode
 
@@ -28,4 +28,4 @@ Decided on 19 November 2026. Left as a proposal and not built. The proposed chec
 
 ## D7. The live-shaped key for `live-key-in-tests`
 
-Decided on 19 November 2026, and revised the same day. The planted row for `live-key-in-tests` is a narrow exception to the rule that fixtures use documented test formats only. The tracked fixture holds a placeholder, and the test writes the live prefix with the fixture marker only into its copy under `dist/`, which it removes afterwards. No tracked file, commit message or committed report sample holds a live-shaped key. The exception is recorded under Secrets in fixtures/PLAN.md.
+Decided on 19 November 2026, and revised the same day. The planted row for `live-key-in-tests` is a narrow exception to the rule that fixtures use documented test formats only. The tracked fixture holds a placeholder, and the test writes the live prefix with the fixture marker only into its copy under `dist/`, which it removes afterwards. No tracked file, commit message or committed report sample holds a live-shaped key. The exception is recorded under Secrets in fixtures/CATALOGUE.md.

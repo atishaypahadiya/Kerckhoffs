@@ -1,7 +1,7 @@
 // Runs Kerckhoffs on each check's fixture pair and scores the reports, in the
 // manner of Itten's fixture-test: every planted defect must be caught, and
 // nothing else reported on either twin, decoys included. Each check
-// publishes its own recall and precision (fixtures/PLAN.md).
+// publishes its own recall and precision (fixtures/CATALOGUE.md).
 //
 //   1. fixtures/make.js --check: every pair and defects.json match the table.
 //   2. For each check, both twins are copied to dist/fixtures/<check>/work/,
@@ -49,7 +49,7 @@ export function copyTwin(name, twin, to = join(OUT, name, 'work', twin)) {
 export const holdsLiveKey = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true })
   .some((e) => e.isFile() && [LIVE_KEY_PLACEHOLDER, ...KEY_PLACEHOLDERS.map(([p]) => p)].some((p) => readFileSync(join(e.parentPath, e.name), 'utf8').includes(p)));
 
-// Tracked fixture files that hold anything JWT-shaped (PLAN.md, Secrets).
+// Tracked fixture files that hold anything JWT-shaped (CATALOGUE.md, Secrets).
 function jwtShaped(name) {
   const dir = join(ROOT, 'fixtures', name);
   return readdirSync(dir, { recursive: true, withFileTypes: true })

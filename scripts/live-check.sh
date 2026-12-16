@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The local-deployment halves (fixtures/PLAN.md; docs/decisions.md D1): starts
+# The local-deployment halves (fixtures/CATALOGUE.md; docs/decisions.md D1): starts
 # each twin of fixtures/live-shop on 127.0.0.1, on a port the system picks,
 # scans it with --live, and stops it. Then both again as the hostile twin
 # (scripts/hostile-target.js), compared with the plain run. The fixture servers bind 127.0.0.1

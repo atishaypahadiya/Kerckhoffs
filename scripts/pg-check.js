@@ -1,5 +1,5 @@
 // The row-level security fixtures against Postgres's own policy engine
-// (fixtures/PLAN.md, "Database for row-level security"). Every planted row
+// (fixtures/CATALOGUE.md, "Database for row-level security"). Every planted row
 // and decoy of rls-disabled and rls-permissive carries a probe, one
 // request ({ service: 'postgrest', path, method, as, seed?, data?, expect? }
 // in defects.json). For each twin, its migrations are applied as the

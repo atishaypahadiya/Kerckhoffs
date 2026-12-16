@@ -121,7 +121,7 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `roles` | array of `"anon"`, `"authenticated"` | no | The API roles that can do what the finding says. |
 | `commands` | array of `"select"`, `"insert"`, `"update"`, `"delete"` | no |  |
 | `policies` | array of `string` | no | Policy names: those that make it so, or, for rls-disabled, those left without effect. |
-| `fix` | `object` or `object` | no | The suggested fix (lib/fix.js). auto: complete, safe edits to the source of truth (source, config, migrations), never to build output; rebuild says the check reads build output, so the fix shows after the next build. guided: no edits, a note and every location the person must change, for fixes that need judgement (moving code to the server, rotating a key). Every fix is tested (fixtures/PLAN.md, ground rule 7). Never holds a secret's value. |
+| `fix` | `object` or `object` | no | The suggested fix (lib/fix.js). auto: complete, safe edits to the source of truth (source, config, migrations), never to build output; rebuild says the check reads build output, so the fix shows after the next build. guided: no edits, a note and every location the person must change, for fixes that need judgement (moving code to the server, rotating a key). Every fix is tested (fixtures/CATALOGUE.md, ground rule 7). Never holds a secret's value. |
 | `publicKey` | `object` | no | For public-key-open-table: the publishable key found in client output. Never its value. |
 | `publicKey.issuer` | `string` | yes |  |
 | `publicKey.kind` | `string` | yes |  |

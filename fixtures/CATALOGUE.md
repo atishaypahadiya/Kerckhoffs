@@ -1,4 +1,4 @@
-# Fixture plan
+# Fixture catalogue
 
 A test print for Kerckhoffs, in the way Itten's fixtures are: for each check, a small tree with that check's documented defects planted, a clean twin with them fixed, and a list of things that look like defects and must not be reported. The built checks are marked **Built** below: `make.js` writes each one's pair (`fixtures/<check>/`) from its tables, `node scripts/fixture-test.js` scores them, and `npm test` also runs the unit tests and the negative controls. The k04 rows are also checked against Firebase's own rules engines (`bash scripts/emulator-check.sh`, below). The rest of this file is the plan for the other checks.
 
@@ -26,7 +26,7 @@ A small shop: users sign in, list products, place orders, see their own orders, 
 
 ```
 fixtures/
-  PLAN.md                        this file
+  CATALOGUE.md                        this file
   make.js                        writes every pair and defects.json
   rls-disabled/                  k01, built
     defects.json
@@ -93,13 +93,6 @@ fixtures/
                                  expo, vue-cli, sveltekit, astro,
                                  vite-env-prefix, api (no framework)
     clean/                       the same tree, the planted lines fixed
-  <check>/                       planned, the same shape; the slices they need:
-    server.js                    node:http, no dependencies; routes, middleware, headers
-    public/                      index.html and source for the client
-    db/migrations/               SQL in Supabase's migration format: tables, RLS, policies
-    package-lock.fixture.json    lockfile, renamed in dist/ at test time
-    .env                         committed on purpose (k12)
-    test/                        holds the AWS example-key decoy
 ```
 
 **Why not a real Next.js and Supabase app first.** It would be more realistic, but it would pull in hundreds of packages whose advisories change weekly, so the "clean" twin would stop being clean on its own; it would need the Supabase stack for every test run; and each defect would be harder to isolate. A plain Node server with no dependencies and generated build output keep every finding traceable to one planted line. A realistic fixture follows later; see [Later: a realistic fixture](#later-a-realistic-fixture).

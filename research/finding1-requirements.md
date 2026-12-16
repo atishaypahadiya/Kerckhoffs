@@ -115,11 +115,11 @@ Its own schema, `schema/finding-kerckhoffs.schema.json`, written when the first 
 | `secret` | For secret findings: issuer, key kind, whether it is a test key, prefix and length. Never the value. |
 | `source` | When the finding is translated from another tool: the tool, its version and its own rule or advisory ID (`osv-scanner`, `GHSA-35jh-r3h4-6jhm`; `splinter`, `0013_rls_disabled_in_public`). |
 | `advisory` | For dependency findings: advisory ID, aliases, the affected version and the first fixed version. |
-| `fix` | The suggested fix, of one of two kinds. auto: edits to the source of truth (replace a span at a line and column, create a file such as a new migration, or remove one), never to build output, with `rebuild` when the check reads build output, and a note on what the edits leave to the owner. guided: no edits, every location the person must change (and the symbols whose every reference is listed), and a note. Never a secret's value: a positional edit or location names where, not what. Every check that gives one is tested by applying it to its planted rows ([../fixtures/PLAN.md](../fixtures/PLAN.md), ground rule 7). A candidate for the core in finding/2, since the supervisor loop's fix step reads it whatever the specialist. |
+| `fix` | The suggested fix, of one of two kinds. auto: edits to the source of truth (replace a span at a line and column, create a file such as a new migration, or remove one), never to build output, with `rebuild` when the check reads build output, and a note on what the edits leave to the owner. guided: no edits, every location the person must change (and the symbols whose every reference is listed), and a note. Never a secret's value: a positional edit or location names where, not what. Every check that gives one is tested by applying it to its planted rows ([../fixtures/CATALOGUE.md](../fixtures/CATALOGUE.md), ground rule 7). A candidate for the core in finding/2, since the supervisor loop's fix step reads it whatever the specialist. |
 
 ## An example
 
-The planted defect k06 in [../fixtures/PLAN.md](../fixtures/PLAN.md), found by the local replay, with items 1, 2 and 5 accepted:
+The planted defect k06 in [../fixtures/CATALOGUE.md](../fixtures/CATALOGUE.md), found by the local replay, with items 1, 2 and 5 accepted:
 
 ```json
 {

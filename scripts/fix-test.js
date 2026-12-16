@@ -1,4 +1,4 @@
-// Every suggested fix is tested (fixtures/PLAN.md, ground rule 7). A fix
+// Every suggested fix is tested (fixtures/CATALOGUE.md, ground rule 7). A fix
 // changes the source of truth (source, config, migrations), never build
 // output, and must not leave the app broken. For each built check's pair:
 //   - every planted finding carries a fix, unless its check is exempt below;
