@@ -15,6 +15,7 @@ The set is built on the OWASP Application Security Verification Standard 5.0.0 [
 | [05-browser.md](05-browser.md) | HDR | Content Security Policy, security headers, CORS, cookies, cross-site request forgery |
 | [06-limits-and-errors.md](06-limits-and-errors.md) | LIM, ERR | Rate limits and anti-automation; error responses and logs |
 | [07-dependencies.md](07-dependencies.md) | DEP | Known-vulnerable, missing and untrusted packages |
+| [08-authentication.md](08-authentication.md) | ATH | Sign-in settings and flows: redirects, token lifetimes, confirmations |
 
 Prefixes do not overlap Itten's, so findings from both can share one gate.
 

@@ -4,18 +4,19 @@ Numbers written with a hidden mark in this page's source are recomputed from the
 
 ## What it checks
 
-Version 0.5.0 reports <!--n:checks-->56<!--/n--> check ids: <!--n:checks-static-->55<!--/n--> from reading files, in <!--n:check-modules-->35<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
+Version 0.6.0 reports <!--n:checks-->64<!--/n--> check ids: <!--n:checks-static-->63<!--/n--> from reading files, in <!--n:check-modules-->39<!--/n--> modules, and <!--n:checks-live-only-->1<!--/n--> that exists only with `--live`. Each one, with its rules and limits, is in [the checks reference](../reference/checks.md).
 
 - Secrets: `secret-in-repo`, `secret-in-history`, `secret-in-bundle`, `source-map-sources`, `secret-public-prefix`, `google-api-key`, `service-key-in-request`, `secret-fallback`, `secret-in-url`, `pii-in-url`, `dockerfile-copies-env`, `secret-build-arg`, `live-key-in-tests`, and `served-dotfiles` with `--live` only.
-- Database rules: `rls-disabled`, `rls-permissive`, `public-key-open-table`, `firebase-open-rules`, `firebase-rules-permissive`, and `brief-missing`.
+- Database rules: `rls-disabled`, `rls-permissive`, `public-key-open-table`, `view-bypasses-rls`, `relation-unprotectable`, `function-definer-exposed`, `function-search-path`, `privilege-column-writable`, `firebase-open-rules`, `firebase-rules-permissive`, and `brief-missing`.
+- Sign-in settings: `auth-config`, `auth-implicit-flow`.
 - Authorisation on routes: `object-ownership`, `unauthenticated-write`, `client-only-auth`, `jwt-unverified`, `deny-by-default`.
 - Trusting values from the client: `mass-assignment`, `client-derived-value`, `input-bounds`, `flow-order`.
-- Injection and server-side requests: `sql-concat`, `shell-exec`, `html-sink`, `unsafe-url-scheme`, `dynamic-eval`, `ssrf`.
+- Injection and server-side requests: `sql-concat`, `postgrest-filter`, `shell-exec`, `html-sink`, `unsafe-url-scheme`, `dynamic-eval`, `ssrf`.
 - The browser: `csrf`, `cors-origin`, `cookie-flags`, `csp-missing`, `csp-unsafe`, `frame-ancestors`, `hsts`, `nosniff`, `referrer-policy`, `stack-headers`.
 - Limits and errors: `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`, `error-detail`, `debug-mode`, `secret-in-log`.
 - Dependencies: `missing-package`, `lockfile-missing`, `sri-missing`, `known-vuln-dependency`.
 
-Each finding cites rules from `reference/`, a set of <!--n:rules-->54<!--/n--> rules with <!--n:sources-->107<!--/n--> sources behind them, written so a person can use it without the tool.
+Each finding cites rules from `reference/`, a set of <!--n:rules-->57<!--/n--> rules with <!--n:sources-->120<!--/n--> sources behind them, written so a person can use it without the tool.
 
 ## On the fixtures
 
@@ -23,9 +24,9 @@ Each fixture is a planted twin and a clean twin of the same small app, written f
 
 | | Pairs | Planted defects | Decoys that must stay silent |
 |---|---|---|---|
-| Read as files | <!--n:fixture-pairs-static-->43<!--/n--> | <!--n:planted-static-->215<!--/n--> | <!--n:decoys-static-->287<!--/n--> |
+| Read as files | <!--n:fixture-pairs-static-->48<!--/n--> | <!--n:planted-static-->237<!--/n--> | <!--n:decoys-static-->309<!--/n--> |
 | Run on loopback | 1 | <!--n:planted-live-->21<!--/n--> | <!--n:decoys-live-->5<!--/n--> |
-| All | <!--n:fixture-pairs-->44<!--/n--> | <!--n:planted-->236<!--/n--> | <!--n:decoys-->292<!--/n--> |
+| All | <!--n:fixture-pairs-->49<!--/n--> | <!--n:planted-->258<!--/n--> | <!--n:decoys-->314<!--/n--> |
 
 Every planted defect is caught, no decoy is reported and the clean twins give no findings: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
 

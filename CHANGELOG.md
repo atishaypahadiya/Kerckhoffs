@@ -2,6 +2,43 @@
 
 Each section is the release's notes, as published.
 
+## 0.6.0 (2026-12-16)
+
+The Supabase surface past tables: views, database functions and the columns that grant power, filter strings built from requests, and the Auth settings in `config.toml`.
+
+### Baseline-affecting
+
+- None for existing findings: every fingerprint stays as it was. Eight new check ids bring findings of their own.
+
+### Added
+
+- **`view-bypasses-rls`** (AUZ-05, error): a view in an exposed schema that the API roles can read, without `security_invoker`, over a table with row-level security on, a table they cannot reach, or `auth.users` (S113, S32, S33). **`relation-unprotectable`** (AUZ-05, warning): a materialized view or foreign table the API roles can read.
+- **`function-definer-exposed`** (AUZ-11, new rule): a `security definer` function in an exposed schema that `anon` or `authenticated` may execute, whose body reads or writes a table and never asks who is calling; an error when anyone can call it, else a warning. An inverted check (raising when `auth.uid()` is not null) is an error. Execute is followed through grants, revokes and default privileges, with Postgres's grant to `PUBLIC` and Supabase's to `anon` and `authenticated` (S111, S116, S117). **`function-search-path`** (AUZ-11, warning): a `security definer` function with no `set search_path`.
+- **`privilege-column-writable`** (INP-03, AUZ-06, error): a column that grants power, which a role may write (table-wide or by column) on rows a permissive update or insert policy lets it write, when the policy's check does not name the column (S118, S114). A before trigger on that command makes it info, since Kerckhoffs does not read trigger bodies (S115). The columns come from the brief's new `supabase.protectedColumns`, or a default list: `role`, `is_admin`, `admin`, `plan`, `tier`, `credits`, `balance`, `verified`, `subscription_status`, `stripe_customer_id`.
+- **`postgrest-filter`** (INJ-01, error): in code that uses Supabase, `.or()` given a filter string built from values in the code, `.filter()` and `.not()` given an operator or value built so, and `.match()` given the request's whole body, query or params (S119, S120).
+- **`auth-config`** (ATH-01, new rule family ATH, `reference/08-authentication.md`): `supabase/config.toml`'s Auth settings, each finding saying it read `config.toml`. Warnings: a wildcard in the host of the site URL or a redirect URL, an `http://` one outside localhost, refresh-token rotation off, an email change confirmed by the new address only. Info: confirmations off with email sign-ups on, a password change without reauthentication, and `jwt_expiry` or `otp_expiry` over an hour (S59, S108). Not read: password length and leaked-password protection, which the config reference does not list, and MFA, which no key enforces.
+- **`auth-implicit-flow`** (ATH-02, warning): a Supabase client created with `flowType: 'implicit'` written out, outside tests (S109, S110).
+- The migrations reader follows views, materialized views and foreign tables (with `security_invoker` and the relations a view reads), functions (`security definer`, `set search_path`, the body, `execute` grants and default privileges), triggers, and grants by column.
+- **Fixtures**: `auth-config` (k62), `postgrest-filter` (k63), `views` (k64), `functions` (k65) and `privilege-columns` (k66), 22 planted, 22 decoys and 1 expected info.
+- Sources S108–S120; S32, S33 and S59 extended.
+
+### Fixed
+
+- `grant execute on function` made the scan partial ("privilege cannot be read"); it is now read.
+- A column grant (`grant update (name) on t`) counted as a grant on the whole table, and a column revoke (`revoke update (role) on t`) as a revoke of the whole table's privilege. Each is now kept by column, apart from the table's (S114), for every check that asks whether a role can reach a table.
+
+### Exit codes on existing projects
+
+- **0 to 1**: a Supabase project with any of the new errors or warnings above, or client code with a built PostgREST filter or the implicit flow written out.
+- **3 to 0 or 1**: a project whose only unread statement was `grant execute on function`.
+- **0 to 1, or 1 to 0**: rarely, a table whose reachability changes now that column grants and revokes are read by column.
+
+### Contract changes
+
+- New check ids: `view-bypasses-rls`, `relation-unprotectable`, `function-definer-exposed`, `function-search-path`, `privilege-column-writable`, `postgrest-filter`, `auth-config`, `auth-implicit-flow`.
+- The brief gains an optional `supabase.protectedColumns`, without a version change.
+- The `kerckhoffs` extension gains `setting`, `function` and `columns`.
+
 ## 0.5.4 (2026-12-16)
 
 A secret in a file that only this machine's git keeps out, through `.git/info/exclude` or `core.excludesFile`, is an info note: the file is not in `.gitignore`, so a fresh clone could commit it.

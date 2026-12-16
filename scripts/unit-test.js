@@ -123,9 +123,13 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('render: spacing is normalised', render(lex('( select  auth.uid( ) ) =  user_id')) === '(select auth.uid())=user_id');
   let threw = false; try { lex("select 'x"); } catch { threw = true; }
   ok('lex: an unclosed string is an error', threw);
+  const plain = ({ auth, ...rest }) => JSON.stringify(rest);
   const c = readConfig('[api]\nenabled = true # on\nschemas = [\n  "public", # main\n  "api"\n]\n[auth]\nenable_signup = false\n');
-  ok('config.toml: a multi-line array with comments, and a boolean', JSON.stringify(c) === '{"schemas":["public","api"],"signup":false}', JSON.stringify(c));
-  const cfg = (s) => { try { return JSON.stringify(readConfig(s)); } catch { return 'throws'; } };
+  ok('config.toml: a multi-line array with comments, and a boolean', plain(c) === '{"schemas":["public","api"],"signup":false}', plain(c));
+  const cfg = (s) => { try { return plain(readConfig(s)); } catch { return 'throws'; } };
+  const a = readConfig('[auth]\nsite_url = "https://shop.example.test"\nadditional_redirect_urls = [\n  "https://a.example.test",\n]\njwt_expiry = 7200\n[auth.email]\nenable_confirmations = false\n');
+  const av = (k) => JSON.stringify(a.auth.get(k));
+  ok('config.toml: auth settings kept as written, each with the line its key is on', av('auth.site_url') === '{"value":{"s":"https://shop.example.test"},"line":2}' && av('auth.additional_redirect_urls') === '{"value":[{"s":"https://a.example.test"}],"line":3}' && av('auth.jwt_expiry') === '{"value":"7200","line":6}' && av('auth.email.enable_confirmations') === '{"value":"false","line":8}', [...a.auth].map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(' '));
   ok('config.toml: a dotted key at the top level', cfg('api.schemas = ["x"]') === '{"schemas":["x"],"signup":true}');
   ok('config.toml: quoted table and key names', cfg('["api"]\n"schemas" = ["y"]') === '{"schemas":["y"],"signup":true}');
   ok('config.toml: auth.email.enable_signup is another key', cfg('[auth]\nenable_signup = false\n[auth.email]\nenable_signup = true') === '{"schemas":["public","storage","graphql_public"],"signup":false}');
@@ -138,7 +142,7 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('config.toml: a value never closed throws', cfg('[api]\nnote = """\nschemas = ["v"]') === 'throws');
   ok('config.toml: # after a line-ending backslash in a multi-line string is text, not a comment', cfg('[api]\nnote = """\\\n#"""\nschemas = ["w"]') === '{"schemas":["w"],"signup":true}');
   ok('config.toml: a key of ours defined twice throws', cfg('[api]\nschemas = ["a"]\nschemas = ["b"]') === 'throws');
-  ok('config.toml: defaults when the keys are absent', JSON.stringify(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
+  ok('config.toml: defaults when the keys are absent', plain(readConfig('[db]\nport = 54322\n')) === '{"schemas":["public","storage","graphql_public"],"signup":true}');
 }
 {
   const { read, reachable } = await import('../lib/migrations.js');
@@ -454,6 +458,46 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const t = tokenize(src);
   const b = bodyIn(t, 0, t.length - 1, 'req');
   ok('body: fields (with renames, and const x = req.body.f or Number(req.body.f), not f(req.body.x)), a rest binding, wholes, direct reads and await req.json() are read; a schema\'s result is not the body', [...b.fields.keys()].join() === 'total,list,n,c' && b.fields.get('list').field === 'items' && b.fields.get('c').field === 'cents' && [...b.wholes.keys()].join() === 'rest,all,j' && b.wholes.get('rest').rest && b.direct.map((d) => d.field).join() === 'quantity,cents,x', `${[...b.fields.keys()]} | ${[...b.wholes.keys()]} | ${b.direct.map((d) => d.field)}`);
+}
+
+// ---- lib/migrations.js: functions, views, column grants ----
+{
+  const { projects } = await import('../lib/supabase.js');
+  const { read, callable, writableColumns, reachable } = await import('../lib/migrations.js');
+  const dir = join(UNIT, 'migrations-060');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), [
+    'create table public.t (id int primary key, name text, role text);',
+    'alter table public.t enable row level security;',
+    'revoke update on table public.t from authenticated;',
+    'grant update (name) on table public.t to authenticated;',
+    'revoke update (name) on table public.t from anon;',
+    'create function public.a() returns int language sql as $$ select 1 $$;',
+    'revoke execute on function public.a() from public;',
+    'create function public.b() returns int language sql as $$ select 1 $$;',
+    'revoke execute on function public.b() from public, anon, authenticated;',
+    'grant execute on function public.b() to authenticated;',
+    'alter default privileges in schema public revoke execute on functions from anon, authenticated;',
+    'alter default privileges revoke execute on functions from public;',
+    'create function public.c() returns int language sql security definer as $$ select 1 $$;',
+    'alter function public.c() set search_path = \'\';',
+    "create view public.v with (security_invoker = on) as select t.id from public.t t join auth.users u on u.id = t.id, public.t t2;",
+    'create or replace view public.v as select id from public.t;',
+    '',
+  ].join('\n'));
+  const p = projects(dir)[0];
+  const st = read(dir, p);
+  const fn = (n) => st.functions.get(`public.${n}`);
+  const t = st.tables.get('public.t');
+  ok('migrations: grant and revoke execute on functions are read, not gaps', !st.gaps.length, st.gaps.join('; '));
+  ok('migrations: revoking execute from public leaves Supabase\'s grants to anon and authenticated', callable(p, st.schemaUsage, fn('a'), 'anon') && callable(p, st.schemaUsage, fn('a'), 'authenticated'));
+  ok('migrations: execute revoked from all three, then granted to authenticated', !callable(p, st.schemaUsage, fn('b'), 'anon') && callable(p, st.schemaUsage, fn('b'), 'authenticated'));
+  ok('migrations: default privileges revoked globally from public and in public from the API roles: a later function is callable by none', !callable(p, st.schemaUsage, fn('c'), 'anon') && !callable(p, st.schemaUsage, fn('c'), 'authenticated'));
+  ok('migrations: security definer and a search_path set by alter function', fn('c').definer && fn('c').searchPath);
+  const w = writableColumns(t, 'authenticated', 'update');
+  ok('migrations: a table revoke and a column grant leave update on that column only; a column revoke leaves the table grant', w !== '*' && [...w].join() === 'name' && writableColumns(t, 'anon', 'update') === '*' && reachable(p, st.schemaUsage, t, 'authenticated', ['update']));
+  const v = st.relations.get('public.v');
+  ok('migrations: create or replace view takes the new statement\'s options (security_invoker gone) and reads', v && !v.invoker && v.reads.map((r) => `${r.schema}.${r.name}`).join() === 'public.t');
 }
 
 // ---- lib/git.js ----

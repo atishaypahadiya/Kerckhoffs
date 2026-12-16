@@ -24,6 +24,15 @@
 //                              written in place), vm.runIn*Context
 //                              and new vm.Script given anything but a
 //                              literal
+//   postgrest-filter   INJ-01  in a file that uses Supabase: .or() given
+//                              a filter string built with a hole that is
+//                              not safe, or .filter() and .not() given an
+//                              operator or value built so, which supabase-js
+//                              passes to PostgREST as written [S119][S120]; and
+//                              .match() given the request's whole body,
+//                              query or params, so the caller picks the
+//                              columns. .textSearch() takes a value, not
+//                              filter syntax, and is not judged.
 // A hole is safe when it can only be a value the code fixed: a literal, a
 // name bound to a literal in the file, an UPPER_CASE constant or a lookup
 // in one (an allow-list), .length, a ternary of those, or placeholders
@@ -45,14 +54,16 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
-export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval'];
+export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter'];
 const META = {
   'sql-concat': { rule: 'INJ-01', cwe: ['CWE-89'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
   'shell-exec': { rule: 'INJ-02', cwe: ['CWE-78'], asvs: ['v5.0.0-1.2.5'], top10: ['A05:2025'] },
   'html-sink': { rule: 'INJ-03', cwe: ['CWE-79'], asvs: ['v5.0.0-3.2.2', 'v5.0.0-1.3.1'], top10: ['A05:2025'] },
   'unsafe-url-scheme': { rule: 'INJ-04', cwe: ['CWE-79', 'CWE-601'], asvs: ['v5.0.0-1.2.2'], top10: ['A05:2025', 'A01:2025'] },
   'dynamic-eval': { rule: 'INJ-05', cwe: ['CWE-94', 'CWE-95'], asvs: ['v5.0.0-1.3.2'], top10: ['A05:2025'] },
+  'postgrest-filter': { rule: 'INJ-01', cwe: ['CWE-943'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
 };
+const WHOLE_REQUEST = /^(?:req|request|ctx\.request|ctx|event)\.(?:body|query|params)$/;
 const TOKEN_CODE = /\.(?:[cm]?js|ts|jsx|tsx)$/;
 const TEXT_CODE = /\.(?:[cm]?js|ts|jsx|tsx|vue|svelte|html?)$/;
 const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|\.d\.ts$/i;
@@ -168,7 +179,7 @@ export function run(root) {
     const lineAt = (i) => text.slice(0, i).split('\n').length;
     const comment = (i) => /^\s*(?:\/\/|\*|\/\*|<!--)/.test(lines[lineAt(i) - 1] ?? '');
     // ---- Token checks ----
-    if (TOKEN_CODE.test(file) && /query|exec|spawn|eval|Function|setTimeout|setInterval|runIn|Script|raw|redirect|execa/.test(text)) {
+    if (TOKEN_CODE.test(file) && /query|exec|spawn|eval|Function|setTimeout|setInterval|runIn|Script|raw|redirect|execa|\.(?:or|filter|not|match)\s*\(/.test(text)) {
       let tokens = null;
       try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message}); SQL, shell, eval and redirect sinks not judged`); }
       if (tokens) tokenChecks(file, text, tokens, push);
@@ -223,6 +234,7 @@ function tokenChecks(file, text, tokens, push) {
   const imported = (re) => re.test(text);
   const childProcess = imported(/['"](?:node:)?child_process['"]/);
   const vmImported = imported(/['"](?:node:)?vm['"]/);
+  const supabase = imported(/['"]@supabase\//);
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
@@ -244,6 +256,23 @@ function tokenChecks(file, text, tokens, push) {
       if (!bad || bad.variable) continue;
       push('sql-concat', file, at, `${file}:${t.line} builds the SQL for ${owner?.type === 'name' ? `${owner.value}.` : ''}${t.value}() from values in the text itself (${first.type === 'tpl' ? 'a template with ${...}' : 'strings joined with +'}). A value with a quote in it rewrites the query: it can read every table the connection can, or change rows. Pass values as parameters ($1, ?) in the driver's second argument, and take identifiers (a column, a sort order) from a fixed allow-list.`,
         "Replace each interpolated value with a placeholder ($1, $2 for node-postgres; ? for MySQL) and pass the values as the call's second argument; for a LIKE search, put the wildcards in the parameter ('%' || $1 || '%', or `%${q}%` as the value). Identifiers come from an allow-list object.");
+      continue;
+    }
+    // PostgREST filters
+    if (supabase && dotted && ['or', 'filter', 'not', 'match'].includes(t.value)) {
+      if (t.value === 'match') {
+        const [a, b] = args[0];
+        const whole = tokens.slice(a, b + 1).map((x) => x.value).join('');
+        if (args.length !== 1 || !WHOLE_REQUEST.test(whole)) continue;
+        push('postgrest-filter', file, at, `${file}:${t.line} filters a Supabase query with .match(${whole}): every key the caller sends becomes a column filter, so the caller chooses which columns the query matches on (another user's id, a status, a role) as well as their values. Name the columns: .eq('id', ${whole}.id), and take the caller's id from the session, never from the request.`,
+          "Replace .match(<request object>) with one .eq(column, value) per column the action allows, each value read from the request by name and checked; take ownership columns (user_id) from the verified session.");
+        continue;
+      }
+      const judged = t.value === 'or' ? [args[0]] : args.slice(1, 3);
+      const bad = judged.filter(Boolean).map((x) => builtFrom(tokens, x, literals)).find((x) => x && !x.variable);
+      if (!bad) continue;
+      push('postgrest-filter', file, at, `${file}:${t.line} builds the filter for .${t.value}() from values in the code, and supabase-js passes ${t.value === 'or' ? 'that string' : 'its operator and value'} to PostgREST as written. PostgREST reads , . : ( ) in it as syntax, so a value with a comma adds conditions of its own (id.gt.0 matches every row) or a closing parenthesis ends the group. Use the specific filter methods (.eq, .ilike, .in), which send a value as a value; where .or() is needed, check each value against what it must be (a number, a pattern of letters and digits) before building the string.`,
+        "Replace the built filter with chained filter methods (.eq(column, value), .ilike(column, `%${value}%`)); if the conditions must be ORed, validate each value against a strict pattern first, or wrap it in double quotes after removing any double quote and backslash from it.");
       continue;
     }
     // Shell

@@ -92,18 +92,23 @@ function declared(root, files, found) {
 }
 const SAFE_PATH = /^(?!\.\.?(?:\/|$))[A-Za-z0-9_.-]+(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9_.-]+)*$/;
 
-// The two settings read from config.toml, api.schemas and
-// auth.enable_signup, by a small TOML reader that scans the whole file:
+// The settings read from config.toml, api.schemas and auth.enable_signup,
+// and for checks/auth-config.js the auth settings in AUTH_KEYS, kept as
+// written with their lines (auth); by a small TOML reader that scans the whole file:
 // [table] and [[array]] headers; bare, quoted and dotted keys (escapes in
 // quoted keys decoded); basic and literal strings, single- and multi-line,
 // with escapes; arrays, nested and across lines; inline tables; and bare
 // values (booleans, numbers, dates) as text. Comments are skipped outside
 // strings. Anything it cannot read throws, and the caller records a gap
 // rather than assume a default.
-const OURS = ['api.schemas', 'auth.enable_signup'];
+export const AUTH_KEYS = ['auth.site_url', 'auth.additional_redirect_urls', 'auth.jwt_expiry', 'auth.enable_refresh_token_rotation', 'auth.email.enable_signup', 'auth.email.enable_confirmations', 'auth.email.double_confirm_changes', 'auth.email.secure_password_change', 'auth.email.otp_expiry'];
+const OURS = ['api.schemas', 'auth.enable_signup', ...AUTH_KEYS];
 export function readConfig(text) {
-  const values = tomlPaths(text);
-  const out = { schemas: DEFAULT_SCHEMAS, signup: true };
+  const lines = new Map();
+  const values = tomlPaths(text, lines);
+  const auth = new Map(AUTH_KEYS.filter((k) => values.has(k)).map((k) => [k, { value: values.get(k), line: lines.get(k) }]));
+  if (values.has('auth.enable_signup')) auth.set('auth.enable_signup', { value: values.get('auth.enable_signup'), line: lines.get('auth.enable_signup') });
+  const out = { schemas: DEFAULT_SCHEMAS, signup: true, auth };
   if (values.has('api.schemas')) {
     const v = values.get('api.schemas');
     if (!Array.isArray(v) || v.some((x) => typeof x?.s !== 'string')) throw new Plain('api.schemas is not an array of strings');
@@ -121,8 +126,8 @@ const SQ3 = "'''";
 const DQ3 = '"""';
 
 // The values of the keys in OURS, by dotted path: strings as { s }, arrays
-// as arrays, bare values as text.
-function tomlPaths(text) {
+// as arrays, bare values as text; lines gets the line each key is on.
+function tomlPaths(text, lines = new Map()) {
   let i = 0;
   let line = 1;
   const n = text.length;
@@ -260,7 +265,9 @@ function tomlPaths(text) {
     // could disagree with the CLI's.
     if (found.has(path.join('.'))) fail(`${path.join('.')} is defined twice`);
     found.set(path.join('.'), v);
+    lines.set(path.join('.'), keyLine);
   };
+  let keyLine = 1;
   let table = [];
   for (;;) {
     blank(true);
@@ -272,6 +279,7 @@ function tomlPaths(text) {
       if (!at(double ? ']]' : ']')) fail('a table header that cannot be read');
       step(double ? 2 : 1);
     } else {
+      keyLine = line;
       const k = key();
       if (peek() !== '=') fail('a line that is neither a header nor key = value');
       step();

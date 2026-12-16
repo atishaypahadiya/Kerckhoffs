@@ -4,11 +4,11 @@ Untrusted data that reaches an interpreter (a database, a shell, the browser's H
 
 ### INJ-01 · Parameterise every query
 Strength: MUST · Evidence: standard · Applies to: SQL and NoSQL queries in application code, and dynamic SQL in database functions
-Maps to: CWE-89 · A05:2025 · ASVS 1.2.4 (L1)
+Maps to: CWE-89, CWE-943 · A05:2025 · ASVS 1.2.4 (L1)
 
-Pass values as parameters, through the driver's placeholders, a query builder or an ORM. Never build a query by concatenating or interpolating input, including in template literals and in Postgres functions that run `execute` on a built string. Where an identifier such as a column or sort order must vary, take it from a fixed allow-list.
+Pass values as parameters, through the driver's placeholders, a query builder or an ORM. Never build a query by concatenating or interpolating input, including in template literals and in Postgres functions that run `execute` on a built string. Where an identifier such as a column or sort order must vary, take it from a fixed allow-list. With Supabase, filter with the specific methods (`.eq`, `.ilike`, `.in`), not a filter string built from input for `.or()`, `.filter()` or `.not()`, and never pass the request's whole body to `.match()`.
 
-*Why:* ASVS 1.2.4 [S2]. The SQL Injection Prevention cheat sheet makes parameterised queries the primary defence, allow-lists the defence for identifiers, and calls manual escaping "strongly discouraged" [S10][S11]. Coding agents mostly get this right in full apps [E5]; the rule stays because the exceptions are the raw-SQL paths a framework does not cover.
+*Why:* ASVS 1.2.4 [S2]. The SQL Injection Prevention cheat sheet makes parameterised queries the primary defence, allow-lists the defence for identifiers, and calls manual escaping "strongly discouraged" [S10][S11]. Coding agents mostly get this right in full apps [E5]; the rule stays because the exceptions are the raw-SQL paths a framework does not cover. supabase-js passes the string `.or()` takes, and the operator and value of `.filter()` and `.not()`, to PostgREST as written, and asks the caller to make sure it is "properly sanitized" [S119]; PostgREST reads `,` `.` `:` `*` `(` `)` in a filter as syntax [S120].
 
 ### INJ-02 · Never pass input to a shell
 Strength: MUST · Evidence: standard · Applies to: `child_process`, `subprocess` and equivalents
