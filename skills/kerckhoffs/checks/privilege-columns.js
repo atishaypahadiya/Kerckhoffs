@@ -12,7 +12,8 @@
 //   - a permissive policy for that command admits the role; and
 //   - not every such policy's check (with check, or using for an update
 //     with none) pins the column, and no restrictive one does: compares it
-//     with a constant, a list of constants or a subquery.
+//     with a constant, a list of constants or a subquery, in a check
+//     without or.
 // A before trigger may reset the value [S115]: one that names the column
 // (before update of role) or whose function sets new.role makes the finding
 // info, can't verify, since Kerckhoffs does not follow what it does. Any
@@ -36,12 +37,27 @@ const ROLES = ['anon', 'authenticated'];
 // list of constants, or a subquery (its stored value), as col = 'member',
 // col in ('a', 'b'), col = (select ...). Naming it any other way (col is
 // not null, f(col)) pins nothing.
-function pins(tokens, col) {
+// Only a conjunct counts: a check with or, or with not before a bracket,
+// may hold without the comparison, so it pins nothing. A name inside a
+// subquery, or qualified by another table, is another table's column.
+function pins(tokens, col, table) {
   const ts = tokens ?? [];
   const constant = (t) => t && (t.type === 'string' || t.type === 'number' || (t.type === 'word' && ['true', 'false', 'null'].includes(t.value)));
+  const frames = [];
+  const sub = [];
   for (let k = 0; k < ts.length; k++) {
     const t = ts[k];
+    if (t.type === 'punct' && t.value === '(') { frames.push(ts[k + 1]?.type === 'word' && ts[k + 1].value === 'select'); continue; }
+    if (t.type === 'punct' && t.value === ')') { frames.pop(); continue; }
+    sub[k] = frames.includes(true);
+    if (sub[k]) continue;
+    if (t.type === 'word' && (t.value === 'or' || (t.value === 'not' && ts[k + 1]?.type === 'punct' && ts[k + 1].value === '('))) return false;
+  }
+  for (let k = 0; k < ts.length; k++) {
+    const t = ts[k];
+    if (sub[k] !== false) continue;
     if (!((t.type === 'word' || t.type === 'ident') && t.value === col)) continue;
+    if (ts[k - 1]?.type === 'punct' && ts[k - 1].value === '.' && ts[k - 2]?.value !== table) continue;
     const op = ts[k + 1];
     const rhs = ts[k + 2];
     if (op?.type === 'op' && op.value === '=') {
@@ -60,8 +76,16 @@ function mayReset(state, tr, cmd, col) {
   const ev = tr.events.find((e) => e.event === cmd);
   if (!ev) return false;
   if (ev.columns?.includes(col)) return true;
-  const fn = tr.function && (state.functions.get(tr.function) ?? [...state.functions.values()].find((f) => f.name === tr.function.split('.').pop()));
-  return Boolean(fn?.body && new RegExp(`\\bnew\\s*\\.\\s*"?${col.replace(/\$/g, '\\$')}"?\\s*:?=`, 'i').test(fn.body));
+  // Exactly the function the trigger names: a same-named one in another
+  // schema is not the one that runs.
+  const fn = tr.function && state.functions.get(tr.function);
+  if (!fn?.body) return false;
+  const body = fn.body.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const name = `new\\s*\\.\\s*"?${col.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"?`;
+  // := always assigns; = assigns only where a statement starts, since in
+  // if new.role = 'admin' then it compares.
+  return new RegExp(`\\b${name}\\s*:=`, 'i').test(body)
+    || new RegExp(`(?:^|;|\\bbegin\\b|\\bthen\\b|\\belse\\b|\\bloop\\b)\\s*${name}\\s*=`, 'i').test(body);
 }
 
 export function run(root) {
@@ -97,10 +121,10 @@ export function run(root) {
           const permissive = [...t.policies.values()].filter((x) => x.permissive && applies(x) && checkOf(x));
           if (!permissive.length) continue;
           const restrictive = [...t.policies.values()].filter((x) => !x.permissive && applies(x));
-          const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c)) && !restrictive.some((x) => pins(checkOf(x), c)));
+          const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c, t.name)) && !restrictive.some((x) => pins(checkOf(x), c, t.name)));
           if (!open.length) continue;
           for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
-          for (const x of permissive) if (!open.every((c) => pins(checkOf(x), c))) policies.add(x);
+          for (const x of permissive) if (!open.every((c) => pins(checkOf(x), c, t.name))) policies.add(x);
           for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(state, tr, cmd, c))) triggered.set(tr.name, tr);
         }
         if (!hits.size) continue;

@@ -507,6 +507,24 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('migrations: create or replace view takes the new statement\'s options (security_invoker gone) and reads', v && !v.invoker && v.reads.map((r) => `${r.schema}.${r.name}`).join() === 'public.t');
 }
 
+// ---- checks/privilege-columns.js and auth-config.js: review cases ----
+{
+  const { run: runColumns } = await import('../checks/privilege-columns.js');
+  const { run: runAuth } = await import('../checks/auth-config.js');
+  const dir = join(UNIT, 'privilege-review');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), "[auth]\nsite_url = \"https://shop.example.test\"\nadditional_redirect_urls = [\"http://localhost:*@evil.example.test/cb\", \"http://localhost:*/cb\", \"http://127.0.0.1:3000/cb\"]\n");
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), "create table public.a (id uuid primary key, role text);\nalter table public.a enable row level security;\ncreate policy \"a or\" on public.a for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id or role = 'member');\ncreate table public.b (id uuid primary key, role text);\nalter table public.b enable row level security;\ncreate policy \"b sub\" on public.b for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and exists (select 1 from public.a where role = 'member'));\ncreate table public.c (id uuid primary key, role text);\nalter table public.c enable row level security;\ncreate policy \"c cmp\" on public.c for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.guard() returns trigger language plpgsql as $$ begin if new.role = 'admin' then raise notice 'x'; end if; return new; end $$;\ncreate trigger c_guard before update on public.c for each row execute function public.guard();\ncreate table public.d (id uuid primary key, role text);\nalter table public.d enable row level security;\ncreate policy \"d pin\" on public.d for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and d.role = 'member');\ncreate table public.e (id uuid primary key, role text);\nalter table public.e enable row level security;\ncreate policy \"e upd\" on public.e for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.keep() returns trigger language plpgsql as $$ begin new.role := old.role; return new; end $$;\ncreate trigger e_keep before update on public.e for each row execute function public.keep();\n");
+  const sev = Object.fromEntries(runColumns(dir).findings.map((f) => [f.kerckhoffs.table, f.severity]));
+  ok('privilege columns: a check with or pins nothing', sev['public.a'] === 'error', JSON.stringify(sev));
+  ok('privilege columns: the column in a subquery is another table\'s', sev['public.b'] === 'error', JSON.stringify(sev));
+  ok('privilege columns: a trigger that compares new.role (if new.role = ...) does not lower the finding', sev['public.c'] === 'error', JSON.stringify(sev));
+  ok('privilege columns: the column qualified by its own table and compared with a constant is pinned', !('public.d' in sev), JSON.stringify(sev));
+  ok('privilege columns: a trigger whose function assigns new.role := makes it info', sev['public.e'] === 'info', JSON.stringify(sev));
+  const urls = runAuth(dir).findings.map((f) => f.message);
+  ok('auth config: localhost:*@host is that host, and a wildcard port on localhost is not', urls.length === 1 && urls[0].includes('@evil.example.test'), urls.join(' | '));
+}
+
 // ---- lib/git.js ----
 {
   const dir = join(UNIT, 'git');

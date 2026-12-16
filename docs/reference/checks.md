@@ -1447,7 +1447,8 @@ row-level security on when, for update or insert:
   - a permissive policy for that command admits the role; and
   - not every such policy's check (with check, or using for an update
     with none) pins the column, and no restrictive one does: compares it
-    with a constant, a list of constants or a subquery.
+    with a constant, a list of constants or a subquery, in a check
+    without or.
 A before trigger may reset the value [S115]: one that names the column
 (before update of role) or whose function sets new.role makes the finding
 info, can't verify, since Kerckhoffs does not follow what it does. Any
