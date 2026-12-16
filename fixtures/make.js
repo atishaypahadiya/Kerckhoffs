@@ -201,7 +201,19 @@ export const VERCEL_TOKEN_PLACEHOLDER = 'KERCKHOFFSVERCELPLACEHOLDER'.padEnd(fix
 // matches its shape, so it is kept out of tracked files the same way.
 const fixtureTwilioSid = () => ['SK', '0123456789abcdef'.repeat(2)].join('');
 export const TWILIO_SID_PLACEHOLDER = 'KERCKHOFFS_TWILIO_SID_PLACEHOLDER'.padEnd(fixtureTwilioSid().length, 'X');
-export const KEY_PLACEHOLDERS = [[GOOGLE_KEY_PLACEHOLDER, fixtureGoogleKey], [GOOGLE_KEY_PLACEHOLDER_2, fixtureGoogleKey2], [VERCEL_TOKEN_PLACEHOLDER, fixtureVercelToken], [TWILIO_SID_PLACEHOLDER, fixtureTwilioSid]];
+// Keys known only by the shape of their issuers' examples (Resend's re_,
+// Upstash's sig_) or by a documented format (Pinecone's pckey_), and the
+// signing key Upstash publishes for local development: the marker is in
+// each where the shape leaves room for it.
+const fixtureResendKey = () => ['re', 'KRKHOFFS', 'FIXTURENOTAKEY1234567890'].join('_');
+export const RESEND_KEY_PLACEHOLDER = 'KERCKHOFFS_RESEND_KEY_PLACEHOLDER'.padEnd(fixtureResendKey().length, 'X');
+const fixturePineconeKey = () => ['pckey', 'kerckhoffs-fixture-not-a-key', '0123456789abcdef'.repeat(2)].join('_');
+export const PINECONE_KEY_PLACEHOLDER = 'KERCKHOFFS_PINECONE_KEY_PLACEHOLDER'.padEnd(fixturePineconeKey().length, 'X');
+const fixtureQstashKey = () => ['sig', 'KERCKHOFFSFIXTURENOTAKEY1234'].join('_');
+export const QSTASH_KEY_PLACEHOLDER = 'KERCKHOFFS_QSTASH_KEY_PH'.padEnd(fixtureQstashKey().length, 'X');
+const upstashLocalKey = () => ['sig', '7kYjw48mhY7kAjqNGcy6cr29RJ6r'].join('_');
+export const QSTASH_EXAMPLE_PLACEHOLDER = 'KERCKHOFFS_QSTASH_EXAMPLE_PH'.padEnd(upstashLocalKey().length, 'X');
+export const KEY_PLACEHOLDERS = [[GOOGLE_KEY_PLACEHOLDER, fixtureGoogleKey], [GOOGLE_KEY_PLACEHOLDER_2, fixtureGoogleKey2], [VERCEL_TOKEN_PLACEHOLDER, fixtureVercelToken], [TWILIO_SID_PLACEHOLDER, fixtureTwilioSid], [RESEND_KEY_PLACEHOLDER, fixtureResendKey], [PINECONE_KEY_PLACEHOLDER, fixturePineconeKey], [QSTASH_KEY_PLACEHOLDER, fixtureQstashKey], [QSTASH_EXAMPLE_PLACEHOLDER, upstashLocalKey]];
 
 // Gives a copied twin its real names: package.fixture.json -> package.json,
 // package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
@@ -2902,6 +2914,119 @@ const DOCKER_APPS = [
   },
 ];
 
+// Compose files (k59, k60): the YAML is read with lib/yaml.js, so these use
+// an anchor, a merge key, both forms of environment and both forms of
+// build. secret-in-repo-compose: a Resend key under a Resend name, merged
+// into two services and reported once (k59a); a Twilio auth token by name
+// (k59b); an env_file that names a committed config/app.env (k59c); keys
+// known by their issuers' example shapes (k59d Resend, k59e Pinecone, k59f
+// QStash).
+const COMPOSE_HEADER = '# Kerckhoffs fixture. Local only, never run or deployed.';
+const SECRET_COMPOSE_APPS = [{
+  dir: '',
+  files: {
+    'compose.yaml': [
+      COMPOSE_HEADER,
+      'x-mail: &mail',
+      { v: `  RESEND_API_KEY: re_${MARK}`, c: '  RESEND_API_KEY: ${RESEND_API_KEY}', planted: 'k59a', title: 'A Resend key under a Resend name, in an anchor two services merge: reported once, where it is written' },
+      '  MAIL_FROM: shop@example.test',
+      { line: '  RESEND_AUDIENCE_ID: re_aud_1', decoy: 'x59-01', title: 'A Resend name with a short re_ value: an ID, not a key' },
+      'services:',
+      '  web:',
+      '    image: node:22-slim',
+      '    env_file:',
+      { v: '      - config/app.env', c: '      - .env', fixes: 'k59c' },
+      '    environment:',
+      '      <<: *mail',
+      { line: '      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}', decoy: 'x59-02', title: 'A secret name whose value Compose fills in from the environment' },
+      { v: '      TWILIO_AUTH_TOKEN: KERCKHOFFS-FIXTURE-NOT-A-TOKEN', c: '      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN}', planted: 'k59b', severity: 'warning', title: "Twilio's auth token, by its documented name, written into a service's environment" },
+      { line: `      QSTASH_CURRENT_SIGNING_KEY: ${QSTASH_EXAMPLE_PLACEHOLDER}`, decoy: 'x59-03', title: 'The signing key Upstash publishes for its local QStash server' },
+      '  worker:',
+      '    image: node:22-slim',
+      '    environment:',
+      '      - NODE_ENV=production',
+      { line: '      - PINECONE_INDEX=products', decoy: 'x59-04', title: 'A list-form variable that names an index, not a key' },
+      '      - QSTASH_TOKEN',
+      'secrets:',
+      { line: '  db_password:', decoy: 'x59-05', title: 'A top-level secret: the way Compose means secrets to be passed' },
+      '    file: ./secrets/db_password.txt',
+    ],
+    'config/app.env': [{ line: `MAILGUN_API_KEY=${MARK}`, planted: 'k59c', severity: 'warning', title: "Mailgun's API key by its documented name, in a file compose reads as an env_file" }],
+    '.env': [{ line: `MAILGUN_API_KEY=${MARK}`, decoy: 'x59-06', title: 'An env_file that .gitignore covers' }],
+    '.gitignore': ['.env', 'secrets/'],
+    'server/mail.js': [
+      SERVER_HEADER,
+      "import { Resend } from 'resend';",
+      { v: `export const resend = new Resend('${RESEND_KEY_PLACEHOLDER}');`, c: 'export const resend = new Resend(process.env.RESEND_API_KEY);', planted: 'k59d', title: "A Resend API key in the shape of Resend's own example" },
+    ],
+    'server/vector.js': [
+      SERVER_HEADER,
+      "import { Pinecone } from '@pinecone-database/pinecone';",
+      { v: `export const pc = new Pinecone({ apiKey: '${PINECONE_KEY_PLACEHOLDER}' });`, c: 'export const pc = new Pinecone({ apiKey: process.env.PINECONE_API_KEY });', planted: 'k59e', title: 'A Pinecone key in its documented pckey_ format' },
+    ],
+    'server/queue.js': [
+      SERVER_HEADER,
+      "import { Receiver } from '@upstash/qstash';",
+      { v: `export const receiver = new Receiver({ currentSigningKey: '${QSTASH_KEY_PLACEHOLDER}', nextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY });`, c: 'export const receiver = new Receiver({ currentSigningKey: process.env.QSTASH_CURRENT_SIGNING_KEY, nextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY });', planted: 'k59f', title: "A QStash signing key in the shape of Upstash's example" },
+    ],
+    'scripts/match.py': [
+      '# Kerckhoffs fixture. Local only, never run.',
+      'import re',
+      { line: 're_email = re.compile(r"[^@]+@[^@]+")', decoy: 'x59-07', title: 'A Python name that starts re_: a compiled pattern' },
+      { line: "RE_PREFIX = 're_abc123'", decoy: 'x59-08', title: 'A short re_ string that is not a Resend key' },
+      { line: "DOCS_KEY = 're_xxxxxxxxx'", decoy: 'x59-09', title: "Resend's placeholder from its API reference" },
+    ],
+  },
+}];
+
+// dockerfile-compose (k60): the build context and Dockerfile come from
+// compose.yaml. k60a: a Dockerfile in docker/ built with the context
+// services/api, which holds an .env that nothing excludes (taking the
+// Dockerfile's own directory as the context would miss it); k60b: a secret
+// build arg passed by compose.
+const DOCKER_COMPOSE_APPS = [{
+  dir: '',
+  files: {
+    'compose.yaml': [
+      COMPOSE_HEADER,
+      'services:',
+      '  api:',
+      '    build:',
+      '      context: ./services/api',
+      '      dockerfile: ../../docker/api.Dockerfile',
+      '      args:',
+      { line: '        NODE_ENV: production', decoy: 'x60-01', title: 'A build argument that is not a secret' },
+      { v: '        NPM_TOKEN: ${NPM_TOKEN}', c: '        NPM_CONFIG_LOGLEVEL: warn', planted: 'k60b', check: 'secret-build-arg', severity: 'warning', title: 'An npm token passed as a build argument by compose' },
+      { line: '        NEXT_PUBLIC_API_URL: http://localhost:3000', decoy: 'x60-02', title: 'A build argument under a public prefix' },
+      '  web:',
+      { line: '    build: ./web', decoy: 'x60-03', title: 'The short build form: web/ is the context, and its .dockerignore excludes .env' },
+      '  docs:',
+      { line: '    build: https://github.com/kerckhoffs-fixture/docs.git#main', decoy: 'x60-04', title: 'A build context that is a Git URL, not on this machine' },
+    ],
+    'docker/api.Dockerfile': [
+      '# Kerckhoffs fixture. Local only, never built or deployed.',
+      'FROM node:22-slim',
+      'WORKDIR /app',
+      { line: 'COPY . .', planted: 'k60a', check: 'dockerfile-copies-env', title: 'The context compose names copied in whole, with .env in it and not excluded' },
+      'CMD ["node", "server.js"]',
+    ],
+    'services/api/.dockerignore': [
+      'node_modules',
+      { v: '# logs', c: '.env*', fixes: 'k60a' },
+    ],
+    'services/api/.env': [`API_SECRET=${MARK}`],
+    'services/api/server.js': [SERVER_HEADER, 'export {};'],
+    'web/Dockerfile': [
+      '# Kerckhoffs fixture. Local only, never built or deployed.',
+      'FROM node:22-slim',
+      'WORKDIR /app',
+      'COPY . .',
+    ],
+    'web/.dockerignore': ['node_modules', '.env*'],
+    'web/.env': [`SESSION_SECRET=${MARK}`],
+  },
+}];
+
 // secret-in-history (k53, SEC-04): keys that were committed and later
 // taken out of the files. Each twin stores its history as
 // history.fixture.json, which gitHistory() turns into a .git of loose
@@ -5209,6 +5334,8 @@ export const CHECKS = [
   { check: 'secret-in-history-local', checks: ['secret-in-history'], plan: 'k56', make: buildLocalHistoryCheck },
   { check: 'secret-in-history-since', checks: ['secret-in-history'], plan: 'k57', make: buildSinceHistoryCheck },
   { check: 'secret-in-history-layout', checks: ['secret-in-history'], plan: 'k58', make: buildLayoutHistoryCheck },
+  { check: 'secret-in-repo-compose', checks: ['secret-in-repo'], plan: 'k59', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_COMPOSE_APPS }) },
+  { check: 'dockerfile-compose', checks: ['dockerfile-copies-env', 'secret-build-arg'], plan: 'k60', make: () => buildRowsCheck({ check: 'dockerfile', apps: DOCKER_COMPOSE_APPS }) },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },

@@ -8,7 +8,7 @@
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
-import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,9 @@ import { resolver } from '../lib/issuers.js';
 import { findKeysWindowed } from '../lib/keys.js';
 import { BUDGETS } from '../checks/secret-in-history.js';
 import { secretToken } from '../checks/secret-public-prefix.js';
-import { keyPhrase as phraseOf } from '../lib/keys.js';
+import { keyPhrase as phraseOf, classifyNamed } from '../lib/keys.js';
+import { parse as parseYaml, plain as plainYaml, MAX_EXPANDED } from '../lib/yaml.js';
+import { readCompose } from '../lib/compose.js';
 import { globMatcher } from '../lib/git.js';
 import { queryParams } from '../checks/secret-in-url.js';
 import { unhashed } from '../lib/bundle.js';
@@ -1340,6 +1342,124 @@ const fileOf = (f) => f.where.locations[0].file;
   rmSync(fb, { recursive: true, force: true });
   const resendWebhook = resolver(UNIT)(classify(`whsec_${tail}12`), { variable: 'RESEND_WEBHOOK_SECRET' });
   ok('issuers: a whsec_ secret under a RESEND name is named Resend\'s', phraseOf(resendWebhook) === 'a Resend webhook signing secret');
+}
+
+// The YAML subset reader (lib/yaml.js): each construct it takes, against
+// values worked out from YAML 1.2.2; each construct it refuses, with its
+// line; and the bounds on aliases and nesting.
+{
+  const y = (text) => { const r = parseYaml(text); return r.error ? `line ${r.error.line}: ${r.error.message}` : JSON.stringify(plainYaml(r.value)); };
+  const takes = [
+    ['block mappings and sequences, a compact map in a list, a nested list', 'a: 1\nb:\n  c: x # comment\nlist:\n- one\n- two: 2\n  three: 3\n-   - nested\n', { a: '1', b: { c: 'x' }, list: ['one', { two: '2', three: '3' }, ['nested']] }],
+    ['flow mappings and sequences, nested, with an empty value', 'svc: { image: "x:1", ports: [ "80:80", 443 ], env: {A: 1, B: } }\nurl: http://a.b/c?d=e#f\n', { svc: { image: 'x:1', ports: ['80:80', '443'], env: { A: '1', B: null } }, url: 'http://a.b/c?d=e#f' }],
+    ['a literal block scalar keeps lines and extra indentation', 'lit: |\n  a\n   b\n\n  c\n', { lit: 'a\n b\n\nc\n' }],
+    ['a folded block scalar folds lines, keeps blank and more-indented ones, and strips with -', 'fold: >-\n  one\n  two\n\n  three\n    more\n  end\n', { fold: 'one two\nthree\n  more\nend' }],
+    ['keep (+) and an indentation indicator', 'keep: |+\n  x\n\nind: |2-\n    two\n   one\nnext: 1\n', { keep: 'x\n\n', ind: '  two\n one', next: '1' }],
+    ['double-quoted escapes and an escaped line break', 'k: "\\x41\\u00e9 \\"q\\" end\\\n   joined"\n', { k: 'Aé "q" endjoined' }],
+    ['quoted scalars over lines, and a doubled single quote', 'k: "a\n  b\n\n  c"\ns: \'it\'\'s\'\n', { k: 'a b\nc', s: "it's" }],
+    ['a plain scalar over lines', 'k: this is\n  folded text\n\n  para\nj: 2\n', { k: 'this is folded text\npara', j: '2' }],
+    ['no type conversion: on, yes, no and ~ stay strings', 'on:\n  push:\n    branches: [main]\nyes: no\nn: ~\n', { on: { push: { branches: ['main'] } }, yes: 'no', n: '~' }],
+    ['a sequence at its key\'s indentation', 'environment:\n- A=1\n- B\n', { environment: ['A=1', 'B'] }],
+    ['a leading --- and a closing ...', '--- \nx: 1\n...\n', { x: '1' }],
+    ['an anchor on the line before its mapping, and an alias to it', 'x-env: &env\n  A: 1\ns:\n  environment: *env\n', { 'x-env': { A: '1' }, s: { environment: { A: '1' } } }],
+    ['merge keys: the mapping\'s own keys win, then the first map named', 'base: &b\n  A: 1\n  B: 2\nother: &o\n  B: 9\n  C: 3\nsvc:\n  <<: [*b, *o]\n  A: own\n', { base: { A: '1', B: '2' }, other: { B: '9', C: '3' }, svc: { A: 'own', B: '2', C: '3' } }],
+  ];
+  for (const [name, text, want] of takes) ok(`yaml: ${name}`, y(text) === JSON.stringify(want), y(text));
+  const refuses = [
+    ['a tag', 'a: 1\nb: !reset []\n', 2, 'a tag (!)'],
+    ['a directive', '%YAML 1.2\n---\na: 1\n', 1, 'a directive (%YAML or %TAG)'],
+    ['a second document', 'a: 1\n---\nb: 2\n', 2, 'more than one document'],
+    ['a complex key', '? a\n: b\n', 1, 'a complex key (?)'],
+    ['a tab in indentation', 'a:\n\tb: 1\n', 2, 'a tab in indentation'],
+    ['a duplicate key', 'a: 1\nb: 2\na: 3\n', 3, 'a duplicate key'],
+    ['an alias to an anchor not defined before it', 'a: *nope\nb: &nope 1\n', 1, 'an alias to an anchor not defined before it'],
+    ['a mapping on its key\'s line', 'a: b: c\n', 1, 'a block mapping on the same line as its key'],
+    ['a merge key whose value is not a mapping', 'a: &a 1\nb:\n  <<: *a\n', 3, 'a merge key (<<) whose value is not a mapping or a list of them'],
+    ['an unclosed flow collection', 'a: [1, 2\n', 1, 'a flow collection that is not closed'],
+  ];
+  for (const [name, text, line, message] of refuses) {
+    const r = parseYaml(text);
+    ok(`yaml: refuses ${name}, naming line ${line}`, r.error?.line === line && r.error.message === message, JSON.stringify(r.error));
+  }
+  const laughs = ['a: &a [x,x,x,x,x,x,x,x,x,x]', ...'bcde'.split('').map((c, i) => `${c}: &${c} [${Array(10).fill(`*${'abcde'[i]}`).join(',')}]`)].join('\n');
+  const t0 = Date.now();
+  const lol = parseYaml(laughs);
+  ok(`yaml: aliases that expand past ${MAX_EXPANDED} nodes are refused, quickly`, /expand past/.test(lol.error?.message ?? '') && Date.now() - t0 < 1000, JSON.stringify(lol.error));
+  const deep = parseYaml(`${Array.from({ length: 70 }, (_, i) => `${' '.repeat(i)}k:`).join('\n')} v\n`);
+  ok('yaml: nesting past 64 levels is refused', /nesting deeper/.test(deep.error?.message ?? ''));
+  const lines = parseYaml('a:\n  b: 1\n  c:\n    - x\n');
+  ok('yaml: keys and scalars keep their lines', lines.value.entries[0].value.entries[1].line === 3 && lines.value.entries[0].value.entries[1].value.items[0].line === 4);
+  ok('yaml: an error message never quotes the file', !/secretvalue/.test(JSON.stringify(parseYaml('a: !secretvalue x\n').error)) && !/secretname/.test(JSON.stringify(parseYaml('*secretname: 1\n').error)));
+}
+
+// Compose files (lib/compose.js): what a service names, relative to the
+// compose file, and what is left out with a note.
+{
+  const dir = join(UNIT, 'compose');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'deploy', 'api'), { recursive: true });
+  mkdirSync(join(dir, 'docker'), { recursive: true });
+  writeFileSync(join(dir, 'docker', 'Dockerfile-dev'), 'FROM node:22\nCOPY . .\n');
+  writeFileSync(join(dir, 'deploy', 'api', '.env'), `API_SECRET=${M5}\n`);
+  writeFileSync(join(dir, 'deploy', 'compose.yaml'), [
+    'services:',
+    '  api:',
+    '    build: { context: ./api, dockerfile: ../../docker/Dockerfile-dev, args: [ NPM_TOKEN, "NODE_ENV=production" ] }',
+    '    env_file: [ { path: ./api/.env, required: false }, ../../outside.env ]',
+    '    environment: [ "A=1", B ]',
+    '  remote:',
+    '    build: https://github.com/kerckhoffs-fixture/x.git',
+    '  missing:',
+    '    build: ./nowhere',
+    '',
+  ].join('\n'));
+  const c = readCompose(dir, 'deploy/compose.yaml');
+  const api = c.services.find((x) => x.name === 'api');
+  ok('compose: a build\'s context and Dockerfile are read relative to the compose file', api.build?.context === 'deploy/api' && api.build.dockerfile === 'docker/Dockerfile-dev', JSON.stringify(api.build));
+  ok('compose: list-form args and environment', api.build.args.map((a) => `${a.name}=${a.value}`).join() === 'NPM_TOKEN=null,NODE_ENV=production' && api.environment.map((v) => v.name).join() === 'A,B');
+  ok('compose: env_file in its long form, and one outside the root left out with a note', api.envFiles.map((e) => e.path).join() === 'deploy/api/.env' && c.notes.some((n) => /outside\.env is outside the scan root/.test(n)));
+  ok('compose: a remote context and a context that is not there are notes', c.notes.some((n) => /remote is remote/.test(n)) && c.notes.some((n) => /build context of missing is not a directory under the scan root/.test(n)), c.notes.join(' | '));
+  mkdirSync(join(UNIT, 'compose-outside'), { recursive: true });
+  writeFileSync(join(UNIT, 'compose-outside', '.env'), `API_SECRET=${M5}\n`);
+  symlinkSync(join(UNIT, 'compose-outside'), join(dir, 'linked'));
+  writeFileSync(join(dir, 'compose.yaml'), 'services:\n  linked:\n    build: { context: ./linked, dockerfile: ../docker/Dockerfile-dev }\n');
+  const linked = readCompose(dir, 'compose.yaml');
+  ok('compose: a build context that is a link out of the root is a note, never walked', !linked.services[0].build && linked.notes.some((n) => /not a directory under the scan root/.test(n)), linked.notes.join(' | '));
+  writeFileSync(join(dir, 'compose.yaml'), 'services:\n  app:\n    environment:\n      DB_PASSWORD: ${DB_PASSWORD}\n      APP_SECRET: ${APP_SECRET:?set it}\n      JWT_SECRET: ${JWT_SECRET:-a-default-written-here}\n      SESSION_SECRET: prefix${SUFFIX}\n      COOKIE_SECRET: pa$$word-literal\n');
+  const interp = scan(dir, { only: ['secret-in-repo'] }).findings.filter((f) => fileOf(f) === 'compose.yaml').map((f) => f.kerckhoffs.variable).sort().join();
+  ok('secret-in-repo: in compose, only a whole-value variable with no default is filled in by Compose', interp === 'COOKIE_SECRET,JWT_SECRET,SESSION_SECRET', interp);
+  rmSync(join(dir, 'compose.yaml'));
+  const r = scan(dir, { only: ['dockerfile-copies-env', 'secret-build-arg'] });
+  ok('dockerfile: a Dockerfile only a compose file names is judged against that context', r.findings.some((f) => f.check === 'dockerfile-copies-env' && /deploy\/api\/\.env is in it/.test(f.message)), r.findings.map((f) => f.message.slice(0, 80)).join(' | '));
+  ok('secret-build-arg: a secret arg compose passes is reported at the compose file', r.findings.some((f) => f.check === 'secret-build-arg' && fileOf(f) === 'deploy/compose.yaml' && /build: secrets:/.test(f.message)));
+  writeFileSync(join(dir, 'compose.override.yaml'), 'services:\n  api:\n    environment: !reset []\n');
+  const p = scan(dir, { only: ['secret-in-repo', 'dockerfile-copies-env'] });
+  ok('compose: YAML outside the subset makes the run partial, naming the file and line once', p.status === 'partial' && (p.reason.match(/compose\.override\.yaml:3: not read: a tag \(!\)/g) ?? []).length === 1, p.reason);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(join(UNIT, 'compose-outside'), { recursive: true, force: true });
+}
+
+// Keys known by their issuers' example shapes (0.5.2): Resend re_, Upstash
+// sig_, and Pinecone's documented pckey_ format. Short re_ words are not keys.
+{
+  const resend = ['re', 'KRKHOFFS', 'FIXTURENOTAKEY1234567890'].join('_');
+  const qstash = ['sig', 'KERCKHOFFSFIXTURENOTAKEY1234'].join('_');
+  const pinecone = ['pckey', 'kerckhoffs-fixture', '0123456789abcdef'.repeat(2)].join('_');
+  ok('issuers: a Resend key in the shape of its example', classify(resend)?.issuer === 'resend');
+  ok('issuers: a QStash signing key in the shape of its example', classify(qstash)?.kind === 'QStash signing key');
+  ok('issuers: a Pinecone key in its documented format, with pckey_ as its prefix', classify(pinecone)?.issuer === 'pinecone' && classify(pinecone).prefix === 'pckey_');
+  ok('issuers: re_ words in code are not keys', findKeys('re_compile = re.compile(x); k = "re_abc123"; d = "re_xxxxxxxxx"; r = re_' + 'matchall_of_the_words').length === 0);
+  ok('issuers: pcsk_, whose one example is pcsk_abc123, is not read by value', classify(['pcsk', 'abc123def456ghi789jkl012'].join('_')) === null);
+  ok('issuers: a re_ value of another shape is a key under a Resend name only', classifyNamed('re_abcdefghijklmnop', 'RESEND_API_KEY')?.issuer === 'resend' && classifyNamed('re_abcdefghijklmnop', 'REGEX_NAME') === null && classifyNamed('re_aud_1', 'RESEND_AUDIENCE_ID') === null);
+  const local = ['sig', '7kYjw48mhY7kAjqNGcy6cr29RJ6r'].join('_');
+  ok("issuers: Upstash's published local signing key is not a key, by value or by name", classify(local) === null && !secretToken('QSTASH_CURRENT_SIGNING_KEY', local));
+  const env = join(UNIT, 'issuer-wording');
+  rmSync(env, { recursive: true, force: true });
+  mkdirSync(env, { recursive: true });
+  writeFileSync(join(env, '.env'), `TWILIO_AUTH_TOKEN=${M5}\nAPP_SECRET=${M5}\n`);
+  const w = scan(env, { only: ['secret-in-repo'] }).findings.map((f) => f.message);
+  ok("secret-in-repo: an issuer's name keeps its case in the message, a word token is lower case", w.some((m) => /a name that says Twilio's auth token,/.test(m)) && w.some((m) => /a name that says secret,/.test(m)), w.join(' | ').slice(0, 300));
+  rmSync(env, { recursive: true, force: true });
 }
 
 // secret-in-history: a parent missing from a clone that is not marked

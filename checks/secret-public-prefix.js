@@ -31,7 +31,7 @@ import { references, projectOf, uniqueLines, projectFiles, envReads } from '../l
 import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
-import { classify, keyPhrase, issuerOf, notASecret } from '../lib/keys.js';
+import { classifyNamed, keyPhrase, issuerOf, notASecret } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -121,7 +121,7 @@ export function run(root) {
       const exposedBy = frameworks.filter((f) => f.prefixes.some((p) => v.name.startsWith(p)));
       if (!exposedBy.length) continue;
       const prefix = exposedBy[0].prefixes.find((p) => v.name.startsWith(p));
-      const found = classify(v.value);
+      const found = classifyNamed(v.value, v.name);
       const key = found && resolve(found, { file, variable: v.name });
       if (key?.public) continue;
       const token = key ? null : secretToken(v.name.slice(prefix.length), v.value);

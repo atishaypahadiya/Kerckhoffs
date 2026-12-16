@@ -2,6 +2,43 @@
 
 Each section is the release's notes, as published.
 
+## 0.5.2 (2026-12-16)
+
+Docker Compose files are read, with a YAML reader of Kerckhoffs's own, and keys known only from their issuers' examples are recognised in those examples' shapes.
+
+### Baseline-affecting
+
+- **A key in a compose file's `environment`** is fingerprinted by its variable, as in an `.env` file (`secret-in-repo|docker-compose.yml|SUPABASE_SERVICE_KEY|1`), not by its issuer and kind (`…|supabase-secret key|1`), which no longer matches.
+- **A Dockerfile a compose file builds with another context** is judged against that context. A finding from the Dockerfile's own directory may go, and one from the compose context is fingerprinted by its root-relative path (`dockerfile-copies-env|docker/api.Dockerfile|services/api/.env`).
+- Every other fingerprint stays as it was.
+
+### Added
+
+- **A YAML subset reader** (`lib/yaml.js`), written so workflow files can use it later: block and flow mappings and sequences, plain, single- and double-quoted scalars, literal and folded block scalars, comments, anchors, aliases and merge keys (`<<`). Values are never converted, so `on:` and `no` stay as written. Anything else (a tag, a directive, a complex key, a second document, a tab in indentation, a duplicate key, an alias to an anchor not defined before it) makes that file partial, naming its line. Aliases may expand to at most 10,000 nodes and nesting goes 64 deep, so a "billion laughs" file is refused, not a hang.
+- **Compose files** (`compose.yaml`, `docker-compose.yml` and their `override` and suffixed variants):
+  - `environment:`, as a map or a list, is judged as an `.env` file's lines are: a recognised key is an error, a documented secret name a warning. `${NAME}` is Compose filling the value in, and is fine. A variable written once in an anchor and merged into several services is reported once, where it is written. The fix keeps the compose file committed: `NAME: ${NAME}`, or a top-level `secrets:` entry.
+  - `env_file:` names environment files, whatever they are called, judged committed or ignored like an `.env` file.
+  - `build:` gives `dockerfile-copies-env` the context and Dockerfile to judge, including a Dockerfile no name pattern would find; a secret-named `build: args` entry is `secret-build-arg` at the compose file, with `build: secrets:` as the fix. A Git URL as a context, a path outside the scan root and an inline Dockerfile are notes.
+- **Keys from issuers' examples** (SEC-03; sources S92, S94, S95): a Resend API key in the shape of Resend's example (`re_`, 8, an underscore, 24), or any `re_` value under a Resend variable name; a QStash signing key in the shape of Upstash's (`sig_`, 28); a Pinecone key in its documented format (`pckey_<label>_` and 32 hex). Short `re_` words, such as Python's `re_compile`, are not keys. Pinecone's `pcsk_` has only `pcsk_abc123` as its example, so it stays known by name only.
+- **Documented examples are not secrets under a secret name either**: Upstash's published local signing key, AWS's example key ID, and Resend's and Pinecone's example keys.
+- **Fixtures**: two new pairs, `secret-in-repo-compose` (k59, 6 planted, 9 decoys) and `dockerfile-compose` (k60, 2 planted, 4 decoys).
+
+### Changed
+
+- A name-only warning keeps an issuer's name as written ("a name that says Twilio's auth token"); 0.5.1 lower-cased it.
+- The scope page no longer lists Compose under what is not read. Three planning sections left `fixtures/CATALOGUE.md`, which only catalogues what is built.
+
+### Exit codes on existing projects
+
+- **0 to 1**: a committed compose file with a documented secret name in `environment:` or a secret-named build arg; a file named by `env_file` holding a secret name; a Dockerfile whose compose context holds an `.env` that nothing excludes; a Resend, QStash or Pinecone key in those shapes anywhere, history included.
+- **0 to 3**: a project with no other findings whose compose file uses YAML outside the subset. That includes Compose's own `!reset` and `!override` tags in override files.
+- **1 to 0**: a project whose only finding was `dockerfile-copies-env` against the Dockerfile's own directory, when its compose context holds no `.env`; or a documented example value under a secret name.
+- Nothing else moves.
+
+### Contract changes
+
+- None. The check list and the config file are unchanged; a compose file outside the YAML subset is a new reason for a partial run.
+
 ## 0.5.1 (2026-12-16)
 
 Git history is read through worktrees, submodules and shared object stores, newest first, and says whether a key was pushed. More issuers' keys are known, by prefix or by name.

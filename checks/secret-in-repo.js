@@ -13,9 +13,15 @@
 //   - in any text file: a key its issuer documents as secret (lib/keys.js:
 //     Stripe secret and restricted keys, Supabase secret keys, a
 //     service_role JWT), error;
-//   - in an .env file: a variable whose name says secret (as in
-//     secret-public-prefix) with a value that is not a placeholder, warning:
-//     the name is the evidence, not the value.
+//   - in an .env file, a file a compose file names as an env_file, or a
+//     compose service's environment: a variable whose name says secret (as
+//     in secret-public-prefix) with a value that is not a placeholder,
+//     warning: the name is the evidence, not the value. ${VAR} is Compose
+//     filling the value in, not a value. A Resend variable's re_ value is a
+//     key (lib/keys.js, classifyNamed).
+// A compose file outside the YAML subset Kerckhoffs reads is not read for
+// its variables, and the run is partial; keys in it are still found by
+// value.
 // A documented test key (sk_test_, rk_test_) in tests, fixtures, examples
 // or docs is what SEC-08 asks for, and is not reported. Placeholders in
 // .env.example files are not values.
@@ -24,9 +30,10 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { walk, isEnvFile, parse } from '../lib/env.js';
+import { walk, within, isEnvFile, parse } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
-import { findKeys, keyPhrase, rotation, misuse, issuerOf } from '../lib/keys.js';
+import { findKeys, classifyNamed, keyPhrase, rotation, misuse, issuerOf } from '../lib/keys.js';
+import { composeFiles, readCompose } from '../lib/compose.js';
 import { resolver } from '../lib/issuers.js';
 import { ignoredBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
@@ -42,6 +49,16 @@ const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|\$[A-Z_]+|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
 const MAX = 1024 * 1024;
 
+// What a compose value holds as written [S100]: null when the whole value
+// is one variable Compose fills in ($NAME, ${NAME}, ${NAME:?error}); the
+// default of ${NAME:-default}, which is written in the file; otherwise the
+// value itself, $$ and all.
+function interpolated(value) {
+  if (value === null || /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?::?\?[^}]*)?\})$/.test(value)) return null;
+  const d = value.match(/^\$\{[A-Za-z_]\w*:?-([^}]*)\}$/);
+  return d ? (d[1] || null) : value;
+}
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -51,6 +68,23 @@ export function run(root) {
   const resolve = resolver(root);
   if (index.reason && index.reason !== 'no .git at the scan root') notes.push(`git index: ${index.reason}; .gitignore rules decide what is committed`);
   const files = walk(root, (n) => TEXT.test(n) || NAMED.test(n) || isEnvFile(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
+  // Compose files: each service's environment, by line, and the files they
+  // name as env_file, which are environment files whatever their names.
+  const composed = new Map();
+  const envNamed = new Set();
+  for (const file of composeFiles(root)) perFile(gaps, file, () => {
+    const c = readCompose(root, file);
+    if (c.error) { gaps.push(c.error); return; }
+    notes.push(...c.notes);
+    const vars = [];
+    const seen = new Set();
+    for (const svc of c.services) {
+      for (const v of svc.environment) if (!seen.has(v.node)) { seen.add(v.node); vars.push(v); }
+      for (const e of svc.envFiles) if (within(root, join(root, e.path))) envNamed.add(e.path);
+    }
+    composed.set(file, vars);
+  });
+  for (const f of envNamed) if (!files.includes(f)) files.push(f);
   // Every place each secret value appears, ignored files included: rotating
   // a key means changing every copy, so a fix lists them all.
   const texts = new Map();
@@ -75,11 +109,22 @@ export function run(root) {
     const state = isTracked ? 'committed' : index.paths ? 'not committed yet, but no .gitignore rule keeps it out of the next git add' : 'not covered by any .gitignore rule, so it is committed with the rest';
     const lines = text.split('\n');
     const lineAt = (i) => { let n = 0; let at = 0; while (n < lines.length && at + lines[n].length + 1 <= i) { at += lines[n].length + 1; n++; } return { line: n + 1, column: i - at + 1 }; };
-    const env = isEnvFile(basename(file));
-    const vars = env ? parse(text) : [];
+    const compose = composed.has(file);
+    const env = isEnvFile(basename(file)) || envNamed.has(file);
+    const vars = env ? parse(text) : compose ? composed.get(file).map((v) => ({ ...v, value: interpolated(v.value) })).filter((v) => v.value !== null) : [];
+    // A compose file stays committed: its fix is Compose's own way in.
+    const keepOut = (name) => (compose
+      ? `write ${name ? `${name}: \${${name}}` : 'the value as ${NAME}'} in the compose file, which Compose fills in from the shell or from an .env file that .gitignore covers, or make it a secret (a top-level secrets: entry, named under the service's secrets:)`
+      : `read it from the environment, and add the file to .gitignore${index.paths?.has(file) ? ' and untrack it (git rm --cached)' : ''}`);
     const counts = {};
     const keyLines = new Set();
-    for (const found of findKeys(text)) {
+    const named = vars.flatMap((v) => {
+      const key = findKeys(v.value).length ? null : classifyNamed(v.value, v.name);
+      if (!key) return [];
+      const at = lines[v.line - 1].indexOf(v.value);
+      return [{ index: lines.slice(0, v.line - 1).reduce((n, l) => n + l.length + 1, 0) + Math.max(at, 0), length: v.value.length, value: v.value, key }];
+    });
+    for (const found of [...findKeys(text), ...named]) {
       const at = lineAt(found.index);
       const variable = vars.find((v) => v.line === at.line)?.name;
       const k = { ...found, key: resolve(found.key, { file, variable, text }) };
@@ -96,7 +141,7 @@ export function run(root) {
         check: CHECK,
         severity: !isTracked && index.paths ? 'warning' : 'error',
         fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
-        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: read it from the environment, and add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}.`,
+        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: ${keepOut(variable)}.`,
         floor: 'security',
         detection: [env ? 'config' : 'static'],
         rules: ['SEC-04'],
@@ -109,22 +154,24 @@ export function run(root) {
           ...(variable ? { variable } : {}),
           basis: 'value',
           secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
-          fix: { kind: 'guided', locations: [...locations, ...copies], note: `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
+          fix: { kind: 'guided', locations: [...locations, ...copies], note: `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: [k.value] }));
     }
-    if (!env || EXAMPLE.test(file)) return;
+    if (!(env || compose) || EXAMPLE.test(file)) return;
+    const names = {};
     for (const v of vars) {
       if (keyLines.has(v.line) || PLACEHOLDER.test(v.value)) continue;
       const token = secretToken(v.name, v.value);
       if (!token) continue;
+      names[v.name] = (names[v.name] ?? 0) + 1;
       const locations = [{ file, line: v.line }];
       findings.push(finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         severity: 'warning',
-        fingerprint: fingerprint(CHECK, file, v.name),
-        message: `${file}:${v.line} sets ${v.name}, a name that says ${token.replace('_', ' ').toLowerCase()}, to a value, and the file is ${state}. Kerckhoffs does not recognise the value as a key, so only the name says it is secret. If it is, rotate it and move it out of the repository: read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values.`,
+        fingerprint: fingerprint(CHECK, file, v.name, ...(names[v.name] > 1 ? [String(names[v.name])] : [])),
+        message: `${file}:${v.line} sets ${v.name}, a name that says ${/^[A-Z_]+$/.test(token) ? token.replace(/_/g, ' ').toLowerCase() : token}, to a value, and the file is ${state}. Kerckhoffs does not recognise the value as a key, so only the name says it is secret. If it is, rotate it and move it out of the repository: ${compose ? keepOut(v.name) : `read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values`}.`,
         floor: 'security',
         detection: ['config'],
         rules: ['SEC-04'],
@@ -136,7 +183,7 @@ export function run(root) {
           top10: ['A07:2025', 'A01:2025'],
           variable: v.name,
           basis: 'name',
-          fix: { kind: 'guided', locations, note: 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
+          fix: { kind: 'guided', locations, note: compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
       }, { forbidden: v.value.length >= 8 ? [v.value] : [] }));
     }

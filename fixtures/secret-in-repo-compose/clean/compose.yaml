@@ -1,0 +1,24 @@
+# Kerckhoffs fixture. Local only, never run or deployed.
+x-mail: &mail
+  RESEND_API_KEY: ${RESEND_API_KEY}
+  MAIL_FROM: shop@example.test
+  RESEND_AUDIENCE_ID: re_aud_1
+services:
+  web:
+    image: node:22-slim
+    env_file:
+      - .env
+    environment:
+      <<: *mail
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN}
+      QSTASH_CURRENT_SIGNING_KEY: KERCKHOFFS_QSTASH_EXAMPLE_PHXXXX
+  worker:
+    image: node:22-slim
+    environment:
+      - NODE_ENV=production
+      - PINECONE_INDEX=products
+      - QSTASH_TOKEN
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
