@@ -33,14 +33,15 @@ const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|sample
 const MORE = [['JWT'], ['SIGNING'], ['HMAC'], ['SALT'], ['API', 'KEY'], ['SESSION', 'KEY'], ['COOKIE', 'KEY'], ['ENCRYPTION', 'KEY'], ['PRIVATE', 'KEY']];
 const WHERE_TAILS = ['FILE', 'PATH', 'DIR', 'URL', 'URI', 'ENDPOINT', 'HOST', 'NAME'];
 
-// What makes a name secret, or null.
+// What makes a name secret, with its article ("a password", "Resend's API
+// key"), or null.
 function secretName(name) {
   const parts = name.toUpperCase().split(/_+/).filter(Boolean);
   if (WHERE_TAILS.includes(parts.at(-1)) || parts.some((p) => ['PUBLIC', 'PUBLISHABLE', 'ANON'].includes(p))) return null;
   const t = secretToken(name, 'x');
-  if (t) return t.replace('_', ' ').toLowerCase();
+  if (t) return /'s /.test(t) ? t : `a ${t.replace('_', ' ').toLowerCase()}`;
   const hit = MORE.find((seq) => parts.some((_, i) => seq.every((s, j) => parts[i + j] === s)));
-  return hit ? hit.join(' ').toLowerCase() : null;
+  return hit ? `a ${hit.join(' ').toLowerCase()}` : null;
 }
 
 // The environment read ending at token i - 1, scanning back from the
@@ -100,7 +101,7 @@ export function run(root) {
       reads++;
       if (!f.literal) continue;
       const key = findKeys(f.literal).map((k) => ({ ...k, key: resolve(k.key, { file, variable: f.name, text }) })).find((k) => !k.key.public && k.index === 0 && k.length === f.literal.length);
-      const why = key ? `the fallback is ${keyPhrase(key.key)}` : secretName(f.name) ? `${f.name} names a ${secretName(f.name)}` : null;
+      const why = key ? `the fallback is ${keyPhrase(key.key)}` : secretName(f.name) ? `${f.name} names ${secretName(f.name)}` : null;
       if (!why) continue;
       counts[f.name] = (counts[f.name] ?? 0) + 1;
       const t = tokens[f.at];

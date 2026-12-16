@@ -19,6 +19,7 @@ import { open as openGit, applyDelta } from '../lib/gitobjects.js';
 import { resolver } from '../lib/issuers.js';
 import { findKeysWindowed } from '../lib/keys.js';
 import { BUDGETS } from '../checks/secret-in-history.js';
+import { secretToken } from '../checks/secret-public-prefix.js';
 import { keyPhrase as phraseOf } from '../lib/keys.js';
 import { globMatcher } from '../lib/git.js';
 import { queryParams } from '../checks/secret-in-url.js';
@@ -1149,48 +1150,196 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   rmSync(repo, { recursive: true, force: true });
 }
 
-// secret-in-history's two budgets: lockfiles, and everything else. Each
-// stops only its own versions, and the reason names which was passed. The
-// budgets are lowered here so no test writes a gigabyte.
-{
-  const M = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
-  const repo = join(UNIT, 'history-budgets');
+// secret-in-history's two budgets: lockfiles, and everything else. History
+// is read newest first, so past a budget the oldest versions go unread and
+// the reason names where reading stopped. The budgets are lowered here so
+// no test writes a gigabyte.
+const M5 = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
+const gitRepo = (name) => {
+  const repo = join(UNIT, name);
   rmSync(repo, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
-  // Commits are read oldest first, by time then id: distinct dates keep the
-  // order fixed when the test runs within one second.
+  const g = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' }).trim();
+  g('init', '-q', '-b', 'main');
+  // Commits are ordered by time, then id: distinct dates keep the order
+  // fixed when a test runs within one second.
   let when = 1767000000;
   const commit = (files, message) => {
-    for (const [f, t] of Object.entries(files)) writeFileSync(join(repo, f), t);
+    for (const [f, t] of Object.entries(files)) { mkdirSync(dirname(join(repo, f)), { recursive: true }); if (t === null) rmSync(join(repo, f)); else writeFileSync(join(repo, f), t); }
     g('add', '-A');
     const date = `${when += 60} +0000`;
     execFileSync('git', ['-C', repo, '-c', 'user.name=Kerckhoffs unit', '-c', 'user.email=unit@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], { env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+    return g('rev-parse', 'HEAD');
   };
+  return { repo, g, commit };
+};
+const key5 = (tag) => ['sk', 'test', M5, tag].join('_');
+const fileOf = (f) => f.where.locations[0].file;
+{
+  const { repo, commit } = gitRepo('history-budgets');
   const filler = (n, tag) => `${tag}\n${'x'.repeat(60 * 1024)}\n${n}\n`;
-  g('init', '-q', '-b', 'main');
-  commit({ 'yarn.lock': `# yarn lockfile v1\nregistry-token "${['sk', 'test', M, 'yarn'].join('_')}"\n`, 'server.js': `export const k = '${['sk', 'test', M, 'server'].join('_')}';\n` }, 'keys');
-  commit({ 'yarn.lock': '# yarn lockfile v1\n', 'server.js': 'export const k = process.env.K;\n' }, 'keys out');
-  for (let i = 0; i < 3; i++) commit({ 'package-lock.json': filler(i, '{"lockfileVersion": 3}'), 'notes.md': filler(i, '# notes') }, `churn ${i}`);
+  commit({ 'yarn.lock': `# yarn lockfile v1\nregistry-token "${key5('yarn')}"\n`, 'server.js': `export const k = '${key5('server')}';\n` }, 'old keys');
+  commit({ 'yarn.lock': '# yarn lockfile v1\n', 'server.js': 'export const k = process.env.K;\n' }, 'old keys out');
+  const churn = [];
+  for (let i = 0; i < 3; i++) churn.push(commit({ 'package-lock.json': filler(i, '{"lockfileVersion": 3}'), 'notes.md': filler(i, '# notes') }, `churn ${i}`));
+  commit({ 'bun.lock': `{ "lockfileVersion": 1, "token": "${key5('bun')}" }\n`, 'config.js': `export const k = '${key5('config')}';\n` }, 'new keys');
+  commit({ 'bun.lock': '{ "lockfileVersion": 1 }\n', 'config.js': 'export const k = process.env.K;\n' }, 'new keys out');
   const saved = { ...BUDGETS };
   try {
     BUDGETS.lockfiles = 100 * 1024;
     const r = scan(repo, { only: ['secret-in-history'] });
-    ok('history budgets: past the lockfile budget the run is partial and the reason names it, not the other one', r.status === 'partial' && /the lockfile budget \(100 KB of package-lock\.json, npm-shrinkwrap\.json, pnpm-lock\.yaml, yarn\.lock, bun\.lock versions\) was passed; 2 lockfile versions not read/.test(r.reason) && !/other than lockfiles/.test(r.reason), r.reason);
-    ok('history budgets: other files are still read past the lockfile budget, and yarn.lock is read', r.findings.length === 2 && r.findings.some((f) => f.where.locations[0].file === 'yarn.lock') && r.findings.some((f) => f.where.locations[0].file === 'server.js'));
+    ok('history budgets: past the lockfile budget, newest first: the new lockfile key is found, the old one is not, and the reason names where reading stopped', r.status === 'partial' && r.reason.includes(`history is read newest first, so 4 lockfile versions from commit ${churn[1].slice(0, 12)}`) && !/other than lockfiles/.test(r.reason) && r.findings.map(fileOf).sort().join() === 'bun.lock,config.js,server.js', `${r.reason} | ${r.findings.map(fileOf)}`);
     Object.assign(BUDGETS, saved, { other: 100 * 1024 });
     const o = scan(repo, { only: ['secret-in-history'] });
-    ok('history budgets: past the other budget the reason names it, and lockfiles are still read', o.status === 'partial' && /the budget for files other than lockfiles \(100 KB\) was passed; 2 file versions not read/.test(o.reason) && !/the lockfile budget/.test(o.reason), o.reason);
+    ok('history budgets: past the other budget, the old key is unread, lockfiles are all read, and the reason names the commit', o.status === 'partial' && o.reason.includes(`so 4 file versions from commit ${churn[1].slice(0, 12)}`) && !/the lockfile budget/.test(o.reason) && o.findings.map(fileOf).sort().join() === 'bun.lock,config.js,yarn.lock', `${o.reason} | ${o.findings.map(fileOf)}`);
     Object.assign(BUDGETS, saved);
     const full = scan(repo, { only: ['secret-in-history'] });
-    ok('history budgets: under both, the run is complete', full.status === 'complete' && full.findings.length === 2);
-    writeFileSync(join(repo, 'yarn.lock'), `# yarn lockfile v1\nregistry-token "${['sk', 'test', M, 'yarn'].join('_')}"\n`);
-    const still = scan(repo, { only: ['secret-in-history'] });
-    ok('history: a key still in yarn.lock, which secret-in-repo does not read, is reported, saying where it is', still.findings.some((f) => /still in yarn\.lock, a lockfile secret-in-repo does not read/.test(f.message)) && !JSON.stringify(still).includes(M));
+    ok('history budgets: under both, the run is complete and every key is found', full.status === 'complete' && full.findings.length === 4);
+    writeFileSync(join(repo, 'yarn.lock'), `# yarn lockfile v1\nregistry-token "${key5('yarn')}"\n`);
+    writeFileSync(join(repo, 'bun.lock'), `{ "lockfileVersion": 1, "token": "${key5('bun')}" }\n`);
+    const now = scan(repo, { only: ['secret-in-history', 'secret-in-repo'] });
+    ok('secret-in-repo reads the current yarn.lock and bun.lock, and history leaves those keys to it', ['yarn.lock', 'bun.lock'].every((f) => now.findings.some((x) => x.check === 'secret-in-repo' && fileOf(x) === f) && !now.findings.some((x) => x.check === 'secret-in-history' && fileOf(x) === f)) && !JSON.stringify(now).includes(M5), now.findings.map((x) => `${x.check} ${fileOf(x)}`).join());
   } finally {
     Object.assign(BUDGETS, saved);
     rmSync(repo, { recursive: true, force: true });
   }
+}
+
+// Pushed or not: a key only in commits no remote branch reaches is to be
+// taken out before pushing; one a remote branch reaches, or in a clone with
+// no remote branch, is to be rotated.
+{
+  const { repo, g, commit } = gitRepo('history-remotes');
+  commit({ 'a.js': `export const k = '${key5('pushed')}';\n` }, 'pushed key');
+  const pushedAt = commit({ 'a.js': 'export const k = process.env.K;\n' }, 'pushed key out');
+  commit({ 'b.js': `export const k = '${key5('local')}';\n` }, 'local key');
+  commit({ 'b.js': 'export const k = process.env.K;\n' }, 'local key out');
+  const none = scan(repo, { only: ['secret-in-history'] });
+  ok('remotes: with no remote branch, every key is to be rotated', none.findings.length === 2 && none.findings.every((f) => !/has not been pushed/.test(f.message)));
+  g('update-ref', 'refs/remotes/origin/main', pushedAt);
+  const r = scan(repo, { only: ['secret-in-history'] });
+  const by = Object.fromEntries(r.findings.map((f) => [fileOf(f), f]));
+  ok('remotes: a key a remote branch reaches is to be rotated', /Rotate the key/.test(by['a.js']?.message) && !/has not been pushed/.test(by['a.js']?.message));
+  ok('remotes: a key only in local commits is to be taken out before pushing', /has not been pushed, as far as this clone knows/.test(by['b.js']?.message) && /git rebase -i/.test(by['b.js']?.kerckhoffs.fix.note), by['b.js']?.message);
+  const saved = { ...BUDGETS };
+  try {
+    BUDGETS.other = 100;
+    const cut = scan(repo, { only: ['secret-in-history'] });
+    ok('remotes: when a budget leaves versions unread, the local key is still found but not called unpushed', cut.findings.length === 1 && fileOf(cut.findings[0]) === 'b.js' && !/has not been pushed/.test(cut.findings[0].message), cut.findings.map((f) => `${fileOf(f)} ${f.message.slice(0, 60)}`).join());
+  } finally { Object.assign(BUDGETS, saved); }
+  g('pack-refs', '--all');
+  const packed = scan(repo, { only: ['secret-in-history'] });
+  ok('remotes: a packed remote branch counts the same', packed.findings.filter((f) => /has not been pushed/.test(f.message)).map(fileOf).join() === 'b.js');
+  g('update-ref', 'refs/remotes/origin/main', g('rev-parse', 'HEAD'));
+  const all = scan(repo, { only: ['secret-in-history'] });
+  ok('remotes: once a remote branch has every commit, both keys are to be rotated', all.findings.length === 2 && all.findings.every((f) => !/has not been pushed/.test(f.message)));
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// history.since: a commit (full or abbreviated) or a date; versions
+// introduced before it are left out, in a note; a commit that is not there
+// refuses the scan.
+{
+  const { repo, commit } = gitRepo('history-since');
+  commit({ 'a.js': `export const k = '${key5('early')}';\n` }, 'early key');
+  commit({ 'a.js': 'export const k = process.env.K;\n' }, 'early key out');
+  const cutAt = commit({ 'b.js': `export const k = '${key5('late')}';\n` }, 'late key');
+  commit({ 'b.js': 'export const k = process.env.K;\n' }, 'late key out');
+  const withSince = (since) => { writeFileSync(join(repo, 'kerckhoffs.config.json'), JSON.stringify({ history: { since } })); return scan(repo, { only: ['secret-in-history'] }); };
+  for (const [label, value] of [['a full commit id', cutAt], ['an abbreviated commit id', cutAt.slice(0, 9)], ['a date', new Date((1767000000 + 170) * 1000).toISOString().slice(0, 19) + 'Z']]) {
+    const r = withSince(value);
+    ok(`since: ${label} leaves out the earlier versions, in a note, not a gap`, r.status === 'complete' && r.findings.map(fileOf).join() === 'b.js' && JSON.stringify(r.kerckhoffs).includes(`history.since in kerckhoffs.config.json is ${value}: 2 earlier commits not read`), `${r.status} ${r.findings.map(fileOf)} ${r.reason ?? ''}`);
+  }
+  const later = new Date((1767000000 + 150) * 1000).toISOString().slice(0, 19) + 'Z';
+  writeFileSync(join(repo, 'c.js'), `export const k = '${key5('backdated')}';\n`);
+  execFileSync('git', ['-C', repo, 'add', '-A']);
+  execFileSync('git', ['-C', repo, '-c', 'user.name=u', '-c', 'user.email=u@kerckhoffs.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'backdated'], { env: { ...process.env, GIT_AUTHOR_DATE: '1700000000 +0000', GIT_COMMITTER_DATE: '1700000000 +0000' } });
+  commit({ 'c.js': 'export const k = process.env.K;\n' }, 'backdated key out');
+  const back = withSince(later);
+  ok('since: a commit backdated on top of newer history is still read', back.findings.some((f) => fileOf(f) === 'c.js'), back.findings.map(fileOf).join());
+  const unknown = withSince('0000000deadbeef');
+  ok('since: a commit that is not in .git refuses the scan', unknown.status === 'refused' && /history\.since is 0000000deadbeef, which is no commit in \.git/.test(unknown.reason), unknown.reason);
+  const bad = withSince('2026-02-30');
+  ok('since: a date that does not exist refuses the scan', bad.status === 'refused' && /which is not a date/.test(bad.reason), bad.reason);
+  const tree = execFileSync('git', ['-C', repo, 'rev-parse', `${cutAt}^{tree}`], { encoding: 'utf8' }).trim();
+  const notCommit = withSince(tree);
+  ok('since: an id that is not a commit refuses the scan', notCommit.status === 'refused' && /which is a tree, not a commit/.test(notCommit.reason), notCommit.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// .git files, commondir and alternates, as git writes them: a worktree and
+// a clone made with --shared. What they name but is not there is a gap.
+{
+  const { repo, g, commit } = gitRepo('history-layout');
+  commit({ 'a.js': `export const k = '${key5('layout')}';\n` }, 'key');
+  commit({ 'a.js': 'export const k = process.env.K;\n' }, 'key out');
+  const wt = join(UNIT, 'history-layout-wt');
+  rmSync(wt, { recursive: true, force: true });
+  g('worktree', 'add', '-q', wt, '-b', 'side');
+  const w = scan(wt, { only: ['secret-in-history'] });
+  ok('layout: a worktree (.git file, commondir) is read through to the shared objects', w.status === 'complete' && w.findings.length === 1, `${w.status} ${w.reason ?? ''}`);
+  const shared = join(UNIT, 'history-layout-shared');
+  rmSync(shared, { recursive: true, force: true });
+  execFileSync('git', ['clone', '-q', '--shared', repo, shared]);
+  const sh = scan(shared, { only: ['secret-in-history'] });
+  ok('layout: a clone made with --shared reads its alternate store', sh.status === 'complete' && sh.findings.length === 1, `${sh.status} ${sh.reason ?? ''}`);
+  writeFileSync(join(shared, '.git', 'objects', 'info', 'alternates'), `${join(UNIT, 'gone', 'objects')}\n`);
+  const gone = scan(shared, { only: ['secret-in-history'] });
+  ok('layout: an alternate store that is not there is named, and the run is partial', gone.status === 'partial' && /objects\/info\/alternates names .*gone\/objects, which is not here, so the objects stored there were not read/.test(gone.reason), gone.reason);
+  writeFileSync(join(wt, '.git'), 'gitdir: ../nowhere/.git/worktrees/x\n');
+  const lost = scan(wt, { only: ['secret-in-history'] });
+  ok('layout: a .git file naming a directory that is not there is a gap, named', lost.status === 'partial' && /\.git names \.\.\/nowhere\/\.git\/worktrees\/x as its git directory, which is not here/.test(lost.reason), lost.reason);
+  for (const d of [wt, shared]) rmSync(d, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// Objects the history names but .git does not hold: in a partial clone, a
+// named reason with how to fetch them; otherwise, damage, named as such.
+{
+  const { repo, g, commit } = gitRepo('history-partial');
+  commit({ 'a.js': `export const k = '${key5('partial')}';\n` }, 'key');
+  commit({ 'a.js': 'export const k = process.env.K;\n' }, 'key out');
+  const blob = g('rev-parse', 'HEAD~1:a.js');
+  rmSync(join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  const damaged = scan(repo, { only: ['secret-in-history'] });
+  ok('partial clones: a missing object in a full clone is a gap that says to run git fsck', damaged.status === 'partial' && /1 object named by a commit or tree is not in \.git, so what it holds was not read; git fsck says which/.test(damaged.reason), damaged.reason);
+  g('config', 'extensions.partialClone', 'origin');
+  const partial = scan(repo, { only: ['secret-in-history'] });
+  ok('partial clones: extensions.partialClone names the reason and the fix', partial.status === 'partial' && /this is a partial clone \(extensions\.partialClone is set in \.git\/config\), so 1 object it never fetched was not read; fetch them \(remove the remote's partialclonefilter setting, then git fetch --refetch\) or clone in full/.test(partial.reason), partial.reason);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// The seven issuers of 0.5.1: Vercel by its documented prefixes; Resend,
+// Twilio, Upstash, Pinecone, Mailgun and Postmark by the names their
+// documentation gives (no documented prefix); identifiers and documented
+// test values are not secrets.
+{
+  const tail = 'KERCKHOFFSFIXTURENOTAKEY';
+  for (const [prefix, kind] of [['vcp', 'personal access token'], ['vci', 'integration token'], ['vca', 'app access token'], ['vcr', 'app refresh token'], ['vck', 'AI Gateway API key']]) {
+    const found = findKeysWindowed(`t = "${[prefix, tail].join('_')}"`);
+    ok(`issuers: Vercel's ${prefix}_ is read as its ${kind}`, found.length === 1 && found[0].key.issuer === 'vercel' && found[0].key.kind === kind);
+  }
+  ok('issuers: a word that starts vcp_ but is short is not a key', findKeysWindowed('vcp_abc').length === 0);
+  const names = ['RESEND_API_KEY', 'TWILIO_AUTH_TOKEN', 'TWILIO_API_SECRET', 'UPSTASH_REDIS_REST_TOKEN', 'QSTASH_TOKEN', 'QSTASH_CURRENT_SIGNING_KEY', 'PINECONE_API_KEY', 'MAILGUN_API_KEY', 'POSTMARK_SERVER_TOKEN', 'POSTMARK_ACCOUNT_TOKEN', 'VERCEL_TOKEN', 'AI_GATEWAY_API_KEY', 'BLOB_READ_WRITE_TOKEN'];
+  const missed = names.filter((n) => !secretToken(n, M5));
+  ok('issuers: every documented secret name of the name-only issuers is a secret name', !missed.length, missed.join());
+  ok('issuers: the same names behind a public prefix are caught', secretToken('RESEND_API_KEY', M5) === "Resend's API key");
+  ok('issuers: names the documentation gives identifiers are not secrets', ['TWILIO_ACCOUNT_SID', 'TWILIO_API_KEY', 'PINECONE_API_KEY_ID', 'UPSTASH_REDIS_REST_URL'].every((n) => !secretToken(n, M5)));
+  ok('issuers: a Twilio SID is an identifier, even under a secret name', !secretToken('TWILIO_API_SECRET', `SK${'0123456789abcdef'.repeat(2)}`) && !secretToken('APP_SECRET', `AC${'0123456789abcdef'.repeat(2)}`));
+  ok("issuers: Postmark's documented test token is not a secret", !secretToken('POSTMARK_SERVER_TOKEN', 'POSTMARK_API_TEST'));
+  const fb = join(UNIT, 'firebase-env');
+  rmSync(fb, { recursive: true, force: true });
+  mkdirSync(fb, { recursive: true });
+  const gkey = ['AIza', 'Sy', M5, '12345'].join('');
+  writeFileSync(join(fb, 'package.json'), JSON.stringify({ name: 'x', dependencies: { firebase: '11' } }));
+  writeFileSync(join(fb, '.env.local'), `VITE_FIREBASE_API_KEY=${gkey}\nVITE_MAPS_API_KEY=${gkey.replace('12345', '67890')}\n`);
+  const r = scan(fb, { only: ['google-api-key'] });
+  ok('google-api-key: a Firebase key in an environment file is info, and another Google key beside it is not', r.findings.length === 1 && r.findings[0].severity === 'info' && /VITE_FIREBASE_API_KEY, a Firebase config's apiKey/.test(r.findings[0].message) && !JSON.stringify(r).includes(M5), r.findings.map((f) => f.message.slice(0, 80)).join());
+  writeFileSync(join(fb, 'package.json'), JSON.stringify({ name: 'x', dependencies: { firebase: '11', '@google/genai': '1' } }));
+  ok('google-api-key: in a Gemini project the env key is not info here (it is a secret)', scan(fb, { only: ['google-api-key'] }).findings.length === 0);
+  rmSync(fb, { recursive: true, force: true });
+  const resendWebhook = resolver(UNIT)(classify(`whsec_${tail}12`), { variable: 'RESEND_WEBHOOK_SECRET' });
+  ok('issuers: a whsec_ secret under a RESEND name is named Resend\'s', phraseOf(resendWebhook) === 'a Resend webhook signing secret');
 }
 
 // secret-in-history: a parent missing from a clone that is not marked

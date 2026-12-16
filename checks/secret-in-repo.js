@@ -36,7 +36,7 @@ import { checked } from '../lib/extension.js';
 
 export const CHECK = 'secret-in-repo';
 export const TEXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|ini|cfg|conf|properties|sh|bash|zsh|py|rb|go|java|kt|php|cs|rs|swift|vue|svelte|astro|html?|md|txt|tf|tfvars|sql|xml|gradle|npmrc|env)$/i;
-export const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass)$/;
+export const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass|yarn\.lock|bun\.lock)$/;
 export const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|\$[A-Z_]+|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;

@@ -2,6 +2,41 @@
 
 Each section is the release's notes, as published.
 
+## 0.5.1 (2026-12-16)
+
+Git history is read through worktrees, submodules and shared object stores, newest first, and says whether a key was pushed. More issuers' keys are known, by prefix or by name.
+
+### Baseline-affecting
+
+- **A key in the current `yarn.lock` or `bun.lock`** is reported by `secret-in-repo` (`secret-in-repo|yarn.lock|…`), which now reads both. In 0.5.0 `secret-in-history` reported it as still in that file, under its own fingerprint, which no longer matches.
+- **Past a history budget**, the newest versions are read and the oldest are not (0.5.0 read oldest first), so a history over budget can report different keys.
+- Every other fingerprint stays as it was. A key is still reported at the oldest commit that has it.
+
+### Added
+
+- **Pushed or not** (SEC-04). A key only in commits no remote branch reaches has not left the clone: the finding says to take it out of the local commits before pushing (`git commit --amend`, `git rebase -i`). A key a remote branch reaches, or in a clone with no remote branches, is to be rotated, as before. "Not pushed" is said only when every version was read: past a budget or `history.since`, with an object missing, or with a remote branch's tree unreadable, the key is to be rotated.
+- **`history.since`** in `kerckhoffs.config.json`: a commit id (7 to 40 hex characters) or a date. Versions introduced before it are not read, and a note says how many commits were left out (a date is judged by committer times, so a commit counts as before it only when its ancestors do too); it is the owner's choice, so the run stays complete. A commit that is not in `.git`, an id that is not a commit, or a date that does not exist refuses the scan.
+- **Worktrees, submodules and shared stores.** A `.git` file is followed to its `gitdir`, and to `commondir` for a worktree; `objects/info/alternates` is followed, chains included, as `git clone --shared` writes it. A `.git` file or an alternate that names a directory that is not there makes the run partial, naming it (0.5.0 left the history unread, in a note).
+- **Partial clones** (a `.promisor` pack, or `extensions.partialClone`): objects never fetched make the run partial, with the fix (remove the remote's `partialclonefilter`, then `git fetch --refetch`, or clone in full). An object missing from a full clone is named as damage, with `git fsck` (0.5.0 skipped it silently).
+- **Newest first.** History is read in two passes: every tree, then the file versions newest first, so past a budget the oldest go unread and the reason names the commit where reading stopped.
+- **`secret-in-repo` reads `yarn.lock` and `bun.lock`.**
+- **Firebase keys in environment files** (`NEXT_PUBLIC_FIREBASE_API_KEY`, `VITE_FIREBASE_API_KEY`, `FIREBASE_API_KEY`) get the same `google-api-key` info finding as a Firebase config in code.
+- **Seven issuers** (SEC-03; sources S90 to S97). Vercel tokens by their documented prefixes (`vcp_`, `vci_`, `vca_`, `vcr_`, `vck_`). Resend, Twilio, Upstash, Pinecone, Mailgun and Postmark document no prefix, so their keys are known by the names their documentation gives them (`RESEND_API_KEY`, `TWILIO_AUTH_TOKEN`, `UPSTASH_REDIS_REST_TOKEN`, `QSTASH_TOKEN`, `PINECONE_API_KEY`, `MAILGUN_API_KEY`, `POSTMARK_SERVER_TOKEN` and others), with or without a public prefix. A Resend `whsec_` webhook secret is named Resend's by its variable or import. Not secrets: a Twilio SID (`AC`/`SK` and 32 hex digits, an identifier) and Postmark's test token `POSTMARK_API_TEST`.
+- **Fixtures**: three new pairs (`secret-in-history-local`, `secret-in-history-since`, `secret-in-history-layout`) and new rows in `secret-in-repo` (k12i to k12k) and `google-api-key` (k55-env). Partial clones, budgets and real worktrees and shared clones are tested in `scripts/unit-test.js`, since a partial run cannot be a clean twin.
+
+### Exit codes on existing projects
+
+- **0 to 1**: a project with a Vercel token in its files or history; a committed or public-prefixed variable under one of the issuers' documented secret names; a key only in objects reached through a `.git` file or an alternate store.
+- **0 to 3**: a project with no other findings whose `.git` file or alternates name a directory that is not there, whose history names objects `.git` does not hold, or that is a partial clone with objects it never fetched.
+- **1 to 0**: a project whose only finding was a Twilio SID or `POSTMARK_API_TEST` under a secret name.
+- Info findings move nothing: a Firebase key in an environment file stays at 0.
+- Nothing else moves.
+
+### Contract changes
+
+- `kerckhoffs.config.json` gains `history.since`; a commit it names that is not in `.git` refuses the scan.
+- The check list is unchanged.
+
 ## 0.5.0 (2026-12-15)
 
 Kerckhoffs recognises keys from more issuers, reads git history, and checks URLs and Dockerfiles for more ways a secret or personal data gets out.

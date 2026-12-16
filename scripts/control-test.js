@@ -509,14 +509,14 @@ for (const signup of [true, false]) {
 // ---- secret-in-repo (k12) ----
 {
   const SR = 'secret-in-repo';
-  const d = copy(SR, 'tracked', { twin: 'clean' });
+  const d = copy(SR, 'tracked', { tracked: true, twin: 'clean' });
   const git = (...a) => execFileSync('git', ['-C', d, ...a], { stdio: 'ignore' });
   git('init', '-q');
   git('add', '-f', '.env');
   const r = scan(d, { only: [SR] });
   const got = r.findings.map((f) => `${f.severity} ${f.where.locations[0].file}:${f.where.locations[0].line}`).sort().join(', ');
-  ok('secret in repo: an .env committed before .gitignore covered it is still committed, and its key is an error (the index is read, not git run)', r.status === 'complete' && got === 'error .env:2, warning .env:3', got);
-  const n = copy(SR, 'negated', { twin: 'clean' });
+  ok('secret in repo: an .env committed before .gitignore covered it is still committed, and its key is an error (the index is read, not git run)', r.status === 'complete' && got === 'error .env:2, warning .env:3, warning .env:7, warning .env:8', got);
+  const n = copy(SR, 'negated', { tracked: true, twin: 'clean' });
   mkdirSync(join(n, 'worker'), { recursive: true });
   writeFileSync(join(n, 'worker', '.gitignore'), '!.env\n');
   writeFileSync(join(n, 'worker', '.env'), `STRIPE_WEBHOOK_SECRET_KEY=sk_test_KERCKHOFFS_FIXTURE_NOT_A_KEY_WORKER\n`);

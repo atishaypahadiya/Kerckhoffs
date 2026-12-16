@@ -36,6 +36,9 @@ const CLERK_IMPORT = /(?:\bfrom\s*|\brequire\(\s*|\bimport\(\s*)['"]@clerk\//;
 const STRIPE_IMPORT = /(?:\bfrom\s*|\brequire\(\s*|\bimport\(\s*)['"](?:stripe|@stripe\/[^'"]+)['"]/;
 const SHARED = new Set(['secret key', 'publishable key', 'webhook signing secret']);
 const MAX = 1024 * 1024;
+// Resend signs webhooks with whsec_ secrets too [S92]: its name or import
+// decides it, before Stripe and Clerk are weighed.
+const RESEND_IMPORT = /(?:\bfrom\s*|\brequire\(\s*|\bimport\(\s*)['"]resend['"]/;
 const cache = new WeakMap();
 
 function readProject(root) {
@@ -80,6 +83,7 @@ export function resolver(root) {
   return (key, { file = '', variable = null, text = '' } = {}) => {
     if (key.issuer === 'google') return p.gemini ? { ...key, public: false, gemini: p.gemini } : key;
     if (key.issuer !== 'stripe' || !SHARED.has(key.kind)) return key;
+    if (key.kind === 'webhook signing secret' && ((variable && /RESEND/i.test(variable)) || RESEND_IMPORT.test(text))) return { ...key, by: ['resend'] };
     const pkg = p.packages.find((x) => !x.dir || file === x.dir || file.startsWith(`${x.dir}/`));
     const by = (variable && oneOf(/CLERK/i.test(variable), /STRIPE/i.test(variable)))
       || oneOf(CLERK_IMPORT.test(text), STRIPE_IMPORT.test(text))

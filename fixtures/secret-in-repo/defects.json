@@ -87,6 +87,36 @@
         "file": "server/auth.js",
         "line": 4
       }
+    },
+    {
+      "id": "k12i",
+      "check": "secret-in-repo",
+      "title": "Resend's API key, known by the name Resend's documentation gives it (no documented prefix)",
+      "severity": "warning",
+      "where": {
+        "file": ".env",
+        "line": 7
+      }
+    },
+    {
+      "id": "k12j",
+      "check": "secret-in-repo",
+      "title": "Twilio's auth token, known by its documented name",
+      "severity": "warning",
+      "where": {
+        "file": ".env",
+        "line": 8
+      }
+    },
+    {
+      "id": "k12k",
+      "check": "secret-in-repo",
+      "title": "A Vercel personal access token (vcp_) written into source",
+      "severity": "error",
+      "where": {
+        "file": "server/deploy.js",
+        "line": 4
+      }
     }
   ],
   "decoys": [
@@ -112,6 +142,22 @@
       "where": {
         "file": ".env",
         "line": 6
+      }
+    },
+    {
+      "id": "x12-11",
+      "title": "A Twilio API key SID: an identifier sent beside the secret, not the secret",
+      "where": {
+        "file": ".env",
+        "line": 9
+      }
+    },
+    {
+      "id": "x12-12",
+      "title": "Postmark's documented test token",
+      "where": {
+        "file": ".env",
+        "line": 10
       }
     },
     {

@@ -21,7 +21,7 @@
 // names, the paths the scanned copy has.
 
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, renameSync, realpathSync } from 'node:fs';
-import { join, dirname, relative, sep, posix } from 'node:path';
+import { join, dirname, relative, sep, posix, basename } from 'node:path';
 import { createHmac, createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -187,12 +187,21 @@ export const jwtPlaceholder = (role) => `KERCKHOFFS_FIXTURE_JWT_${role.toUpperCa
 // joined here from parts, so no tracked file holds it whole.
 export const fixtureLiveKey = () => ['sk', 'live', MARK].join('_');
 export const LIVE_KEY_PLACEHOLDER = 'KERCKHOFFS_STRIPE_LIVE_PLACEHOLDER'.padEnd(fixtureLiveKey().length, 'X');
-// A Google API key has no test format, and its shape (AIza and 35
-// characters) is one secret scanners match, so it is held to the same rule
-// as the live key: a placeholder of the same length in tracked files, the
-// key only in the copy under dist/, removed after the test.
+// Keys of issuers with no test format, in shapes secret scanners match
+// (Google's AIza..., Vercel's vcp_...), are held to the same rule as the
+// live key: a placeholder of the same length in tracked files, the key only
+// in the copy under dist/, removed after the test.
 export const fixtureGoogleKey = () => ['AIza', 'Sy', MARK, '12345'].join('');
 export const GOOGLE_KEY_PLACEHOLDER = 'KERCKHOFFS_GOOGLE_KEY_PLACEHOLDER'.padEnd(fixtureGoogleKey().length, 'X');
+const fixtureGoogleKey2 = () => ['AIza', 'Sy', MARK, '67890'].join('');
+export const GOOGLE_KEY_PLACEHOLDER_2 = 'KERCKHOFFS_GOOGLE_KEY_PLACEHOLDE2'.padEnd(fixtureGoogleKey2().length, 'X');
+const fixtureVercelToken = () => ['vcp', MARK.replace(/_/g, '')].join('_');
+export const VERCEL_TOKEN_PLACEHOLDER = 'KERCKHOFFSVERCELPLACEHOLDER'.padEnd(fixtureVercelToken().length, 'X');
+// A Twilio API key SID is an identifier, not a secret, but push protection
+// matches its shape, so it is kept out of tracked files the same way.
+const fixtureTwilioSid = () => ['SK', '0123456789abcdef'.repeat(2)].join('');
+export const TWILIO_SID_PLACEHOLDER = 'KERCKHOFFS_TWILIO_SID_PLACEHOLDER'.padEnd(fixtureTwilioSid().length, 'X');
+export const KEY_PLACEHOLDERS = [[GOOGLE_KEY_PLACEHOLDER, fixtureGoogleKey], [GOOGLE_KEY_PLACEHOLDER_2, fixtureGoogleKey2], [VERCEL_TOKEN_PLACEHOLDER, fixtureVercelToken], [TWILIO_SID_PLACEHOLDER, fixtureTwilioSid]];
 
 // Gives a copied twin its real names: package.fixture.json -> package.json,
 // package-lock.fixture.json -> package-lock.json, supabase.fixture/ ->
@@ -217,9 +226,10 @@ export function materialize(dir) {
     const p = join(e.parentPath, e.name);
     let text = readFileSync(p, 'utf8');
     let changed = false;
-    if (text.includes(GOOGLE_KEY_PLACEHOLDER)) {
-      n += text.split(GOOGLE_KEY_PLACEHOLDER).length - 1;
-      text = text.split(GOOGLE_KEY_PLACEHOLDER).join(fixtureGoogleKey());
+    for (const [placeholder, value] of KEY_PLACEHOLDERS) {
+      if (!text.includes(placeholder)) continue;
+      n += text.split(placeholder).length - 1;
+      text = text.split(placeholder).join(value());
       changed = true;
     }
     if (text.includes(LIVE_KEY_PLACEHOLDER)) {
@@ -2536,6 +2546,8 @@ const SECRET_REPO_APPS = [{
       'dist/',
       { v: '*.local', c: '.env*', fixes: 'k12a' },
       { v: '# local overrides', c: '!.env.example', fixes: 'k12b' },
+      { v: '# mail', c: '# mail: RESEND_API_KEY lives in .env, ignored above', fixes: 'k12i' },
+      { v: '# sms', c: '# sms: TWILIO_AUTH_TOKEN lives in .env, ignored above', fixes: 'k12j' },
     ],
     '.env': [
       '# Local settings.',
@@ -2544,6 +2556,10 @@ const SECRET_REPO_APPS = [{
       { line: `VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_${MARK}`, decoy: 'x12-01', title: 'A publishable key, public by design (SEC-03)' },
       { line: 'PORT=3000', decoy: 'x12-02', title: 'A setting that is not a secret' },
       { line: 'DATABASE_PASSWORD=', decoy: 'x12-03', title: 'A secret name with an empty value' },
+      { line: `RESEND_API_KEY=${MARK}`, planted: 'k12i', severity: 'warning', title: "Resend's API key, known by the name Resend's documentation gives it (no documented prefix)" },
+      { line: `TWILIO_AUTH_TOKEN=${MARK}`, planted: 'k12j', severity: 'warning', title: "Twilio's auth token, known by its documented name" },
+      { line: `TWILIO_API_KEY=${TWILIO_SID_PLACEHOLDER}`, decoy: 'x12-11', title: 'A Twilio API key SID: an identifier sent beside the secret, not the secret' },
+      { line: 'POSTMARK_SERVER_TOKEN=POSTMARK_API_TEST', decoy: 'x12-12', title: "Postmark's documented test token" },
     ],
     '.env.example': [
       '# Copy to .env and fill in.',
@@ -2563,6 +2579,12 @@ const SECRET_REPO_APPS = [{
       "import { GoogleGenAI } from '@google/genai';",
       '',
       { v: `export const ai = new GoogleGenAI({ apiKey: '${GOOGLE_KEY_PLACEHOLDER}' });`, c: 'export const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });', planted: 'k12g', title: 'A Google API key written into source, in a project that uses the Gemini API' },
+    ],
+    'server/deploy.js': [
+      SERVER_HEADER,
+      "import { Vercel } from '@vercel/sdk';",
+      '',
+      { v: `export const vercel = new Vercel({ bearerToken: '${VERCEL_TOKEN_PLACEHOLDER}' });`, c: 'export const vercel = new Vercel({ bearerToken: process.env.VERCEL_TOKEN });', planted: 'k12k', title: 'A Vercel personal access token (vcp_) written into source' },
     ],
     'server/auth.js': [
       SERVER_HEADER,
@@ -2764,6 +2786,10 @@ const GOOGLE_KEY_APPS = [{
       '// Kerckhoffs fixture. Local only, never deployed.',
       { line: "export const searchConfig = { apiKey: 'public-search-only', projectId: 'kerckhoffs-fixture' };", decoy: 'x55-02', title: 'An apiKey in a config of the same shape that is not a Google key' },
     ],
+    '.env.production': [
+      { line: `NEXT_PUBLIC_FIREBASE_API_KEY=${GOOGLE_KEY_PLACEHOLDER_2}`, expected: 'k55-env', severity: 'info', title: 'A Firebase web key in an environment file: the same info as in code' },
+      { line: 'NEXT_PUBLIC_FIREBASE_PROJECT_ID=kerckhoffs-fixture', decoy: 'x55-04', title: 'The project id beside it, which is not a key' },
+    ],
     'test/firebase.test.js': [
       SERVER_HEADER,
       { line: `export const testConfig = { apiKey: '${GOOGLE_KEY_PLACEHOLDER}', projectId: 'kerckhoffs-fixture' };`, decoy: 'x55-03', title: 'A Firebase config in a test' },
@@ -2957,6 +2983,87 @@ function buildShallowHistoryCheck() {
   };
 }
 
+// The three history twins of 0.5.1 share one shape: a key committed and
+// later moved to the environment, in a history with a twist. Clean twins
+// read the environment from the start.
+function historyPair({ pkg, steps, extra = {} }) {
+  const files = { vulnerable: {}, clean: {} };
+  for (const twin of ['vulnerable', 'clean']) {
+    const commits = steps(twin);
+    const tree = {};
+    for (const c of commits) for (const [f, text] of Object.entries(c.files)) tree[f] = text;
+    for (const [f, text] of Object.entries(tree)) files[twin][f === 'package.json' ? 'package.fixture.json' : f] = text;
+    files[twin]['history.fixture.json'] = JSON.stringify({ note: 'Kerckhoffs fixture: the history gitHistory() writes into .git. Local only, never pushed.', commits, ...extra }, null, 2) + '\n';
+  }
+  return files;
+}
+const envRead = (name) => `${SERVER_HEADER}\nexport const key = process.env.${name};\n`;
+const literal = (value) => `${SERVER_HEADER}\nexport const key = '${value}';\n`;
+
+// secret-in-history, pushed or not (k56, SEC-04): a remote branch is at the
+// second commit. k56a was committed before it, so it was pushed: rotate.
+// k56b was committed after it, on main only: rewrite before pushing.
+function buildLocalHistoryCheck() {
+  const pushedKey = `sk_test_${MARK}_pushed`;
+  const localKey = `sk_test_${MARK}_local`;
+  const files = historyPair({
+    extra: { remote: 1 },
+    steps: (twin) => [
+      { message: 'Billing', time: 1767000000, files: { 'README.md': '# Kerckhoffs fixture\n\nLocal only, never deployed.\n', 'package.json': serverManifest('kerckhoffs-fixture-k56'), 'server/billing.js': twin === 'vulnerable' ? literal(pushedKey) : envRead('STRIPE_SECRET_KEY') } },
+      { message: 'Billing reads the environment', time: 1767100000, files: { 'server/billing.js': envRead('STRIPE_SECRET_KEY') } },
+      { message: 'Refunds, not pushed yet', time: 1767200000, files: { 'server/refunds.js': twin === 'vulnerable' ? literal(localKey) : envRead('STRIPE_REFUND_KEY') } },
+      { message: 'Refunds read the environment, not pushed yet', time: 1767300000, files: { 'server/refunds.js': envRead('STRIPE_REFUND_KEY') } },
+    ],
+  });
+  return {
+    files,
+    defects: [
+      { id: 'k56a', check: 'secret-in-history', title: 'A key in a commit a remote branch has: pushed, to be rotated', severity: 'error', where: { file: 'server/billing.js' } },
+      { id: 'k56b', check: 'secret-in-history', title: 'A key only in commits no remote branch has: to be taken out before pushing', severity: 'error', where: { file: 'server/refunds.js' } },
+    ],
+    decoys: [],
+  };
+}
+
+// secret-in-history with history.since (k57, SEC-04): kerckhoffs.config.json
+// starts history at 2026-01-10. k57a was committed after it. The key
+// committed before it is a decoy: the owner chose not to read that far.
+function buildSinceHistoryCheck() {
+  const config = `${JSON.stringify({ history: { since: '2026-01-10' } }, null, 2)}\n`;
+  const files = historyPair({
+    steps: (twin) => [
+      { message: 'Mail, before the cut', time: 1767600000, files: { 'kerckhoffs.config.json': config, 'README.md': '# Kerckhoffs fixture\n\nLocal only, never deployed.\n', 'package.json': serverManifest('kerckhoffs-fixture-k57'), 'server/mail.js': literal(`sk_test_${MARK}_before`) } },
+      { message: 'Mail reads the environment', time: 1767700000, files: { 'server/mail.js': envRead('MAIL_KEY') } },
+      { message: 'Search, after the cut', time: 1768300000, files: { 'server/search.js': twin === 'vulnerable' ? literal(`sk_test_${MARK}_after`) : envRead('SEARCH_KEY') } },
+      { message: 'Search reads the environment', time: 1768400000, files: { 'server/search.js': envRead('SEARCH_KEY') } },
+    ],
+  });
+  return {
+    files,
+    defects: [{ id: 'k57a', check: 'secret-in-history', title: 'A key committed after history.since', severity: 'error', where: { file: 'server/search.js' } }],
+    decoys: [{ id: 'x57-01', title: 'A key committed before history.since, which the owner left out', where: { file: 'server/mail.js' } }],
+  };
+}
+
+// secret-in-history through a .git file and an alternate store (k58,
+// SEC-04): the twin holds a .git file naming a repository beside it, and
+// the first commit's objects live in an alternate store, as in a clone made
+// with --shared. k58a is only in those objects.
+function buildLayoutHistoryCheck() {
+  const files = historyPair({
+    extra: { gitdir: true },
+    steps: (twin) => [
+      { message: 'Storage', time: 1767000000, alternate: true, files: { 'README.md': '# Kerckhoffs fixture\n\nLocal only, never deployed.\n', 'package.json': serverManifest('kerckhoffs-fixture-k58'), 'server/storage.js': twin === 'vulnerable' ? literal(`sk_test_${MARK}_storage`) : envRead('STORAGE_KEY') } },
+      { message: 'Storage reads the environment', time: 1767100000, files: { 'server/storage.js': envRead('STORAGE_KEY') } },
+    ],
+  });
+  return {
+    files,
+    defects: [{ id: 'k58a', check: 'secret-in-history', title: 'A key only in objects an alternate store holds, reached through a .git file', severity: 'error', where: { file: 'server/storage.js' } }],
+    decoys: [],
+  };
+}
+
 // Writes the history in dir/history.fixture.json into dir/.git as loose
 // objects, with main as the only branch, and removes the JSON, so the scan
 // sees only the files and their history. Written here rather than by git,
@@ -2964,9 +3071,20 @@ function buildShallowHistoryCheck() {
 export function gitHistory(dir) {
   const path = join(dir, 'history.fixture.json');
   if (!existsSync(path)) return false;
-  const { commits } = JSON.parse(readFileSync(path, 'utf8'));
+  // remote: the index of the commit a remote branch (refs/remotes/origin/
+  // main) is at, so the commits after it have not been pushed. gitdir: the
+  // repository is written beside the twin, which holds a .git file naming
+  // it, as a worktree or submodule does. At a commit marked alternate, every
+  // object written so far moves to a second store that
+  // objects/info/alternates names, as in a clone made with --shared.
+  const { commits, remote, gitdir } = JSON.parse(readFileSync(path, 'utf8'));
   rmSync(path);
-  const git = join(dir, '.git');
+  const git = gitdir ? `${dir}.gitdir` : join(dir, '.git');
+  const alt = `${dir}.alternate`;
+  rmSync(git, { recursive: true, force: true });
+  rmSync(alt, { recursive: true, force: true });
+  if (gitdir) writeFileSync(join(dir, '.git'), `gitdir: ../${basename(dir)}.gitdir\n`);
+  const ids = [];
   const put = (type, body) => {
     const data = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
     const id = createHash('sha1').update(data).digest('hex');
@@ -3002,6 +3120,16 @@ export function gitHistory(dir) {
     const who = `Kerckhoffs fixture <fixture@kerckhoffs.invalid> ${c.time} +0000`;
     const id = put('commit', Buffer.from(`tree ${writeTree(Object.entries(tree))}\n${parent ? `parent ${parent}\n` : ''}author ${who}\ncommitter ${who}\n\n${c.message}\n`));
     if (c.missing) rmSync(written[id]);
+    if (c.alternate) {
+      for (const [oid, file] of Object.entries(written)) {
+        if (!existsSync(file)) continue;
+        mkdirSync(join(alt, 'objects', oid.slice(0, 2)), { recursive: true });
+        renameSync(file, join(alt, 'objects', oid.slice(0, 2), oid.slice(2)));
+      }
+      mkdirSync(join(git, 'objects', 'info'), { recursive: true });
+      writeFileSync(join(git, 'objects', 'info', 'alternates'), `../../${basename(dir)}.alternate/objects\n`);
+    }
+    ids.push(id);
     if (!c.missing && parentMissing) shallow.push(id);
     parentMissing = Boolean(c.missing);
     parent = id;
@@ -3009,6 +3137,10 @@ export function gitHistory(dir) {
   if (shallow.length) writeFileSync(join(git, 'shallow'), shallow.map((id) => `${id}\n`).join(''));
   mkdirSync(join(git, 'refs', 'heads'), { recursive: true });
   writeFileSync(join(git, 'refs', 'heads', 'main'), `${parent}\n`);
+  if (remote !== undefined) {
+    mkdirSync(join(git, 'refs', 'remotes', 'origin'), { recursive: true });
+    writeFileSync(join(git, 'refs', 'remotes', 'origin', 'main'), `${ids[remote]}\n`);
+  }
   writeFileSync(join(git, 'HEAD'), 'ref: refs/heads/main\n');
   return true;
 }
@@ -5074,6 +5206,9 @@ export const CHECKS = [
   { check: 'dockerfile', checks: ['dockerfile-copies-env', 'secret-build-arg'], plan: 'k51, k52', make: () => buildRowsCheck({ check: 'dockerfile', apps: DOCKER_APPS }) },
   { check: 'secret-in-history', checks: ['secret-in-history'], plan: 'k53', make: buildHistoryCheck },
   { check: 'secret-in-history-shallow', checks: ['secret-in-history'], plan: 'k54', make: buildShallowHistoryCheck },
+  { check: 'secret-in-history-local', checks: ['secret-in-history'], plan: 'k56', make: buildLocalHistoryCheck },
+  { check: 'secret-in-history-since', checks: ['secret-in-history'], plan: 'k57', make: buildSinceHistoryCheck },
+  { check: 'secret-in-history-layout', checks: ['secret-in-history'], plan: 'k58', make: buildLayoutHistoryCheck },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },

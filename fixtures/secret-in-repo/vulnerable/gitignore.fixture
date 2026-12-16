@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.local
 # local overrides
+# mail
+# sms

@@ -24,7 +24,7 @@ import { scan, exitCode } from '../bin/kerckhoffs.js';
 import { write, check } from '../core/report.js';
 import { validate } from '../core/schema.js';
 import { score, format, passed } from '../core/fixture-score.js';
-import { diff, CHECKS, materialize, realNames, gitHistory, LIVE_KEY_PLACEHOLDER, GOOGLE_KEY_PLACEHOLDER } from '../fixtures/make.js';
+import { diff, CHECKS, materialize, realNames, gitHistory, LIVE_KEY_PLACEHOLDER, KEY_PLACEHOLDERS } from '../fixtures/make.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'fixtures');
@@ -43,11 +43,11 @@ export function copyTwin(name, twin, to = join(OUT, name, 'work', twin)) {
   return holdsLiveKey(join(ROOT, 'fixtures', name, twin));
 }
 
-// Whether a tracked twin holds the live-key placeholder (k44) or the Google
+// Whether a tracked twin holds the live-key placeholder (k44) or another
 // key placeholder. A copy made from it holds a key-shaped value, which is
 // removed as soon as the test is done with it (docs/decisions.md D7).
 export const holdsLiveKey = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true })
-  .some((e) => e.isFile() && [LIVE_KEY_PLACEHOLDER, GOOGLE_KEY_PLACEHOLDER].some((p) => readFileSync(join(e.parentPath, e.name), 'utf8').includes(p)));
+  .some((e) => e.isFile() && [LIVE_KEY_PLACEHOLDER, ...KEY_PLACEHOLDERS.map(([p]) => p)].some((p) => readFileSync(join(e.parentPath, e.name), 'utf8').includes(p)));
 
 // Tracked fixture files that hold anything JWT-shaped (PLAN.md, Secrets).
 function jwtShaped(name) {

@@ -31,7 +31,7 @@ import { references, projectOf, uniqueLines, projectFiles, envReads } from '../l
 import { perFile, decode } from '../lib/isolate.js';
 import { readFileSync } from 'node:fs';
 import { walk, isEnvFile, read } from '../lib/env.js';
-import { classify, keyPhrase, issuerOf } from '../lib/keys.js';
+import { classify, keyPhrase, issuerOf, notASecret } from '../lib/keys.js';
 import { resolver } from '../lib/issuers.js';
 import { isProject, frameworksOf } from '../lib/frameworks.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -45,6 +45,27 @@ const extensionSchema = JSON.parse(readFileSync(new URL('../schema/finding-kerck
 // real secret behind such a name is caught by its value where the issuer is
 // known. That is a known false negative, traded for precision.
 const SECRET_TOKENS = [['SECRET'], ['SECRETS'], ['PASSWORD'], ['PASSWD'], ['PRIVATE'], ['SERVICE', 'ROLE'], ['DATABASE', 'URL']];
+// Secrets whose issuers document no prefix for the value, known by the names
+// their documentation gives them [S92][S93][S94][S95][S96][S97][S91]. Exact
+// names (after a public prefix), since TOKEN and KEY alone are too common.
+const ISSUER_SECRET_NAMES = {
+  RESEND_API_KEY: "Resend's API key",
+  TWILIO_AUTH_TOKEN: "Twilio's auth token",
+  TWILIO_API_SECRET: "Twilio's API key secret",
+  UPSTASH_REDIS_REST_TOKEN: "Upstash's Redis REST token",
+  UPSTASH_VECTOR_REST_TOKEN: "Upstash's Vector REST token",
+  UPSTASH_SEARCH_REST_TOKEN: "Upstash's Search REST token",
+  QSTASH_TOKEN: "Upstash's QStash token",
+  QSTASH_CURRENT_SIGNING_KEY: "Upstash's QStash signing key",
+  QSTASH_NEXT_SIGNING_KEY: "Upstash's QStash signing key",
+  PINECONE_API_KEY: "Pinecone's API key",
+  MAILGUN_API_KEY: "Mailgun's API key",
+  POSTMARK_SERVER_TOKEN: "Postmark's server API token",
+  POSTMARK_ACCOUNT_TOKEN: "Postmark's account API token",
+  VERCEL_TOKEN: "Vercel's access token",
+  AI_GATEWAY_API_KEY: "Vercel's AI Gateway API key",
+  BLOB_READ_WRITE_TOKEN: "Vercel Blob's read-write token",
+};
 // Signs that a name is meant for the browser, after the client-safe lists of
 // react-doctor and squirrelscan: publishable and anon keys, DSNs, public keys.
 const SAFE_TOKENS = ['PUBLISHABLE', 'ANON', 'DSN', 'PUBLIC'];
@@ -63,7 +84,10 @@ const has = (tokens, seq) => tokens.some((_, i) => seq.every((s, j) => tokens[i 
 
 // The secret token in a name (after its public prefix), or null.
 export function secretToken(rest, value) {
+  if (notASecret(value)) return null;
   const tokens = rest.toUpperCase().split(/_+/).filter(Boolean);
+  const issued = ISSUER_SECRET_NAMES[tokens.join('_')];
+  if (issued) return issued;
   const hit = SECRET_TOKENS.find((seq) => has(tokens, seq));
   if (!hit) return null;
   if (SAFE_TOKENS.some((t) => tokens.includes(t))) return null;

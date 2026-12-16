@@ -4,26 +4,36 @@
 // and the content), pack index version 2, and packs of version 2 or 3 with
 // both delta kinds (OBJ_OFS_DELTA, OBJ_REF_DELTA).
 //
-// open(root) gives { reason } when the history cannot be read (no .git
-// directory, a .git file that points elsewhere, a SHA-256 repository, an
-// index of version 1), or a reader:
+// open(root) gives { reason } when the history cannot be read (no .git, a
+// SHA-256 repository), with gap set when it should have been readable (a
+// .git file naming a directory that is not here), or a reader:
 //   refs()        the commit ids the branches, tags and remote branches
 //                 name (packed-refs included), and HEAD;
+//   remoteRefs()  the commit ids refs/remotes names: what was pushed, as far
+//                 as this clone last heard;
 //   read(id, max) { type, data } for an object, or null when it is not
-//                 here (a shallow clone's missing parents, an alternate's);
-//                 { type, data: null, size } when it is over max bytes
-//                 (default 64 MB);
+//                 here (a shallow clone's missing parents, what a partial
+//                 clone never fetched); { type, data: null, size } when it
+//                 is over max bytes (default 64 MB);
+//   resolve(hex)  the full ids that start with hex (an abbreviated id);
 //   shallow       the commits .git/shallow lists (a shallow clone's
 //                 boundary, whose parents were never fetched), or null;
+//   partial       why this is a partial clone (a .promisor pack, or
+//                 extensions.partialClone), or null;
+//   missing       object stores this repository names that are not here
+//                 (an alternate), each a sentence;
 //   close()       releases the open pack files.
+// A .git file (a worktree or a submodule) is followed to the directory its
+// gitdir line names, and from there to commondir, where a worktree's
+// objects and refs are; objects/info/alternates is followed, chains
+// included, to the other object stores it names.
 // Packs are read by position, never whole, so a large pack costs memory in
 // proportion to the objects read. A scanned repository may be hostile, so no
 // object is inflated past the size its header declares, and one that
-// declares more than max is not inflated at all. Objects in objects/info/alternates are not
-// read; the reader says so in notes.
+// declares more than max is not inflated at all.
 
 import { readFileSync, readdirSync, openSync, readSync, closeSync, fstatSync, lstatSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve as resolvePath, isAbsolute } from 'node:path';
 import { inflateSync, constants } from 'node:zlib';
 
 const TYPES = { 1: 'commit', 2: 'tree', 3: 'blob', 4: 'tag' };
@@ -175,24 +185,76 @@ function makeCache() {
   };
 }
 
-export function open(root) {
-  const dir = join(root, '.git');
+// Where a repository's own files (HEAD) and its shared ones (objects, refs,
+// config) are: { gitdir, common }, or { reason, gap }.
+function locate(root) {
+  const dot = join(root, '.git');
   let st;
-  try { st = lstatSync(dir); } catch { return { reason: 'no .git at the scan root' }; }
-  if (!st.isDirectory()) return { reason: '.git is a file (a worktree or submodule), which points to history elsewhere' };
+  try { st = lstatSync(dot); } catch { return { reason: 'no .git at the scan root' }; }
+  let gitdir = dot;
+  if (!st.isDirectory()) {
+    let line = '';
+    try { line = readFileSync(dot, 'latin1'); } catch { return { reason: '.git cannot be read', gap: true }; }
+    const m = line.match(/^gitdir:\s*(.+?)\s*$/m);
+    if (!m) return { reason: '.git is a file with no gitdir line', gap: true };
+    gitdir = isAbsolute(m[1]) ? m[1] : resolvePath(root, m[1]);
+    if (!existsSync(gitdir)) return { reason: `.git names ${m[1]} as its git directory, which is not here`, gap: true };
+  }
+  let common = gitdir;
+  try {
+    const c = readFileSync(join(gitdir, 'commondir'), 'latin1').trim();
+    common = isAbsolute(c) ? c : resolvePath(gitdir, c);
+    if (!existsSync(common)) return { reason: `${gitdir === dot ? '.git' : 'the git directory'}'s commondir names ${c}, which is not here`, gap: true };
+  } catch { /* no commondir: one directory holds everything */ }
+  return { gitdir, common };
+}
+
+// Every object store: the repository's own, then each alternate it names,
+// chains included. { dirs, missing }.
+function objectStores(objects) {
+  const dirs = [];
+  const missing = [];
+  const visit = (dir, depth) => {
+    if (dirs.includes(dir) || depth > 5) return;
+    dirs.push(dir);
+    let list = '';
+    try { list = readFileSync(join(dir, 'info', 'alternates'), 'latin1'); } catch { return; }
+    for (const raw of list.split('\n')) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const alt = isAbsolute(line) ? line : resolvePath(dir, line);
+      if (existsSync(alt)) visit(alt, depth + 1);
+      else missing.push(`objects/info/alternates names ${line}, which is not here`);
+    }
+  };
+  visit(objects, 0);
+  return { dirs, missing };
+}
+
+export function open(root) {
+  const where = locate(root);
+  if (where.reason) return where;
+  const { gitdir, common } = where;
   let config = '';
-  try { config = readFileSync(join(dir, 'config'), 'latin1'); } catch { /* no config: the defaults hold */ }
+  try { config = readFileSync(join(common, 'config'), 'latin1'); } catch { /* no config: the defaults hold */ }
   if (/objectformat\s*=\s*sha256/i.test(config)) return { reason: 'a SHA-256 repository, whose objects this reader does not read' };
   const notes = [];
-  if (existsSync(join(dir, 'objects', 'info', 'alternates'))) notes.push('objects/info/alternates names other object stores, which are not read');
+  const { dirs, missing } = objectStores(join(common, 'objects'));
   const packs = [];
-  let names = [];
-  try { names = readdirSync(join(dir, 'objects', 'pack')).filter((n) => n.endsWith('.idx')).sort(); } catch { /* no packs */ }
-  for (const n of names) {
-    const index = readIndex(join(dir, 'objects', 'pack', n));
-    if (!index) { notes.push(`objects/pack/${n}: not a pack index of version 2, so its pack is not read`); continue; }
-    try { packs.push(new Pack(join(dir, 'objects', 'pack', n.replace(/\.idx$/, '.pack')), index)); } catch (e) { notes.push(`objects/pack/${n}: ${e.message}`); }
+  let promisor = false;
+  for (const objects of dirs) {
+    let names = [];
+    try { names = readdirSync(join(objects, 'pack')).sort(); } catch { /* no packs */ }
+    if (names.some((n) => n.endsWith('.promisor'))) promisor = true;
+    for (const n of names.filter((x) => x.endsWith('.idx'))) {
+      const index = readIndex(join(objects, 'pack', n));
+      if (!index) { notes.push(`objects/pack/${n}: not a pack index of version 2, so its pack is not read`); continue; }
+      try { packs.push(new Pack(join(objects, 'pack', n.replace(/\.idx$/, '.pack')), index)); } catch (e) { notes.push(`objects/pack/${n}: ${e.message}`); }
+    }
   }
+  const partial = /^\s*partialclone\s*=/im.test(config) ? 'extensions.partialClone is set in .git/config'
+    : promisor || /^\s*promisor\s*=\s*true/im.test(config) ? 'a pack in .git/objects/pack is marked .promisor' : null;
+  const dir = common;
   const cache = makeCache();
   const read = (id, max = MAX_OBJECT) => {
     if (!ID.test(id)) return null;
@@ -201,7 +263,10 @@ export function open(root) {
       if (off !== undefined) return pack.at(off, read, cache, max);
     }
     let file;
-    try { file = readFileSync(join(dir, 'objects', id.slice(0, 2), id.slice(2))); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    for (const objects of dirs) {
+      try { file = readFileSync(join(objects, id.slice(0, 2), id.slice(2))); break; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    }
+    if (!file) return null;
     // The header first, inflated from the first 1 KB of the file, which
     // cannot grow past about 1 MB; then the whole object, only if the size
     // the header declares is within max.
@@ -217,7 +282,7 @@ export function open(root) {
     const ids = new Set();
     const add = (v) => { const s = v.trim(); if (ID.test(s)) ids.add(s); };
     try {
-      const head = readFileSync(join(dir, 'HEAD'), 'latin1').trim();
+      const head = readFileSync(join(gitdir, 'HEAD'), 'latin1').trim();
       if (head.startsWith('ref: ')) { try { add(readFileSync(join(dir, head.slice(5)), 'latin1')); } catch { /* the branch may be packed, or have no commits yet */ } } else add(head);
     } catch { /* no HEAD */ }
     const visit = (rel) => {
@@ -237,9 +302,39 @@ export function open(root) {
     } catch { /* no packed refs */ }
     return [...ids].sort();
   };
+  const remoteRefs = () => {
+    const ids = new Set();
+    const visit = (rel) => {
+      let entries;
+      try { entries = readdirSync(join(dir, rel), { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (e.isDirectory()) visit(`${rel}/${e.name}`);
+        else if (e.isFile()) { try { const v = readFileSync(join(dir, rel, e.name), 'latin1').trim(); if (ID.test(v)) ids.add(v); } catch { /* removed while read */ } }
+      }
+    };
+    visit('refs/remotes');
+    try {
+      for (const line of readFileSync(join(dir, 'packed-refs'), 'latin1').split('\n')) {
+        const m = line.match(/^([0-9a-f]{40}) refs\/remotes\//);
+        if (m) ids.add(m[1]);
+      }
+    } catch { /* no packed refs */ }
+    return [...ids].sort();
+  };
+  const resolve = (hex) => {
+    const found = new Set();
+    if (!/^[0-9a-f]{4,40}$/.test(hex)) return [];
+    for (const pack of packs) for (const id of pack.index.keys()) if (id.startsWith(hex)) found.add(id);
+    for (const objects of dirs) {
+      let names = [];
+      try { names = readdirSync(join(objects, hex.slice(0, 2))); } catch { continue; }
+      for (const n of names) if (`${hex.slice(0, 2)}${n}`.startsWith(hex) && ID.test(`${hex.slice(0, 2)}${n}`)) found.add(`${hex.slice(0, 2)}${n}`);
+    }
+    return [...found].sort();
+  };
   let shallow = null;
-  try { shallow = readFileSync(join(dir, 'shallow'), 'latin1').split('\n').map((l) => l.trim()).filter((l) => ID.test(l)); } catch { /* not a shallow clone */ }
-  return { read, refs, notes, shallow, close: () => { for (const p of packs) closeSync(p.fd); } };
+  try { shallow = readFileSync(join(common, 'shallow'), 'latin1').split('\n').map((l) => l.trim()).filter((l) => ID.test(l)); } catch { /* not a shallow clone */ }
+  return { read, refs, remoteRefs, resolve, notes, shallow, partial, missing, close: () => { for (const p of packs) closeSync(p.fd); } };
 }
 
 // A commit's tree, parents and committer time (seconds).
