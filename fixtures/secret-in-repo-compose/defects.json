@@ -67,6 +67,16 @@
         "file": "server/queue.js",
         "line": 3
       }
+    },
+    {
+      "id": "k59g",
+      "check": "secret-in-repo",
+      "title": "A password written into an environment that Compose's !override tag replaces: still read",
+      "severity": "warning",
+      "where": {
+        "file": "compose.override.yaml",
+        "line": 9
+      }
     }
   ],
   "decoys": [
@@ -108,6 +118,22 @@
       "where": {
         "file": "compose.yaml",
         "line": 23
+      }
+    },
+    {
+      "id": "x59-10",
+      "title": "Compose's !reset tag, read with its documented meaning: the attribute set back to its default",
+      "where": {
+        "file": "compose.override.yaml",
+        "line": 4
+      }
+    },
+    {
+      "id": "x59-11",
+      "title": "A second !reset, on a list",
+      "where": {
+        "file": "compose.override.yaml",
+        "line": 5
       }
     },
     {

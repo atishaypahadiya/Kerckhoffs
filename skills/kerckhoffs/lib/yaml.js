@@ -8,12 +8,19 @@
 // with its line, so a finding can point at it.
 //
 // Anything outside the subset is an error with its line, and the caller
-// reports that file as not read: tags (!!str, !reset), directives (%YAML),
+// reports that file as not read: tags (!!str), directives (%YAML),
 // complex keys (?), more than one document, a tab in indentation, an alias to
 // an anchor not defined before it, a duplicate key. An error's message is
 // fixed text, never what the file holds, so it can go in a report.
 //
-// parse(text) -> { value, error }. A node is
+// A caller may allow the two tags Compose documents for override files
+// [S100], with their documented meaning: !reset sets the attribute to its
+// default, so the value it is given stands for nothing (an empty node, with
+// the value under reset, since it is still written in the file); !override
+// replaces where Compose would merge, which
+// within one file is the value itself. Any other tag is still an error.
+//
+// parse(text, { tags }) -> { value, error }. A node is
 //   { kind: 'scalar', value, quoted, line, empty? }
 //   { kind: 'seq', items, line }
 //   { kind: 'map', entries: [{ key, quoted, line, value, merged? }], line }
@@ -39,7 +46,8 @@ const space = (c) => c === ' ' || c === '\t';
 const commentAt = (s) => { const m = s.match(/(?:^|[ \t])#/); return m ? m.index + (m[0].length - 1) : -1; };
 
 class Reader {
-  constructor(text) {
+  constructor(text, tags) {
+    this.tags = new Set(tags);
     this.lines = text.replace(/^﻿/, '').split(/\r?\n/);
     this.ln = 0;
     this.anchors = new Map();
@@ -96,19 +104,32 @@ class Reader {
   // collection it belongs to. inline: it follows "key:" on the same line,
   // where no block collection may start. value: it is a mapping's value, so a
   // block sequence on the next lines may sit at the key's own indentation.
-  node(ln, col, parent, depth, { inline = false, value = inline } = {}) {
+  node(ln, col, parent, depth, { inline = false, value = inline, props = 0 } = {}) {
     const line = this.lines[ln];
     const c = line[col];
-    if (c === '!') this.fail('a tag (!)', ln);
+    // YAML gives a node one anchor and one tag at most.
+    if ((c === '!' || c === '&') && props >= 2) this.fail('more than one anchor or tag on a node', ln);
+    if (c === '!') {
+      const m = line.slice(col).match(/^!([a-z]+)(?=\s|$)/);
+      if (!m || !this.tags.has(m[1])) this.fail('a tag (!)', ln);
+      let at = col + m[0].length;
+      while (space(line[at])) at++;
+      let target;
+      if (BLANK.test(line.slice(at))) { this.ln = ln + 1; target = this.nextLine(parent, depth, { value, props: props + 1 }); } else {
+        if (this.key(ln, at)) this.fail('a tag on a key', ln);
+        target = this.node(ln, at, parent, depth, { inline, value, props: props + 1 });
+      }
+      return this.tagged(m[1], target, ln);
+    }
     if (c === '&') {
       const m = line.slice(col).match(/^&([^\s,[\]{}]+)/);
       if (!m) this.fail('an anchor with no name', ln);
       let at = col + m[0].length;
       while (space(line[at])) at++;
       let target;
-      if (BLANK.test(line.slice(at))) { this.ln = ln + 1; target = this.nextLine(parent, depth, { value }); } else {
+      if (BLANK.test(line.slice(at))) { this.ln = ln + 1; target = this.nextLine(parent, depth, { value, props: props + 1 }); } else {
         if (this.key(ln, at)) this.fail('an anchor on a key', ln);
-        target = this.node(ln, at, parent, depth, { inline, value });
+        target = this.node(ln, at, parent, depth, { inline, value, props: props + 1 });
       }
       this.anchors.set(m[1], target);
       return target;
@@ -153,15 +174,19 @@ class Reader {
   // The node on the lines after the current one, indented past parent; for
   // a mapping's value, a block sequence at parent's own indentation too. A
   // value with nothing under it is empty.
-  nextLine(parent, depth, { value }) {
+  nextLine(parent, depth, { value, props = 0 }) {
     const keyLine = this.ln;
     this.skipBlank();
     if (this.ln >= this.lines.length) return empty(keyLine);
     const n = this.indent(this.ln);
-    if (n > parent) return this.node(this.ln, n, parent, depth, {});
+    if (n > parent) return this.node(this.ln, n, parent, depth, { props });
     const line = this.lines[this.ln];
     if (value && n === parent && line[n] === '-' && (line.length === n + 1 || space(line[n + 1]))) return this.seq(this.ln, n, depth + 1);
     return empty(keyLine);
+  }
+
+  tagged(tag, node, ln) {
+    return tag === 'reset' ? { ...empty(ln + 1), reset: node } : node;
   }
 
   alias(name, ln) {
@@ -299,10 +324,20 @@ class Reader {
     const q = this.lines[ln][col];
     let line = this.lines[ln];
     let i = col + 1;
+    // Each line's text is kept apart until its end, so trimming its
+    // trailing spaces costs that line, not everything read so far. keep is
+    // how much of it an escape wrote, which is never trimmed.
+    const parts = [];
     let out = '';
+    let keep = 0;
+    const done = () => ({ value: parts.join('') + out, ln, i: i + 1 });
     for (;;) {
       if (i >= line.length) {
-        out = out.replace(/[ \t]+$/, '');
+        let end = out.length;
+        while (end > keep && space(out[end - 1])) end--;
+        parts.push(out.slice(0, end));
+        out = '';
+        keep = 0;
         let blanks = 0;
         do {
           ln++;
@@ -310,7 +345,7 @@ class Reader {
           line = this.lines[ln];
           if (/^\s*$/.test(line)) blanks++;
         } while (/^\s*$/.test(line));
-        out += blanks ? '\n'.repeat(blanks) : ' ';
+        parts.push(blanks ? '\n'.repeat(blanks) : ' ');
         i = line.match(/^[ \t]*/)[0].length;
         continue;
       }
@@ -318,10 +353,10 @@ class Reader {
       if (q === "'") {
         if (c === "'") {
           if (line[i + 1] === "'") { out += "'"; i += 2; continue; }
-          return { value: out, ln, i: i + 1 };
+          return done();
         }
       } else {
-        if (c === '"') return { value: out, ln, i: i + 1 };
+        if (c === '"') return done();
         if (c === '\\') {
           const e = line[i + 1];
           if (e === undefined) {
@@ -331,13 +366,14 @@ class Reader {
             i = line.match(/^[ \t]*/)[0].length;
             continue;
           }
-          if (e in ESCAPES) { out += ESCAPES[e]; i += 2; continue; }
+          if (e in ESCAPES) { out += ESCAPES[e]; keep = out.length; i += 2; continue; }
           if (e in HEX) {
             const hex = line.slice(i + 2, i + 2 + HEX[e]);
             if (!new RegExp(`^[0-9A-Fa-f]{${HEX[e]}}$`).test(hex)) this.fail('a malformed escape in a double-quoted scalar', ln);
             const cp = parseInt(hex, 16);
             if (cp > 0x10ffff) this.fail('a malformed escape in a double-quoted scalar', ln);
             out += String.fromCodePoint(cp);
+            keep = out.length;
             i += 2 + HEX[e];
             continue;
           }
@@ -455,11 +491,17 @@ class Reader {
     return node;
   }
 
-  flowNode(depth) {
+  flowNode(depth, props = 0) {
     const f = this.flowAt;
     const c = this.flowSkip();
     const line = f.ln + 1;
-    if (c === '!') this.fail('a tag (!)', f.ln);
+    if ((c === '!' || c === '&') && props >= 2) this.fail('more than one anchor or tag on a node', f.ln);
+    if (c === '!') {
+      const m = this.lines[f.ln].slice(f.i).match(/^!([a-z]+)(?=[\s,\]}]|$)/);
+      if (!m || !this.tags.has(m[1])) this.fail('a tag (!)', f.ln);
+      f.i += m[0].length;
+      return this.tagged(m[1], this.flowNode(depth, props + 1), f.ln);
+    }
     if (c === '[' || c === '{') return this.flow(depth + 1);
     if (c === '"' || c === "'") {
       const q = this.quoted(f.ln, f.i);
@@ -470,7 +512,7 @@ class Reader {
       const m = this.lines[f.ln].slice(f.i).match(/^&([^\s,[\]{}]+)/);
       if (!m) this.fail('an anchor with no name', f.ln);
       f.i += m[0].length;
-      const target = this.flowNode(depth);
+      const target = this.flowNode(depth, props + 1);
       this.anchors.set(m[1], target);
       return target;
     }
@@ -532,9 +574,9 @@ function merge(node, seen, merges, fail) {
   }
 }
 
-export function parse(text) {
+export function parse(text, { tags = [] } = {}) {
   try {
-    return { value: new Reader(text).document(), error: null };
+    return { value: new Reader(text, tags).document(), error: null };
   } catch (e) {
     if (e instanceof YamlError) return { value: null, error: { line: e.line, message: e.message } };
     throw e;

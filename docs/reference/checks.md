@@ -535,7 +535,7 @@ files.
 
 | Constant | Value | Comment in the source |
 |---|---|---|
-| `MAX` | `1048576` (`1024 * 1024`) |  |
+| `MAX` | `1048576` (`1024 * 1024`) | The same, for a compose value whose variables Compose fills in are taken out already (interpolated): a $ left in it is text, as $$ writes it. |
 
 ### Header comment
 

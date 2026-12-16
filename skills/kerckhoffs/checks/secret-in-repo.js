@@ -47,16 +47,38 @@ export const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.y
 export const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
 const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|\$[A-Z_]+|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
+// The same, for a compose value whose variables Compose fills in are taken
+// out already (interpolated): a $ left in it is text, as $$ writes it.
+const PLACEHOLDER_WRITTEN = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
 const MAX = 1024 * 1024;
 
-// What a compose value holds as written [S100]: null when the whole value
-// is one variable Compose fills in ($NAME, ${NAME}, ${NAME:?error}); the
-// default of ${NAME:-default}, which is written in the file; otherwise the
-// value itself, $$ and all.
-function interpolated(value) {
-  if (value === null || /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?::?\?[^}]*)?\})$/.test(value)) return null;
-  const d = value.match(/^\$\{[A-Za-z_]\w*:?-([^}]*)\}$/);
-  return d ? (d[1] || null) : value;
+// What a compose value holds as written [S100]: the text left once every
+// variable Compose fills in ($NAME, ${NAME}, ${NAME:?error}) is taken out,
+// with a default or alternative (${NAME:-default}, ${NAME:+alt}) kept as
+// the text it is, and $$ as a literal $. null when nothing is written.
+// Defaults nest; past 16 levels the rest is kept as written.
+function interpolated(value, depth = 0) {
+  if (value === null) return null;
+  let out = '';
+  let i = 0;
+  while (i < value.length) {
+    if (value[i] !== '$' || depth > 16) { out += value[i++]; continue; }
+    if (value[i + 1] === '$') { out += '$'; i += 2; continue; }
+    const bare = value.slice(i + 1).match(/^[A-Za-z_]\w*/);
+    if (bare) { i += 1 + bare[0].length; continue; }
+    if (value[i + 1] !== '{') { out += value[i++]; continue; }
+    let open = 0;
+    let j = i + 1;
+    for (; j < value.length; j++) {
+      if (value[j] === '{') open++;
+      else if (value[j] === '}' && --open === 0) break;
+    }
+    const m = j < value.length ? value.slice(i + 2, j).match(/^[A-Za-z_]\w*(?:(:?[-+?])([\s\S]*))?$/) : null;
+    if (!m) { out += value.slice(i, j + 1); i = j + 1; continue; }
+    if (m[1] && !m[1].endsWith('?')) out += interpolated(m[2], depth + 1) ?? '';
+    i = j + 1;
+  }
+  return out === '' ? null : out;
 }
 
 export function run(root) {
@@ -161,7 +183,7 @@ export function run(root) {
     if (!(env || compose) || EXAMPLE.test(file)) return;
     const names = {};
     for (const v of vars) {
-      if (keyLines.has(v.line) || PLACEHOLDER.test(v.value)) continue;
+      if (keyLines.has(v.line) || (compose ? PLACEHOLDER_WRITTEN : PLACEHOLDER).test(v.value)) continue;
       const token = secretToken(v.name, v.value);
       if (!token) continue;
       names[v.name] = (names[v.name] ?? 0) + 1;

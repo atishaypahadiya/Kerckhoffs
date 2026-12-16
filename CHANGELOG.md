@@ -14,14 +14,14 @@ Docker Compose files are read, with a YAML reader of Kerckhoffs's own, and keys 
 
 ### Added
 
-- **A YAML subset reader** (`lib/yaml.js`), written so workflow files can use it later: block and flow mappings and sequences, plain, single- and double-quoted scalars, literal and folded block scalars, comments, anchors, aliases and merge keys (`<<`). Values are never converted, so `on:` and `no` stay as written. Anything else (a tag, a directive, a complex key, a second document, a tab in indentation, a duplicate key, an alias to an anchor not defined before it) makes that file partial, naming its line. Aliases may expand to at most 10,000 nodes and nesting goes 64 deep, so a "billion laughs" file is refused, not a hang.
+- **A YAML subset reader** (`lib/yaml.js`), written so workflow files can use it later: block and flow mappings and sequences, plain, single- and double-quoted scalars, literal and folded block scalars, comments, anchors, aliases and merge keys (`<<`). Values are never converted, so `on:` and `no` stay as written. Anything else (a tag, a directive, a complex key, a second document, a tab in indentation, a duplicate key, an alias to an anchor not defined before it) makes that file partial, naming its line. Aliases may expand to at most 10,000 nodes and nesting goes 64 deep, so a "billion laughs" file is refused, not a hang. In compose files only, Compose's own `!reset` and `!override` tags are read with their documented meaning: `!reset` sets the attribute back to its default, `!override` replaces it; any other tag still makes the file partial.
 - **Compose files** (`compose.yaml`, `docker-compose.yml` and their `override` and suffixed variants):
-  - `environment:`, as a map or a list, is judged as an `.env` file's lines are: a recognised key is an error, a documented secret name a warning. `${NAME}` is Compose filling the value in, and is fine. A variable written once in an anchor and merged into several services is reported once, where it is written. The fix keeps the compose file committed: `NAME: ${NAME}`, or a top-level `secrets:` entry.
+  - `environment:`, as a map or a list, is judged as an `.env` file's lines are: a recognised key is an error, a documented secret name a warning. What is written is judged: a variable Compose fills in (`${NAME}`) is not written; a default (`${NAME:-value}`), text after `$$`, and a value under `!reset` (which Compose ignores but the file still holds) are. A variable written once in an anchor and merged into several services is reported once, where it is written. The fix keeps the compose file committed: `NAME: ${NAME}`, or a top-level `secrets:` entry.
   - `env_file:` names environment files, whatever they are called, judged committed or ignored like an `.env` file.
   - `build:` gives `dockerfile-copies-env` the context and Dockerfile to judge, including a Dockerfile no name pattern would find; a secret-named `build: args` entry is `secret-build-arg` at the compose file, with `build: secrets:` as the fix. A Git URL as a context, a path outside the scan root and an inline Dockerfile are notes.
 - **Keys from issuers' examples** (SEC-03; sources S92, S94, S95): a Resend API key in the shape of Resend's example (`re_`, 8, an underscore, 24), or any `re_` value under a Resend variable name; a QStash signing key in the shape of Upstash's (`sig_`, 28); a Pinecone key in its documented format (`pckey_<label>_` and 32 hex). Short `re_` words, such as Python's `re_compile`, are not keys. Pinecone's `pcsk_` has only `pcsk_abc123` as its example, so it stays known by name only.
 - **Documented examples are not secrets under a secret name either**: Upstash's published local signing key, AWS's example key ID, and Resend's and Pinecone's example keys.
-- **Fixtures**: two new pairs, `secret-in-repo-compose` (k59, 6 planted, 9 decoys) and `dockerfile-compose` (k60, 2 planted, 4 decoys).
+- **Fixtures**: two new pairs, `secret-in-repo-compose` (k59, 7 planted, 11 decoys) and `dockerfile-compose` (k60, 2 planted, 4 decoys).
 
 ### Changed
 
@@ -31,7 +31,7 @@ Docker Compose files are read, with a YAML reader of Kerckhoffs's own, and keys 
 ### Exit codes on existing projects
 
 - **0 to 1**: a committed compose file with a documented secret name in `environment:` or a secret-named build arg; a file named by `env_file` holding a secret name; a Dockerfile whose compose context holds an `.env` that nothing excludes; a Resend, QStash or Pinecone key in those shapes anywhere, history included.
-- **0 to 3**: a project with no other findings whose compose file uses YAML outside the subset. That includes Compose's own `!reset` and `!override` tags in override files.
+- **0 to 3**: a project with no other findings whose compose file uses YAML outside the subset, such as a tag other than Compose's `!reset` and `!override`.
 - **1 to 0**: a project whose only finding was `dockerfile-copies-env` against the Dockerfile's own directory, when its compose context holds no `.env`; or a documented example value under a secret name.
 - Nothing else moves.
 
