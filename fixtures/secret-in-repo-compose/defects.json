@@ -25,7 +25,7 @@
       "severity": "warning",
       "where": {
         "file": "compose.yaml",
-        "line": 14
+        "line": 19
       }
     },
     {
@@ -77,6 +77,26 @@
         "file": "compose.override.yaml",
         "line": 9
       }
+    },
+    {
+      "id": "k59h",
+      "check": "secret-in-repo",
+      "title": "A database URL whose path is a 72-character token, longer than any database name",
+      "severity": "warning",
+      "where": {
+        "file": "compose.yaml",
+        "line": 17
+      }
+    },
+    {
+      "id": "k59i",
+      "check": "secret-in-repo",
+      "title": "A webhook URL whose path, where such a secret lives, is written",
+      "severity": "warning",
+      "where": {
+        "file": "compose.yaml",
+        "line": 18
+      }
     }
   ],
   "decoys": [
@@ -97,11 +117,35 @@
       }
     },
     {
+      "id": "x59-12",
+      "title": "A database URL whose user and password Compose fills in",
+      "where": {
+        "file": "compose.yaml",
+        "line": 14
+      }
+    },
+    {
+      "id": "x59-13",
+      "title": "A Redis URL whose password Compose fills in",
+      "where": {
+        "file": "compose.yaml",
+        "line": 15
+      }
+    },
+    {
+      "id": "x59-14",
+      "title": "A host and port, both filled in: only a colon is written",
+      "where": {
+        "file": "compose.yaml",
+        "line": 16
+      }
+    },
+    {
       "id": "x59-03",
       "title": "The signing key Upstash publishes for its local QStash server",
       "where": {
         "file": "compose.yaml",
-        "line": 15
+        "line": 20
       }
     },
     {
@@ -109,7 +153,7 @@
       "title": "A list-form variable that names an index, not a key",
       "where": {
         "file": "compose.yaml",
-        "line": 20
+        "line": 25
       }
     },
     {
@@ -117,7 +161,7 @@
       "title": "A top-level secret: the way Compose means secrets to be passed",
       "where": {
         "file": "compose.yaml",
-        "line": 23
+        "line": 28
       }
     },
     {

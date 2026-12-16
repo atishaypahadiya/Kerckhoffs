@@ -23,6 +23,7 @@ import { secretToken } from '../checks/secret-public-prefix.js';
 import { keyPhrase as phraseOf, classifyNamed } from '../lib/keys.js';
 import { parse as parseYaml, plain as plainYaml, MAX_EXPANDED } from '../lib/yaml.js';
 import { readCompose } from '../lib/compose.js';
+import { parse as parseEnv, written, urlOnly } from '../lib/env.js';
 import { globMatcher } from '../lib/git.js';
 import { queryParams } from '../checks/secret-in-url.js';
 import { unhashed } from '../lib/bundle.js';
@@ -1394,6 +1395,29 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('yaml: with the Compose tags allowed, !reset is an empty value and !override the value itself', !t.error && JSON.stringify(plainYaml(t.value)) === '{"a":null,"b":{"Y":"2"},"c":["1",null]}', JSON.stringify(t.error ?? plainYaml(t.value)));
   ok('yaml: without them, and for any other tag or a tag on a key, a tag is an error', parseYaml('a: !reset 1\n').error?.message === 'a tag (!)' && parseYaml('a: !reference 1\n', resetOpts).error?.message === 'a tag (!)' && parseYaml('!reset a: 1\n', resetOpts).error?.message === 'a tag on a key');
   ok('yaml: an error message never quotes the file', !/secretvalue/.test(JSON.stringify(parseYaml('a: !secretvalue x\n').error)) && !/secretname/.test(JSON.stringify(parseYaml('*secretname: 1\n').error)));
+}
+
+// What a variable's value holds as written (lib/env.js, written), in
+// Compose's syntax and dotenv-expand's, and whether that text is only URL
+// punctuation and host names (urlOnly), as 0.5.3 decides.
+{
+  const W = [
+    ['compose', '', '${NAME}', null], ['compose', '', '$NAME', null], ['compose', '', '${NAME:?set it}', null],
+    ['compose', '', '${NAME:-default-text}', 'default-text'], ['compose', '', '${NAME:+alt}', 'alt'], ['compose', '', '${A:-${B:-deep}}', 'deep'],
+    ['compose', '', 'pa$$word', 'pa$word'], ['compose', '', '$${NAME}', '${NAME}'], ['compose', '', 'x${A}y', 'xy'],
+    ['dotenv', '', '${NAME}', null], ['dotenv', '"', 'a\\$b', 'a$b'], ['dotenv', '', '${NAME:-d}', 'd'], ['dotenv', '', 'pa$$WORD', 'pa$'], ['dotenv', '', '$Xk9pQ2vLm', '$Xk9pQ2vLm'], ['dotenv', '', '$abcdef', '$abcdef'], ['compose', '', '$NAMEsuffix', '$NAMEsuffix'], ['dotenv', '', '$2b$12$abc', '$2b$12$abc'],
+    ['dotenv', "'", '${NAME}', '${NAME}'], ['dotenv', '`', '$NAME', '$NAME'], ['compose', "'", '${NAME}', '${NAME}'],
+  ];
+  for (const [dialect, quote, value, want] of W) ok(`written: ${dialect}${quote ? ` ${quote}quoted${quote}` : ''} ${value} is ${JSON.stringify(want)}`, written(value, { dialect, quote }) === want, JSON.stringify(written(value, { dialect, quote })));
+  const U = [
+    [':', true], ['', true], ['postgres://:@db:5432/app', true], ['postgresql://:@db.internal:5432/app_db-1', true], ['mongodb+srv://:@cluster0.example.net/shop', true],
+    ['redis://:@cache:6379', true], ['rediss://:@cache:6380/0', true], ['amqp://:@mq:5672', true], ['postgres://:@[::1]:5432/app', true], ['https:///', true], [':@db', true],
+    ['postgres://admin:@db/app', false], ['postgres://:pw@db/app', false], ['postgres://:@db/app/extra', false], [`postgres://:@db/${'a'.repeat(64)}`, false], ['postgres://:@db/app.db', false],
+    ['postgres://:@db/app?sslmode=require', false], ['https://h/app', false], ['http://:@h/x', false], ['https://hooks.example.test/services//tok', false],
+    ['redis', false], ['hunter2', false], [`postgres://:@${'a'.repeat(64)}.example.net/app`, false], ['postgres://:@-db-/app', false], ['postgres://:@db:123456/app', false], ['postgres://:@db/app#frag', false], ['postgres://:@[0123456789abcdef0123456789abcdef]/app', false],
+  ];
+  for (const [text, want] of U) ok(`urlOnly: ${JSON.stringify(text.length > 50 ? `${text.slice(0, 47)}...` : text)} is ${want ? 'only URL parts' : 'written text'}`, urlOnly(text) === want);
+  ok('env: parse keeps the quote each value was written in', parseEnv('A="x"\nB=\'y\'\nC=`z`\nD=w # c\n').map((v) => v.quote).join('|') === '"|\'|`|');
 }
 
 // Compose files (lib/compose.js): what a service names, relative to the

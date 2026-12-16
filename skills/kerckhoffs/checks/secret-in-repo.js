@@ -30,7 +30,7 @@
 
 import { readFileSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { walk, within, isEnvFile, parse } from '../lib/env.js';
+import { walk, within, isEnvFile, parse, written, urlOnly } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { findKeys, classifyNamed, keyPhrase, rotation, misuse, issuerOf } from '../lib/keys.js';
 import { composeFiles, readCompose } from '../lib/compose.js';
@@ -46,40 +46,12 @@ export const TEXT = /\.(?:[cm]?[jt]sx?|json|ya?ml|toml|ini|cfg|conf|properties|s
 export const NAMED = /^(?:Dockerfile|Containerfile|Makefile|Procfile|\.npmrc|\.yarnrc|\.netrc|\.pgpass|yarn\.lock|bun\.lock)$/;
 export const TESTY = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$/i;
 const EXAMPLE = /\.(?:example|sample|template|dist|defaults?)$/i;
-const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|\$\{.*\}|\$[A-Z_]+|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
-// The same, for a compose value whose variables Compose fills in are taken
-// out already (interpolated): a $ left in it is text, as $$ writes it.
-const PLACEHOLDER_WRITTEN = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
+// Placeholders, matched against the text a value holds as written
+// (lib/env.js, written): its variables are taken out already, so a $ left in
+// it is text.
+const PLACEHOLDER = /^(?:|change[-_ ]?me|changeit|replace[-_ ]?me|your[-_ ].*|<.*>|x{3,}|\*{3,}|\.{3}|todo|tbd|example|placeholder|secret|password|null|none|undefined|test|dummy|fake)$/i;
 const MAX = 1024 * 1024;
 
-// What a compose value holds as written [S100]: the text left once every
-// variable Compose fills in ($NAME, ${NAME}, ${NAME:?error}) is taken out,
-// with a default or alternative (${NAME:-default}, ${NAME:+alt}) kept as
-// the text it is, and $$ as a literal $. null when nothing is written.
-// Defaults nest; past 16 levels the rest is kept as written.
-function interpolated(value, depth = 0) {
-  if (value === null) return null;
-  let out = '';
-  let i = 0;
-  while (i < value.length) {
-    if (value[i] !== '$' || depth > 16) { out += value[i++]; continue; }
-    if (value[i + 1] === '$') { out += '$'; i += 2; continue; }
-    const bare = value.slice(i + 1).match(/^[A-Za-z_]\w*/);
-    if (bare) { i += 1 + bare[0].length; continue; }
-    if (value[i + 1] !== '{') { out += value[i++]; continue; }
-    let open = 0;
-    let j = i + 1;
-    for (; j < value.length; j++) {
-      if (value[j] === '{') open++;
-      else if (value[j] === '}' && --open === 0) break;
-    }
-    const m = j < value.length ? value.slice(i + 2, j).match(/^[A-Za-z_]\w*(?:(:?[-+?])([\s\S]*))?$/) : null;
-    if (!m) { out += value.slice(i, j + 1); i = j + 1; continue; }
-    if (m[1] && !m[1].endsWith('?')) out += interpolated(m[2], depth + 1) ?? '';
-    i = j + 1;
-  }
-  return out === '' ? null : out;
-}
 
 export function run(root) {
   const findings = [];
@@ -133,7 +105,7 @@ export function run(root) {
     const lineAt = (i) => { let n = 0; let at = 0; while (n < lines.length && at + lines[n].length + 1 <= i) { at += lines[n].length + 1; n++; } return { line: n + 1, column: i - at + 1 }; };
     const compose = composed.has(file);
     const env = isEnvFile(basename(file)) || envNamed.has(file);
-    const vars = env ? parse(text) : compose ? composed.get(file).map((v) => ({ ...v, value: interpolated(v.value) })).filter((v) => v.value !== null) : [];
+    const vars = env ? parse(text) : compose ? composed.get(file).map((v) => ({ ...v, value: written(v.value, { dialect: 'compose' }) })).filter((v) => v.value !== null) : [];
     // A compose file stays committed: its fix is Compose's own way in.
     const keepOut = (name) => (compose
       ? `write ${name ? `${name}: \${${name}}` : 'the value as ${NAME}'} in the compose file, which Compose fills in from the shell or from an .env file that .gitignore covers, or make it a secret (a top-level secrets: entry, named under the service's secrets:)`
@@ -183,7 +155,14 @@ export function run(root) {
     if (!(env || compose) || EXAMPLE.test(file)) return;
     const names = {};
     for (const v of vars) {
-      if (keyLines.has(v.line) || (compose ? PLACEHOLDER_WRITTEN : PLACEHOLDER).test(v.value)) continue;
+      // What a variable's value holds as written decides it: nothing, a
+      // placeholder, or a URL whose user, password and the rest are filled
+      // in is not a secret written here. A file Compose names in env_file is
+      // often read by a framework's dotenv too, and the two differ on $$ and
+      // \$, so it is skipped only when both readings agree.
+      const notWritten = (text) => text === null || PLACEHOLDER.test(text) || urlOnly(text);
+      const dialects = compose ? [] : envNamed.has(file) ? ['compose', 'dotenv'] : ['dotenv'];
+      if (keyLines.has(v.line) || (compose ? notWritten(v.value) : dialects.every((dialect) => notWritten(written(v.value, { dialect, quote: v.quote }))))) continue;
       const token = secretToken(v.name, v.value);
       if (!token) continue;
       names[v.name] = (names[v.name] ?? 0) + 1;

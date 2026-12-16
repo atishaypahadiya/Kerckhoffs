@@ -117,6 +117,26 @@
         "file": "server/deploy.js",
         "line": 4
       }
+    },
+    {
+      "id": "k12l",
+      "check": "secret-in-repo",
+      "title": "A single-quoted value, which dotenv-expand never expands: its ${...} is written text",
+      "severity": "warning",
+      "where": {
+        "file": ".env",
+        "line": 13
+      }
+    },
+    {
+      "id": "k12m",
+      "check": "secret-in-repo",
+      "title": "A database URL whose path is a 72-character token, longer than any database name",
+      "severity": "warning",
+      "where": {
+        "file": ".env",
+        "line": 14
+      }
     }
   ],
   "decoys": [
@@ -158,6 +178,22 @@
       "where": {
         "file": ".env",
         "line": 10
+      }
+    },
+    {
+      "id": "x12-13",
+      "title": "A database URL whose user and password are filled in: only punctuation, a host, a port and a database name are written",
+      "where": {
+        "file": ".env",
+        "line": 11
+      }
+    },
+    {
+      "id": "x12-14",
+      "title": "A double-quoted Redis URL whose password is filled in",
+      "where": {
+        "file": ".env",
+        "line": 12
       }
     },
     {

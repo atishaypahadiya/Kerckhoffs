@@ -2,6 +2,30 @@
 
 Each section is the release's notes, as published.
 
+## 0.5.3 (2026-12-16)
+
+A URL whose user and password are filled in from other variables is no longer reported under a secret name, in Compose files and `.env` files alike.
+
+### Baseline-affecting
+
+- None. Fingerprints stay as they were; some warnings no longer appear.
+
+### Changed
+
+- **What a value holds as written** is worked out once, for Compose files (S100) and `.env` files as dotenv-expand reads them for Next.js and Vite (S101–S104). In an `.env` file, `${NAME}` and a bare `$NAME` in capitals are filled in (a bare `$word` in lower or mixed case stays written, as loaders differ on it), `\$` is a literal `$`, a default or alternative (`${NAME:-value}`, `${NAME:+value}`) is written text, and a single-quoted value is never expanded. 0.5.2 skipped an `.env` value only when it was all one `${NAME}`.
+- **A URL with only its punctuation and host names written** is not a secret written under a secret name (S77, S105): `DATABASE_URL=postgres://${PGUSER}:${PGPASSWORD}@db:5432/app` is not reported. What may be written is a scheme, `:` `/` `@` `.` `-`, host names (or a bracketed IPv6 address) in the host position, a port, and, for a database URL (`postgres`, `postgresql`, `mysql`, `mariadb`, `mongodb`, `mongodb+srv`, `redis`, `rediss`, `amqp`), one path segment of letters, digits, `_` and `-` up to 63 characters. A user name, a password, any other path, a query string or a fragment written in the file is still judged, so a webhook URL whose path is written still warns.
+- A key recognised by its value is still an error wherever it is written, a default included.
+- **Fixtures**: `secret-in-repo` (k12) has 13 planted and 14 decoys, `secret-in-repo-compose` (k59) 9 planted and 14 decoys: URL templates as decoys, and a written webhook path, a 72-character path segment and a single-quoted value as planted warnings.
+
+### Exit codes on existing projects
+
+- **1 to 0**: a project whose only warnings were URL templates like these under secret names.
+- Nothing else moves.
+
+### Contract changes
+
+- None. The `.env` reader keeps each value's quote kind for this, an internal change.
+
 ## 0.5.2 (2026-12-16)
 
 Docker Compose files are read, with a YAML reader of Kerckhoffs's own, and keys known only from their issuers' examples are recognised in those examples' shapes.
