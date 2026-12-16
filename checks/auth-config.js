@@ -61,7 +61,7 @@ const int = (v) => (typeof v === 'string' && /^[+]?\d+$/.test(v) ? Number(v) : n
 function hostOf(url) {
   const m = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/.exec(url);
   if (!m) return null;
-  return { scheme: m[1].toLowerCase(), host: m[2].slice(m[2].lastIndexOf('@') + 1) };
+  return { scheme: m[1].toLowerCase(), authority: m[2], host: m[2].slice(m[2].lastIndexOf('@') + 1) };
 }
 
 export function run(root) {
@@ -103,11 +103,15 @@ export function run(root) {
     }
     for (const { key, url } of urls) {
       const h = hostOf(url);
-      if (!h) continue;
-      const name = h.host.replace(/:[^:\]]*$/, '');
-      if (LOOPBACK.test(name)) continue;
-      if (/[*?]/.test(name)) {
-        push(key, 'warning', url, `the URL ${url} has a wildcard in its host, so a sign-in, magic-link or password-reset redirect may go to any host it matches, and the page there receives the user's tokens. On a shared domain (a preview host, a platform subdomain) anyone can deploy such a page.`,
+      // No scheme: the whole entry is matched as a pattern, so any wildcard
+      // before its first / can stand for a host.
+      const authority = h ? h.authority : url.split('/')[0];
+      const glob = /[*?[\]{}]/.test(authority) || /@/.test(authority);
+      if (!h && !glob) { notes.push(`${file}: ${key} holds an entry with no scheme://; not judged`); continue; }
+      // Wildcards in a loopback host's port alone match nothing else.
+      if (h && LOOPBACK.test(h.authority.replace(/:[^:\]]*$/, ''))) continue;
+      if (glob) {
+        push(key, 'warning', url, `the URL ${url} has a wildcard (or a user part) before its path, so a sign-in, magic-link or password-reset redirect may go to any host it matches, and the page there receives the user's tokens. On a shared domain (a preview host, a platform subdomain) anyone can deploy such a page.`,
           'List each host exactly, with the path you redirect to; keep wildcards for a host you alone control, or for localhost.');
       } else if (h.scheme === 'http') {
         push(key, 'warning', url, `the URL ${url} is http://, so the tokens a sign-in link carries to it cross the network unencrypted.`,

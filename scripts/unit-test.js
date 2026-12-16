@@ -497,6 +497,13 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const w = writableColumns(t, 'authenticated', 'update');
   ok('migrations: a table revoke and a column grant leave update on that column only; a column revoke leaves the table grant', w !== '*' && [...w].join() === 'name' && writableColumns(t, 'anon', 'update') === '*' && reachable(p, st.schemaUsage, t, 'authenticated', ['update']));
   const v = st.relations.get('public.v');
+  {
+    const od = join(UNIT, 'migrations-overload');
+    mkdirSync(join(od, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(od, 'supabase', 'migrations', '20260101000000_a.sql'), 'create function public.f(a int) returns int language sql as $$ select 1 $$;\ncreate or replace function public.f(b integer default 1) returns int language sql security definer as $$ select 2 $$;\ncreate function public.f(text) returns int language sql as $$ select 3 $$;\n');
+    const os = read(od, projects(od)[0]);
+    ok('migrations: a function replaced under other argument names stays one; an overload is a gap and the name is marked', os.functions.get('public.f').definer === true && os.functions.get('public.f').overloaded && os.gaps.length === 1 && /overloads/.test(os.gaps[0]), os.gaps.join('; '));
+  }
   ok('migrations: create or replace view takes the new statement\'s options (security_invoker gone) and reads', v && !v.invoker && v.reads.map((r) => `${r.schema}.${r.name}`).join() === 'public.t');
 }
 

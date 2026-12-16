@@ -723,6 +723,7 @@ function createRelation(state, c, at, kind, replace) {
   const r = {
     kind, schema, name, created: at, at, invoker, reads,
     grants: new Map(API_ROLES.concat('public').map((x) => [x, new Map()])),
+    columnGrants: new Map(API_ROLES.concat('public').map((x) => [x, new Map()])),
   };
   for (const key of [schema, '*']) {
     for (const [role, privs] of state.defaults.get(key) ?? []) for (const p of privs) r.grants.get(role)?.set(p, at);
@@ -801,19 +802,50 @@ function functionOptions(tokens) {
   return o;
 }
 
+// The argument types of a function, as its identity has them: out
+// arguments, names and defaults left out.
+// Postgres's other names for the same types.
+const TYPE_ALIASES = {
+  int: 'integer', int4: 'integer', int8: 'bigint', int2: 'smallint', bool: 'boolean', float8: 'double precision', float4: 'real',
+  varchar: 'character varying', timestamptz: 'timestamp with time zone', timestamp: 'timestamp without time zone', timetz: 'time with time zone', decimal: 'numeric', char: 'character',
+};
+const TYPE_STARTS = new Set(['double', 'character', 'char', 'varchar', 'timestamp', 'time', 'bit', 'interval', 'national', 'setof']);
+function signature(args) {
+  const types = [];
+  for (let item of commaSplit(args)) {
+    const mode = item[0]?.type === 'word' && ['in', 'out', 'inout', 'variadic'].includes(item[0].value) ? item[0].value : 'in';
+    if (mode !== 'in') item = item.slice(1);
+    if (mode === 'out') continue;
+    const cut = item.findIndex((t) => (t.type === 'word' && t.value === 'default') || (t.type === 'op' && t.value === '='));
+    if (cut >= 0) item = item.slice(0, cut);
+    if (item.length > 1 && ['word', 'ident'].includes(item[0].type) && ['word', 'ident'].includes(item[1].type) && !TYPE_STARTS.has(item[0].value)) item = item.slice(1);
+    types.push(TYPE_ALIASES[render(item)] ?? render(item));
+  }
+  return types.join(',');
+}
+
 // create [or replace] function name(args) ... A replaced function keeps its
-// grants and takes the new statement's options [S111].
+// grants and takes the new statement's options [S111]. Overloads (a second
+// function of the name with other argument types) are not told apart: the
+// name is a gap, and the checks leave it.
 function createFunction(state, c, at, replace) {
   const n = c.name();
   if (!n) fail('create function whose name cannot be read');
-  if (c.group() === null) fail(`create function ${n.name}: arguments that cannot be read`);
+  const args = c.group();
+  if (args === null) fail(`create function ${n.name}: arguments that cannot be read`);
   const { schema, name } = resolve(state, n);
   const id = `${schema}.${name}`;
+  const sig = signature(args);
   const o = functionOptions(c.rest());
   const fields = { definer: o.definer ?? false, searchPath: o.searchPath ?? false, language: o.language ?? null, trigger: o.trigger ?? false, body: o.body ?? null, at };
   const old = state.functions.get(id);
+  if (old && old.sig !== sig) {
+    if (!old.overloaded) state.gaps.push(`${at.file}:${at.line}: ${id}(${sig}) overloads ${id}(${old.sig}); overloads are not told apart, so who may call ${id} and what it does are not judged`);
+    old.overloaded = true;
+    return;
+  }
   if (old && replace) { Object.assign(old, fields); return; }
-  const f = { schema, name, created: at, ...fields, execute: new Map() };
+  const f = { schema, name, sig, created: at, ...fields, execute: new Map() };
   for (const r of [...API_ROLES, 'public']) {
     if (state.fnDefaults.get('*')?.get(r) || state.fnDefaults.get(schema)?.get(r)) f.execute.set(r, at);
   }
@@ -882,8 +914,11 @@ function createTrigger(state, c, at) {
   const n = c.name();
   const t = n && find(state, n);
   if (!t) { state.notes.push(`${at.file}:${at.line}: trigger ${name} on a table no earlier migration creates`); return; }
+  const rest = c.rest();
+  const ex = rest.findIndex((x, k) => x.type === 'word' && x.value === 'execute' && ['function', 'procedure'].includes(rest[k + 1]?.value));
+  const fn = ex >= 0 ? new Cursor(rest.slice(ex + 2)).name() : null;
   t.triggers = (t.triggers ?? []).filter((x) => x.name !== name);
-  t.triggers.push({ name, timing, events, at });
+  t.triggers.push({ name, timing, events, at, function: fn ? `${fn.schema ?? state.searchPath[0] ?? 'public'}.${fn.name}` : null });
 }
 
 function dropTrigger(state, c) {

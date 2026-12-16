@@ -1378,8 +1378,8 @@ row-level security, unless it is created with security_invoker [S113];
 migrations create views as postgres, which bypasses row-level security
 [S32]. Reported:
   view-bypasses-rls (error): a view an API role can select from, without
-    security_invoker, that reads a table the role could not read freely on
-    its own: one with row-level security on, one in a schema or under
+    security_invoker, that reads, directly or through other views, a table
+    the role could not read freely on its own: one with row-level security on, one in a schema or under
     grants the role cannot reach, or anything in auth (auth.users holds
     every user's email and phone) [S33, lints 0010 and 0002];
   relation-unprotectable (warning): a materialized view or foreign table
@@ -1421,7 +1421,7 @@ from anon and authenticated too [S117]. Reported:
     schema on the path can make it run their code with the owner's rights
     [S111][S116][S33, lint 0011].
 Bodies in languages other than SQL and PL/pgSQL are not read; a note says
-so.
+so. Overloaded names are a gap in lib/migrations.js and are not judged.
 ```
 
 ## checks/privilege-columns.js
@@ -1446,9 +1446,12 @@ row-level security on when, for update or insert:
     has (table-wide, or by column [S114][S112]);
   - a permissive policy for that command admits the role; and
   - not every such policy's check (with check, or using for an update
-    with none) names the column, and no restrictive one does.
-A before trigger on that command (and column) may reset the value [S115],
-which Kerckhoffs does not read: then the finding is info, can't verify.
+    with none) pins the column, and no restrictive one does: compares it
+    with a constant, a list of constants or a subquery.
+A before trigger may reset the value [S115]: one that names the column
+(before update of role) or whose function sets new.role makes the finding
+info, can't verify, since Kerckhoffs does not follow what it does. Any
+other trigger, such as one that stamps updated_at, changes nothing.
 Protected columns: supabase.protectedColumns in the brief, or else
 DEFAULT_PROTECTED. Tables with row-level security off are rls-disabled's.
 ```

@@ -6,6 +6,8 @@ create table public.profiles (
   role text not null default 'member'
 );
 alter table public.profiles enable row level security;
+create function private.touch_profile() returns trigger language plpgsql set search_path = '' as $$ begin return new; end $$;
+create trigger profiles_touch before update on public.profiles for each row execute function private.touch_profile();
 create policy "profiles: owner updates" on public.profiles for update to authenticated using ((select auth.uid()) = id);
 revoke update on table public.profiles from authenticated; grant update (display_name) on table public.profiles to authenticated;
 

@@ -15,7 +15,7 @@
       "severity": "error",
       "where": {
         "file": "supabase/migrations/20260101000000_users.sql",
-        "line": 9
+        "line": 11
       }
     },
     {
@@ -25,7 +25,7 @@
       "severity": "error",
       "where": {
         "file": "supabase/migrations/20260101000000_users.sql",
-        "line": 19
+        "line": 21
       }
     },
     {
@@ -35,7 +35,7 @@
       "severity": "error",
       "where": {
         "file": "supabase/migrations/20260101000000_users.sql",
-        "line": 27
+        "line": 29
       }
     }
   ],
@@ -45,7 +45,7 @@
       "title": "is_admin is on the default list, which the brief's list replaces",
       "where": {
         "file": "supabase/migrations/20260101000000_users.sql",
-        "line": 46
+        "line": 48
       }
     }
   ],
@@ -57,7 +57,7 @@
       "severity": "info",
       "where": {
         "file": "supabase/migrations/20260101000000_users.sql",
-        "line": 35
+        "line": 37
       }
     }
   ]

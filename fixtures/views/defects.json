@@ -46,7 +46,17 @@
       "severity": "warning",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 24
+        "line": 26
+      }
+    },
+    {
+      "id": "k64e",
+      "check": "view-bypasses-rls",
+      "title": "A view over a security_invoker view: the outer view's owner reads the orders beneath",
+      "severity": "error",
+      "where": {
+        "file": "supabase/migrations/20260101000000_shop.sql",
+        "line": 25
       }
     }
   ],
@@ -56,7 +66,7 @@
       "title": "A view over a table the API roles can already read in full (row-level security off: rls-disabled reports the table)",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 26
+        "line": 28
       }
     },
     {
@@ -64,7 +74,7 @@
       "title": "A view later altered to security_invoker = true",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 27
+        "line": 29
       }
     },
     {
@@ -72,7 +82,7 @@
       "title": "A view with every grant to the API roles revoked",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 29
+        "line": 31
       }
     },
     {
@@ -80,7 +90,7 @@
       "title": "A view in a schema the API does not expose",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 31
+        "line": 33
       }
     },
     {
@@ -88,7 +98,7 @@
       "title": "from in a string, not a relation",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 32
+        "line": 34
       }
     }
   ]

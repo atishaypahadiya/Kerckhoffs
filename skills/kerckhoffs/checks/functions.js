@@ -21,7 +21,7 @@
 //     schema on the path can make it run their code with the owner's rights
 //     [S111][S116][S33, lint 0011].
 // Bodies in languages other than SQL and PL/pgSQL are not read; a note says
-// so.
+// so. Overloaded names are a gap in lib/migrations.js and are not judged.
 
 import { projects } from '../lib/supabase.js';
 import { read, callable } from '../lib/migrations.js';
@@ -49,7 +49,7 @@ export function run(root) {
     notes.push(...state.notes);
     seen.push({ supabase: p.dir || '.', functions: state.functions.size });
     for (const f of state.functions.values()) perFile(gaps, f.created.file, () => {
-      if (!f.definer) return;
+      if (!f.definer || f.overloaded) return;
       const id = `${f.schema}.${f.name}`;
       const locations = [{ file: f.at.file, line: f.at.line }];
       if (f.at !== f.created) locations.push({ file: f.created.file, line: f.created.line });

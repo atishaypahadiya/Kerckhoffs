@@ -7,8 +7,8 @@
 // migrations create views as postgres, which bypasses row-level security
 // [S32]. Reported:
 //   view-bypasses-rls (error): a view an API role can select from, without
-//     security_invoker, that reads a table the role could not read freely on
-//     its own: one with row-level security on, one in a schema or under
+//     security_invoker, that reads, directly or through other views, a table
+//     the role could not read freely on its own: one with row-level security on, one in a schema or under
 //     grants the role cannot reach, or anything in auth (auth.users holds
 //     every user's email and phone) [S33, lints 0010 and 0002];
 //   relation-unprotectable (warning): a materialized view or foreign table
@@ -48,12 +48,23 @@ export function run(root) {
       if (r.at !== r.created) locations.push({ file: r.created.file, line: r.created.line });
       if (r.kind === 'view') {
         if (r.invoker) return;
-        const guarded = r.reads.filter((n) => {
+        // A relation read through another view, materialized view or
+        // foreign table is judged by what that one reads, followed down; one
+        // no migration creates is named in a note.
+        const unknown = new Set();
+        const isGuarded = (n, seenIds) => {
           if (n.schema === 'auth') return true;
-          const t = state.tables.get(`${n.schema}.${n.name}`);
-          if (!t) return false;
-          return t.rls.on || !roles.every((role) => reachable(p, state.schemaUsage, t, role, ['select']));
-        });
+          const key = `${n.schema}.${n.name}`;
+          const t = state.tables.get(key);
+          if (t) return t.rls.on || !roles.every((role) => reachable(p, state.schemaUsage, t, role, ['select']));
+          const inner = state.relations.get(key);
+          if (!inner) { unknown.add(key); return false; }
+          if (seenIds.has(key)) return false;
+          if (inner.kind !== 'view') return !roles.every((role) => reachable(p, state.schemaUsage, inner, role, ['select']));
+          return inner.reads.some((x) => isGuarded(x, new Set([...seenIds, key])));
+        };
+        const guarded = r.reads.filter((n) => isGuarded(n, new Set([id])));
+        if (unknown.size) notes.push(`${id}: a view over ${[...unknown].join(', ')}, which no migration creates; what it exposes through them is not judged`);
         if (!guarded.length) return;
         const names = [...new Set(guarded.map((n) => `${n.schema}.${n.name}`))];
         const users = names.includes('auth.users');

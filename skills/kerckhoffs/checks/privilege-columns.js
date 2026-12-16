@@ -11,9 +11,12 @@
 //     has (table-wide, or by column [S114][S112]);
 //   - a permissive policy for that command admits the role; and
 //   - not every such policy's check (with check, or using for an update
-//     with none) names the column, and no restrictive one does.
-// A before trigger on that command (and column) may reset the value [S115],
-// which Kerckhoffs does not read: then the finding is info, can't verify.
+//     with none) pins the column, and no restrictive one does: compares it
+//     with a constant, a list of constants or a subquery.
+// A before trigger may reset the value [S115]: one that names the column
+// (before update of role) or whose function sets new.role makes the finding
+// info, can't verify, since Kerckhoffs does not follow what it does. Any
+// other trigger, such as one that stamps updated_at, changes nothing.
 // Protected columns: supabase.protectedColumns in the brief, or else
 // DEFAULT_PROTECTED. Tables with row-level security off are rls-disabled's.
 
@@ -29,7 +32,37 @@ export const CHECK = 'privilege-column-writable';
 export const DEFAULT_PROTECTED = ['role', 'is_admin', 'admin', 'plan', 'tier', 'credits', 'balance', 'verified', 'subscription_status', 'stripe_customer_id'];
 const ROLES = ['anon', 'authenticated'];
 
-const names = (tokens, col) => (tokens ?? []).some((t) => (t.type === 'word' || t.type === 'ident') && t.value === col);
+// Whether a check pins col: compares it for equality with a constant, a
+// list of constants, or a subquery (its stored value), as col = 'member',
+// col in ('a', 'b'), col = (select ...). Naming it any other way (col is
+// not null, f(col)) pins nothing.
+function pins(tokens, col) {
+  const ts = tokens ?? [];
+  const constant = (t) => t && (t.type === 'string' || t.type === 'number' || (t.type === 'word' && ['true', 'false', 'null'].includes(t.value)));
+  for (let k = 0; k < ts.length; k++) {
+    const t = ts[k];
+    if (!((t.type === 'word' || t.type === 'ident') && t.value === col)) continue;
+    const op = ts[k + 1];
+    const rhs = ts[k + 2];
+    if (op?.type === 'op' && op.value === '=') {
+      if (constant(rhs)) return true;
+      if (rhs?.type === 'punct' && rhs.value === '(' && ts[k + 3]?.value === 'select') return true;
+    }
+    if (op?.type === 'word' && op.value === 'in' && rhs?.type === 'punct' && rhs.value === '(' && ts[k + 3] && (constant(ts[k + 3]))) return true;
+  }
+  return false;
+}
+
+// Whether trigger tr may reset col: it fires before the command on that
+// column by name (update of col), or its function's body assigns new.col.
+function mayReset(state, tr, cmd, col) {
+  if (tr.timing !== 'before') return false;
+  const ev = tr.events.find((e) => e.event === cmd);
+  if (!ev) return false;
+  if (ev.columns?.includes(col)) return true;
+  const fn = tr.function && (state.functions.get(tr.function) ?? [...state.functions.values()].find((f) => f.name === tr.function.split('.').pop()));
+  return Boolean(fn?.body && new RegExp(`\\bnew\\s*\\.\\s*"?${col.replace(/\$/g, '\\$')}"?\\s*:?=`, 'i').test(fn.body));
+}
 
 export function run(root) {
   const findings = [];
@@ -52,7 +85,7 @@ export function run(root) {
       for (const cmd of ['update', 'insert']) {
         const hits = new Map();
         const policies = new Set();
-        let triggered = [];
+        const triggered = new Map();
         for (const role of ROLES) {
           if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
           const writable = writableColumns(t, role, cmd);
@@ -64,11 +97,11 @@ export function run(root) {
           const permissive = [...t.policies.values()].filter((x) => x.permissive && applies(x) && checkOf(x));
           if (!permissive.length) continue;
           const restrictive = [...t.policies.values()].filter((x) => !x.permissive && applies(x));
-          const open = cols.filter((c) => !permissive.every((x) => names(checkOf(x), c)) && !restrictive.some((x) => names(checkOf(x), c)));
+          const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c)) && !restrictive.some((x) => pins(checkOf(x), c)));
           if (!open.length) continue;
           for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
-          for (const x of permissive) if (!open.every((c) => names(checkOf(x), c))) policies.add(x);
-          triggered = (t.triggers ?? []).filter((tr) => tr.timing === 'before' && tr.events.some((e) => e.event === cmd && (!e.columns || e.columns.some((c) => open.includes(c)))));
+          for (const x of permissive) if (!open.every((c) => pins(checkOf(x), c))) policies.add(x);
+          for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(state, tr, cmd, c))) triggered.set(tr.name, tr);
         }
         if (!hits.size) continue;
         const cols = [...hits.keys()];
@@ -79,18 +112,20 @@ export function run(root) {
         const keep = [...t.columns].filter((c) => !protectedCols.includes(c) && !['id', 'user_id', 'owner_id', 'created_at'].includes(c));
         const verb = cmd === 'update' ? 'update' : 'insert';
         const example = cmd === 'update' ? `PATCH /rest/v1/${t.name}?id=eq.<their own id> with {"${cols[0]}": ...}` : `POST /rest/v1/${t.name} with {"${cols[0]}": ...}`;
-        const trigger = triggered.length ? ` A before ${cmd} trigger (${triggered.map((x) => x.name).join(', ')}) may reset ${cols.length === 1 ? 'it' : 'them'}; Kerckhoffs does not read trigger bodies, so this is info: check that it does, for every caller but the server.` : '';
+        const trig = [...triggered.values()];
+        const reset = cols.every((c) => trig.some((tr) => mayReset(state, tr, cmd, c)));
+        const trigger = trig.length ? ` A before ${cmd} trigger (${trig.map((x) => x.name).join(', ')}) may reset ${cols.filter((c) => trig.some((tr) => mayReset(state, tr, cmd, c))).join(', ')}; Kerckhoffs does not follow what a trigger does, so ${reset ? 'this is info' : 'the others keep this an error'}: check that it resets the value for every caller but the server.` : '';
         findings.push(finding({
           specialist: 'kerckhoffs',
           check: CHECK,
-          severity: triggered.length ? 'info' : 'error',
+          severity: trig.length && reset ? 'info' : 'error',
           fingerprint: fingerprint(CHECK, p.dir || '.', id, cmd),
           message: `${id} lets ${roles.join(' and ')} ${verb} rows that ${pols.map((x) => `policy "${x.name}"`).join(' and ')} allow, and the ${verb} privilege covers ${cols.join(', ')}, which ${listFrom} names as granting power: ${who(p, roles)} can send ${example} and set ${cols.length === 1 ? 'it' : 'them'} on their own row, since the policy checks which row, not which columns.${trigger} Revoke ${verb} on the table and grant it on the columns users may change; or pin ${cols.length === 1 ? 'the column' : 'each column'} in the policy's with check.`,
           floor: 'security',
           detection: ['static'],
           rules: ['INP-03', 'AUZ-06'],
           where: { locations, resources: [{ kind: 'table', name: id }] },
-          extension: checked({ strength: 'MUST', cwe: ['CWE-269', 'CWE-915'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, commands: [cmd], columns: cols, policies: pols.map((x) => x.name), ...(triggered.length ? { unverified: `a before ${cmd} trigger (${triggered.map((x) => x.name).join(', ')}) may reset the columns` } : {}), fix: { kind: 'guided', locations, note: `In a new migration: revoke ${verb} on table ${id} from ${roles.join(', ')};${keep.length ? ` grant ${verb} (${keep.join(', ')}) on table ${id} to ${roles.join(', ')};` : ''} set ${cols.join(', ')} only from the server (the service role, or a security definer function that checks the caller).` } }, id),
+          extension: checked({ strength: 'MUST', cwe: ['CWE-269', 'CWE-915'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, commands: [cmd], columns: cols, policies: pols.map((x) => x.name), ...(trig.length && reset ? { unverified: `a before ${cmd} trigger (${trig.map((x) => x.name).join(', ')}) may reset the columns` } : {}), fix: { kind: 'guided', locations, note: `In a new migration: revoke ${verb} on table ${id} from ${roles.join(', ')};${keep.length ? ` grant ${verb} (${keep.join(', ')}) on table ${id} to ${roles.join(', ')};` : ''} set ${cols.join(', ')} only from the server (the service role, or a security definer function that checks the caller).` } }, id),
         }));
       }
     });
