@@ -2,6 +2,30 @@
 
 Each section is the release's notes, as published.
 
+## 0.5.4 (2026-12-16)
+
+A secret in a file that only this machine's git keeps out, through `.git/info/exclude` or `core.excludesFile`, is an info note: the file is not in `.gitignore`, so a fresh clone could commit it.
+
+### Baseline-affecting
+
+- None. Fingerprints stay as they were; the findings on locally excluded files change severity only.
+
+### Changed
+
+- **`secret-in-repo` reads this machine's exclude files** when the scan root holds a `.git` directory: `.git/info/exclude`, and the file `core.excludesFile` names, in git's precedence (`.gitignore` over `info/exclude` over `core.excludesFile`, S106). `core.excludesFile` is read from the config files git reads it from, without running git (S107): `$GIT_CONFIG_GLOBAL`, or `$XDG_CONFIG_HOME/git/config` and `~/.gitconfig`, then `.git/config`, the last value winning, with `$XDG_CONFIG_HOME/git/ignore` as the default. A relative path is read against the working tree, as git reads it. The system gitconfig, `include` and `includeIf` are not read.
+- A key or a secret-named value in such a file is **info**, saying which rule keeps it out and to add the file to `.gitignore`. A file `.gitignore` keeps out is still skipped, and a `!` rule in `info/exclude` does not bring it back.
+- `lockfile-missing` still asks only `.gitignore` whether a lockfile is kept out.
+- **Fixtures**: `secret-in-repo-excludes` (k61), with 2 planted info findings (a key in `.env` behind `info/exclude`, one in `.env.local` behind `core.excludesFile`) and 1 decoy (a `.gitignore` rule that an `info/exclude` negation does not undo).
+
+### Exit codes on existing projects
+
+- **1 to 0**: a project whose only failing findings were `secret-in-repo` errors or warnings on files that `.git/info/exclude` or `core.excludesFile` keeps out. They were errors without a readable `.git/index` and warnings with one; both are info now.
+- Nothing else moves.
+
+### Contract changes
+
+- A scan with a `.git` directory at its root also reads git's config and excludes files, which may be outside the scan root, and the environment variables that place them (`HOME`, `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL`). It still starts no process and runs no git (CONTRACT.md, Network).
+
 ## 0.5.3 (2026-12-16)
 
 A URL whose user and password are filled in from other variables is no longer reported under a secret name, in Compose files and `.env` files alike.

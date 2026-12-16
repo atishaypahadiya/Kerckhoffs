@@ -8,8 +8,19 @@
 // the start or in the middle anchoring the pattern to its .gitignore's
 // directory, *, ?, [...] and **, matched without regular expressions (see
 // compile below). A file inside an ignored directory is
-// ignored, whatever a later ! says, as in git. Not read: .git/info/exclude
-// and the user's global excludes file, which differ by machine.
+// ignored, whatever a later ! says, as in git.
+//
+// excludedBy(root): what keeps a path out of the next git add, if anything:
+// .gitignore, or, with a .git directory at the root, .git/info/exclude or
+// the global excludes file (core.excludesFile), which hold for this machine
+// only. Git's precedence: .gitignore over info/exclude over
+// core.excludesFile, the last matching rule deciding within each (S106).
+// core.excludesFile is read from the files git reads it from (S107):
+// $GIT_CONFIG_GLOBAL, or $XDG_CONFIG_HOME/git/config then ~/.gitconfig, then
+// .git/config, the last value winning, and defaults to
+// $XDG_CONFIG_HOME/git/ignore. The system gitconfig, include and includeIf
+// are not read, and a path git would resolve against another user's home
+// or its install prefix is skipped.
 //
 // tracked(root): the paths in root/.git/index, the files git has committed
 // or staged, for index versions 2 and 3. Version 4 (prefix-compressed), a
@@ -18,7 +29,7 @@
 // ignore rules.
 
 import { readFileSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { join, posix, isAbsolute } from 'node:path';
 import { walk } from './env.js';
 import { decode } from './isolate.js';
 
@@ -105,8 +116,9 @@ export function globMatcher(pattern) {
   return (path) => path.length <= MAX_PATH && matches(toks, path);
 }
 
-// The rules of one .gitignore in directory base ('' for the root).
-function rulesOf(text, base) {
+// The rules of one ignore file, for directory base ('' for the root and
+// for the exclude files).
+function rulesOf(text, base, source) {
   const rules = [];
   for (let line of text.split(/\r?\n/)) {
     if (!line.trim() || line.startsWith('#')) continue;
@@ -121,36 +133,117 @@ function rulesOf(text, base) {
     const anchored = line.includes('/');
     if (line.startsWith('/')) line = line.slice(1);
     // Not anchored: it may match after any slash, as if it began with **/.
-    rules.push({ base, toks: anchored ? compile(line) : [{ t: 'dirs' }, ...compile(line)], negate, dirOnly });
+    rules.push({ base, source, toks: anchored ? compile(line) : [{ t: 'dirs' }, ...compile(line)], negate, dirOnly });
   }
   return rules;
 }
 
-export function ignoredBy(root) {
+const SOURCE = { gitignore: '.gitignore', exclude: '.git/info/exclude', global: 'core.excludesFile' };
+
+// The rule that decides path: the last one that matches it, or the one
+// that ignores a directory above it; null when none ignores it.
+function decider(rules) {
+  const last = (path, isDir) => {
+    let hit = null;
+    for (const r of rules) {
+      if (r.base && !path.startsWith(`${r.base}/`)) continue;
+      if (r.dirOnly && !isDir) continue;
+      const rel = r.base ? path.slice(r.base.length + 1) : path;
+      if (matchRule(r, rel)) hit = r;
+    }
+    return hit && !hit.negate ? hit : null;
+  };
+  return (path) => {
+    const parts = path.split('/');
+    for (let k = 1; k < parts.length; k++) {
+      const dir = last(parts.slice(0, k).join('/'), true);
+      if (dir) return dir;
+    }
+    return last(path, false);
+  };
+}
+
+function gitignoreRules(root) {
   const rules = [];
   for (const file of walk(root, (n) => n === '.gitignore')) {
     let text;
     try { text = decode(readFileSync(join(root, file))); } catch { continue; }
     const base = posix.dirname(file) === '.' ? '' : posix.dirname(file);
-    rules.push(...rulesOf(text, base));
+    rules.push(...rulesOf(text, base, SOURCE.gitignore));
   }
   // Shallower files first, so a deeper .gitignore's rules come later and win.
-  rules.sort((a, b) => (a.base ? a.base.split('/').length : 0) - (b.base ? b.base.split('/').length : 0));
-  const hits = (path, isDir) => {
-    let hit = false;
-    for (const r of rules) {
-      if (r.base && !path.startsWith(`${r.base}/`)) continue;
-      if (r.dirOnly && !isDir) continue;
-      const rel = r.base ? path.slice(r.base.length + 1) : path;
-      if (matchRule(r, rel)) hit = !r.negate;
+  return rules.sort((a, b) => (a.base ? a.base.split('/').length : 0) - (b.base ? b.base.split('/').length : 0));
+}
+
+export function ignoredBy(root) {
+  const decide = decider(gitignoreRules(root));
+  return (path) => decide(path) !== null;
+}
+
+// One variable from a git config file's text, as git's syntax has it:
+// section and key names in any case, # and ; comments, double quotes with
+// \\, \", \n, \t and \b inside. undefined when the file does not set it.
+export function configValue(text, section, key) {
+  let current = null;
+  let value;
+  for (const raw of text.split(/\r?\n/)) {
+    let line = raw.trim();
+    const head = /^\[\s*([A-Za-z0-9.-]+)(\s+"(?:[^"\\]|\\.)*")?\s*\]/.exec(line);
+    if (head) {
+      current = head[2] ? null : head[1].toLowerCase();
+      line = line.slice(head[0].length).trim();
+      if (!line) continue;
     }
-    return hit;
-  };
-  return (path) => {
-    const parts = path.split('/');
-    for (let k = 1; k < parts.length; k++) if (hits(parts.slice(0, k).join('/'), true)) return true;
-    return hits(path, false);
-  };
+    const m = /^([A-Za-z][A-Za-z0-9-]*)\s*(=|$|[#;])/.exec(line);
+    if (!m || current !== section || m[1].toLowerCase() !== key) continue;
+    let out = '';
+    let quoted = false;
+    let pending = '';
+    const rest = m[2] === '=' ? line.slice(m[0].length).replace(/^\s+/, '') : '';
+    for (let i = 0; i < rest.length; i++) {
+      const c = rest[i];
+      if (c === '\\') { const e = rest[++i]; out += pending + ({ n: '\n', t: '\t', b: '\b' }[e] ?? e ?? ''); pending = ''; }
+      else if (c === '"') { out += pending; pending = ''; quoted = !quoted; }
+      else if (!quoted && (c === '#' || c === ';')) break;
+      else if (!quoted && /\s/.test(c)) pending += c;
+      else { out += pending + c; pending = ''; }
+    }
+    value = out;
+  }
+  return value;
+}
+
+const readText = (path) => { try { return decode(readFileSync(path)); } catch { return null; } };
+
+// The global excludes file git would read for a repository at root, or null.
+function globalExcludes(root, env) {
+  const home = env.HOME || null;
+  const xdg = env.XDG_CONFIG_HOME || (home && join(home, '.config'));
+  const configs = env.GIT_CONFIG_GLOBAL !== undefined ? [env.GIT_CONFIG_GLOBAL] : [xdg && join(xdg, 'git', 'config'), home && join(home, '.gitconfig')];
+  let path = xdg ? join(xdg, 'git', 'ignore') : null;
+  for (const file of [...configs, join(root, '.git', 'config')]) {
+    const text = file ? readText(file) : null;
+    const v = text === null ? undefined : configValue(text, 'core', 'excludesfile');
+    if (v === undefined) continue;
+    if (v.startsWith('~/')) path = home ? join(home, v.slice(2)) : null;
+    else if (v.startsWith('~') || v.startsWith('%(')) path = null;
+    // Git resolves a relative path against the top of the working tree.
+    else path = v ? (isAbsolute(v) ? v : join(root, v)) : null;
+  }
+  return path;
+}
+
+export function excludedBy(root, env = process.env) {
+  const ignore = decider(gitignoreRules(root));
+  let isRepo = false;
+  try { isRepo = statSync(join(root, '.git')).isDirectory(); } catch { /* no repository at the root */ }
+  if (!isRepo) return (path) => (ignore(path) ? SOURCE.gitignore : null);
+  const local = [];
+  const global = globalExcludes(root, env);
+  if (global) local.push(...rulesOf(readText(global) ?? '', '', SOURCE.global));
+  local.push(...rulesOf(readText(join(root, '.git', 'info', 'exclude')) ?? '', '', SOURCE.exclude));
+  const all = decider([...local, ...gitignoreRules(root)]);
+  return (path) => (ignore(path) ? SOURCE.gitignore : all(path)?.source ?? null);
 }
 
 export function tracked(root) {

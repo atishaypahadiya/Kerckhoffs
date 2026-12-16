@@ -1,6 +1,6 @@
 # Kerckhoffs contract
 
-What a caller can rely on when running Kerckhoffs, version 0.5.3. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push (`.github/workflows/self-test.yml`).
+What a caller can rely on when running Kerckhoffs, version 0.5.4. Everything here is exercised by `npm test` (`scripts/cli-test.js` for the invocation and exit codes), which CI runs on every push (`.github/workflows/self-test.yml`).
 
 ## Invocation
 
@@ -111,7 +111,7 @@ Info findings never fail a run: they are reported, in the report and on standard
 
 ## Network
 
-Without `--live`, none. A scan reads files only and starts no process; git history is read from the object files in `.git`, and git itself is never run. With `--live`, requests to the owner's app on loopback only, and a listener on 127.0.0.1 for the SSRF probe ([Live mode](#live-mode)). A scan never contacts a third party: not an advisory database, not a package registry, not a deployment, a database, a bucket or an API. Without `--live` it opens no sockets, makes no DNS lookups and starts no processes; with it, the only lookup is `localhost` through the system resolver. Advisories come only from files the owner's own tooling wrote (`advisories` in `kerckhoffs.config.json`); whether a dependency name exists on the registry is judged offline, from the lockfile, and nothing else. What git tracks is read from `<dir>/.git/index` and `.gitignore` files under `<dir>`, as files; git is not run. `--version` runs the local `git` binary on the Kerckhoffs checkout and nothing else.
+Without `--live`, none. A scan reads files only and starts no process; git history is read from the object files in `.git`, and git itself is never run. With `--live`, requests to the owner's app on loopback only, and a listener on 127.0.0.1 for the SSRF probe ([Live mode](#live-mode)). A scan never contacts a third party: not an advisory database, not a package registry, not a deployment, a database, a bucket or an API. Without `--live` it opens no sockets, makes no DNS lookups and starts no processes; with it, the only lookup is `localhost` through the system resolver. Advisories come only from files the owner's own tooling wrote (`advisories` in `kerckhoffs.config.json`); whether a dependency name exists on the registry is judged offline, from the lockfile, and nothing else. What git tracks is read from `<dir>/.git/index` and `.gitignore` files under `<dir>`, as files; git is not run. What this machine's git alone keeps out is read the same way, when `<dir>/.git` is a directory: `.git/info/exclude`, and the file `core.excludesFile` names in the config files git reads it from (`$GIT_CONFIG_GLOBAL`, or `$XDG_CONFIG_HOME/git/config` and `~/.gitconfig`, then `.git/config`; `$XDG_CONFIG_HOME/git/ignore` when none sets it). A secret in a file only those keep out is info: a fresh clone has no such rule. `--version` runs the local `git` binary on the Kerckhoffs checkout and nothing else.
 
 ## Live mode
 

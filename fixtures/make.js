@@ -3128,6 +3128,46 @@ function buildShallowHistoryCheck() {
   };
 }
 
+// secret-in-repo with this machine's exclude files (k61, SEC-04): both
+// twins are repositories whose .git/info/exclude names .env, and whose
+// .git/config sets core.excludesFile to a file in .git naming .env.local,
+// as a relative path git reads against the working tree. Neither is
+// committed. In the vulnerable twin .gitignore names neither, so each key
+// is an info note: a fresh clone has no such rule. In the clean twin
+// .gitignore names both. In both twins .gitignore keeps secrets/ out and
+// info/exclude says !secrets/app.env, which .gitignore outranks.
+function buildExcludesCheck() {
+  const files = { vulnerable: {}, clean: {} };
+  for (const twin of ['vulnerable', 'clean']) {
+    const ignore = twin === 'vulnerable' ? 'node_modules/\nsecrets/\n' : 'node_modules/\nsecrets/\n.env\n.env.local\n';
+    const tree = {
+      'README.md': '# Kerckhoffs fixture\n\nLocal only, never deployed.\n',
+      'package.json': serverManifest('kerckhoffs-fixture-k61'),
+      '.gitignore': ignore,
+      'server/billing.js': envRead('STRIPE_SECRET_KEY'),
+    };
+    const commits = [{ message: 'Billing reads the environment', time: 1767000000, files: tree }];
+    for (const [f, text] of Object.entries(tree)) files[twin][f === 'package.json' ? 'package.fixture.json' : stored(f)] = text;
+    files[twin]['.env'] = `STRIPE_SECRET_KEY=sk_test_${MARK}_info_exclude\n`;
+    files[twin]['.env.local'] = `STRIPE_SECRET_KEY=sk_test_${MARK}_excludes_file\n`;
+    files[twin]['secrets/app.env'] = `STRIPE_SECRET_KEY=sk_test_${MARK}_negated\n`;
+    const git = {
+      'info/exclude': '# Kerckhoffs fixture: this machine only\n.env\n!secrets/app.env\n',
+      config: '[core]\n\trepositoryformatversion = 0\n\tbare = false\n[core]\n\texcludesFile = .git/kerckhoffs-excludes ; this machine only\n',
+      'kerckhoffs-excludes': '.env.local\n',
+    };
+    files[twin]['history.fixture.json'] = JSON.stringify({ note: 'Kerckhoffs fixture: the history and .git files gitHistory() writes into .git. Local only, never pushed.', commits, git }, null, 2) + '\n';
+  }
+  return {
+    files,
+    defects: [
+      { id: 'k61a', check: 'secret-in-repo', title: 'A Stripe key in .env, kept out by .git/info/exclude only (info)', severity: 'info', where: { file: '.env' } },
+      { id: 'k61b', check: 'secret-in-repo', title: 'A Stripe key in .env.local, kept out by core.excludesFile only (info)', severity: 'info', where: { file: '.env.local' } },
+    ],
+    decoys: [{ id: 'x61-01', title: 'secrets/app.env: .gitignore keeps it out, and a negation in .git/info/exclude does not bring it back', where: { file: 'secrets/app.env' } }],
+  };
+}
+
 // The three history twins of 0.5.1 share one shape: a key committed and
 // later moved to the environment, in a history with a twist. Clean twins
 // read the environment from the start.
@@ -3221,8 +3261,9 @@ export function gitHistory(dir) {
   // repository is written beside the twin, which holds a .git file naming
   // it, as a worktree or submodule does. At a commit marked alternate, every
   // object written so far moves to a second store that
-  // objects/info/alternates names, as in a clone made with --shared.
-  const { commits, remote, gitdir } = JSON.parse(readFileSync(path, 'utf8'));
+  // objects/info/alternates names, as in a clone made with --shared. git:
+  // files written into .git as given, such as info/exclude and config.
+  const { commits, remote, gitdir, git: gitFiles = {} } = JSON.parse(readFileSync(path, 'utf8'));
   rmSync(path);
   const git = gitdir ? `${dir}.gitdir` : join(dir, '.git');
   const alt = `${dir}.alternate`;
@@ -3287,6 +3328,10 @@ export function gitHistory(dir) {
     writeFileSync(join(git, 'refs', 'remotes', 'origin', 'main'), `${ids[remote]}\n`);
   }
   writeFileSync(join(git, 'HEAD'), 'ref: refs/heads/main\n');
+  for (const [f, text] of Object.entries(gitFiles)) {
+    mkdirSync(dirname(join(git, f)), { recursive: true });
+    writeFileSync(join(git, f), text);
+  }
   return true;
 }
 
@@ -5356,6 +5401,7 @@ export const CHECKS = [
   { check: 'secret-in-history-layout', checks: ['secret-in-history'], plan: 'k58', make: buildLayoutHistoryCheck },
   { check: 'secret-in-repo-compose', checks: ['secret-in-repo'], plan: 'k59', make: () => buildRowsCheck({ check: 'secret-in-repo', apps: SECRET_COMPOSE_APPS }) },
   { check: 'dockerfile-compose', checks: ['dockerfile-copies-env', 'secret-build-arg'], plan: 'k60', make: () => buildRowsCheck({ check: 'dockerfile', apps: DOCKER_COMPOSE_APPS }) },
+  { check: 'secret-in-repo-excludes', checks: ['secret-in-repo'], plan: 'k61', make: buildExcludesCheck },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },

@@ -7,7 +7,9 @@
 // is committed (whatever .gitignore says now: a rule added after the commit
 // does not remove it); an untracked file that no .gitignore rule covers is
 // one git add away. Without an index, a file no .gitignore rule covers is
-// taken as committed (lib/git.js says what is read).
+// taken as committed (lib/git.js says what is read). A file that only
+// .git/info/exclude or core.excludesFile keeps out is info: those rules
+// are this machine's, and a fresh clone's git add takes the file in.
 //
 // What counts as a secret:
 //   - in any text file: a key its issuer documents as secret (lib/keys.js:
@@ -35,7 +37,7 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { findKeys, classifyNamed, keyPhrase, rotation, misuse, issuerOf } from '../lib/keys.js';
 import { composeFiles, readCompose } from '../lib/compose.js';
 import { resolver } from '../lib/issuers.js';
-import { ignoredBy, tracked } from '../lib/git.js';
+import { excludedBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -57,7 +59,7 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
-  const ignored = ignoredBy(root);
+  const keptOut = excludedBy(root);
   const index = tracked(root);
   const resolve = resolver(root);
   if (index.reason && index.reason !== 'no .git at the scan root') notes.push(`git index: ${index.reason}; .gitignore rules decide what is committed`);
@@ -97,10 +99,14 @@ export function run(root) {
   let read = 0;
   for (const [file, text] of texts) perFile(gaps, file, () => {
     const isTracked = index.paths?.has(file) ?? false;
-    const isIgnored = ignored(file);
-    if (!isTracked && isIgnored) return;
+    const by = isTracked ? null : keptOut(file);
+    if (by === '.gitignore') return;
     read++;
-    const state = isTracked ? 'committed' : index.paths ? 'not committed yet, but no .gitignore rule keeps it out of the next git add' : 'not covered by any .gitignore rule, so it is committed with the rest';
+    // Kept out by this machine's exclude files only (by names which): a
+    // fresh clone has no such rule.
+    const local = by !== null;
+    const state = isTracked ? 'committed' : local ? `kept out of commits only by ${by} on this machine, not by .gitignore, so a fresh clone could commit it` : index.paths ? 'not committed yet, but no .gitignore rule keeps it out of the next git add' : 'not covered by any .gitignore rule, so it is committed with the rest';
+    const localFix = `Add the file to .gitignore, so every clone keeps it out as ${by} does here.`;
     const lines = text.split('\n');
     const lineAt = (i) => { let n = 0; let at = 0; while (n < lines.length && at + lines[n].length + 1 <= i) { at += lines[n].length + 1; n++; } return { line: n + 1, column: i - at + 1 }; };
     const compose = composed.has(file);
@@ -133,9 +139,11 @@ export function run(root) {
       findings.push(finding({
         specialist: 'kerckhoffs',
         check: CHECK,
-        severity: !isTracked && index.paths ? 'warning' : 'error',
+        severity: local ? 'info' : !isTracked && index.paths ? 'warning' : 'error',
         fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
-        message: `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: ${keepOut(variable)}.`,
+        message: local
+          ? `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. ${localFix}`
+          : `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: ${keepOut(variable)}.`,
         floor: 'security',
         detection: [env ? 'config' : 'static'],
         rules: ['SEC-04'],
@@ -148,7 +156,7 @@ export function run(root) {
           ...(variable ? { variable } : {}),
           basis: 'value',
           secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
-          fix: { kind: 'guided', locations: [...locations, ...copies], note: `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
+          fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: [k.value] }));
     }
@@ -170,9 +178,9 @@ export function run(root) {
       findings.push(finding({
         specialist: 'kerckhoffs',
         check: CHECK,
-        severity: 'warning',
+        severity: local ? 'info' : 'warning',
         fingerprint: fingerprint(CHECK, file, v.name, ...(names[v.name] > 1 ? [String(names[v.name])] : [])),
-        message: `${file}:${v.line} sets ${v.name}, a name that says ${/^[A-Z_]+$/.test(token) ? token.replace(/_/g, ' ').toLowerCase() : token}, to a value, and the file is ${state}. Kerckhoffs does not recognise the value as a key, so only the name says it is secret. If it is, rotate it and move it out of the repository: ${compose ? keepOut(v.name) : `read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values`}.`,
+        message: `${file}:${v.line} sets ${v.name}, a name that says ${/^[A-Z_]+$/.test(token) ? token.replace(/_/g, ' ').toLowerCase() : token}, to a value, and the file is ${state}. Kerckhoffs does not recognise the value as a key, so only the name says it is secret. ${local ? localFix : `If it is, rotate it and move it out of the repository: ${compose ? keepOut(v.name) : `read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values`}.`}`,
         floor: 'security',
         detection: ['config'],
         rules: ['SEC-04'],
@@ -184,7 +192,7 @@ export function run(root) {
           top10: ['A07:2025', 'A01:2025'],
           variable: v.name,
           basis: 'name',
-          fix: { kind: 'guided', locations, note: compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
+          fix: { kind: 'guided', locations, note: local ? localFix : compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
       }, { forbidden: v.value.length >= 8 ? [v.value] : [] }));
     }

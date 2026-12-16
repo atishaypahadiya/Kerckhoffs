@@ -130,6 +130,8 @@ Fetched 15 December 2026.
 | S103 | Vite. *Env Variables and Modes*, ".env Files". https://vite.dev/guide/env-and-mode | "Vite uses dotenv-expand to expand variables written in env files out of the box." "Note that if you want to use `$` inside your environment value, you have to escape it with `\`." |
 | S104 | dotenvx. *.env file*, "Values" and "Interpolation". https://dotenvx.com/docs/env-file | "Using single quotes will prevent variables from being interpolated." "Interpolation is applied for unquoted and double-quoted values." |
 | S105 | IETF. *RFC 1035: Domain names, implementation and specification*, §2.3.4. https://www.rfc-editor.org/rfc/rfc1035#section-2.3.4 | Size limits: "labels          63 octets or less". |
+| S106 | Git. *gitignore*, Description. https://git-scm.com/docs/gitignore | Pattern sources "from highest to lowest (within one level of precedence, the last matching pattern decides the outcome)": the command line, `.gitignore` files, `$GIT_COMMON_DIR/info/exclude` (patterns "specific to a particular repository but which do not need to be shared"), and `core.excludesFile`, whose "default value is $XDG_CONFIG_HOME/git/ignore", or `$HOME/.config/git/ignore`. "Files already tracked by Git are not affected." |
+| S107 | Git. *git-config*, Configuration file (Syntax, Values) and Files; Environment. https://git-scm.com/docs/git-config | Section and variable names are case-insensitive; `#` and `;` begin comments; double quotes with `\\` and `\"` escapes. Files read in order, the last value winning: the system file, `$XDG_CONFIG_HOME/git/config`, `~/.gitconfig`, `$GIT_DIR/config`. `GIT_CONFIG_GLOBAL` takes the global configuration from the file it names. A pathname value expands a leading `~/` to `$HOME`. |
 
 ## Research
 

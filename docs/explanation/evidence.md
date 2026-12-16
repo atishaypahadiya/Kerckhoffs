@@ -15,7 +15,7 @@ Version 0.5.0 reports <!--n:checks-->56<!--/n--> check ids: <!--n:checks-static-
 - Limits and errors: `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`, `error-detail`, `debug-mode`, `secret-in-log`.
 - Dependencies: `missing-package`, `lockfile-missing`, `sri-missing`, `known-vuln-dependency`.
 
-Each finding cites rules from `reference/`, a set of <!--n:rules-->54<!--/n--> rules with <!--n:sources-->105<!--/n--> sources behind them, written so a person can use it without the tool.
+Each finding cites rules from `reference/`, a set of <!--n:rules-->54<!--/n--> rules with <!--n:sources-->107<!--/n--> sources behind them, written so a person can use it without the tool.
 
 ## On the fixtures
 
@@ -23,9 +23,9 @@ Each fixture is a planted twin and a clean twin of the same small app, written f
 
 | | Pairs | Planted defects | Decoys that must stay silent |
 |---|---|---|---|
-| Read as files | <!--n:fixture-pairs-static-->42<!--/n--> | <!--n:planted-static-->213<!--/n--> | <!--n:decoys-static-->286<!--/n--> |
+| Read as files | <!--n:fixture-pairs-static-->43<!--/n--> | <!--n:planted-static-->215<!--/n--> | <!--n:decoys-static-->287<!--/n--> |
 | Run on loopback | 1 | <!--n:planted-live-->21<!--/n--> | <!--n:decoys-live-->5<!--/n--> |
-| All | <!--n:fixture-pairs-->43<!--/n--> | <!--n:planted-->234<!--/n--> | <!--n:decoys-->291<!--/n--> |
+| All | <!--n:fixture-pairs-->44<!--/n--> | <!--n:planted-->236<!--/n--> | <!--n:decoys-->292<!--/n--> |
 
 Every planted defect is caught, no decoy is reported and the clean twins give no findings: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
 

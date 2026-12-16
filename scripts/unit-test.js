@@ -33,7 +33,7 @@ import { scan } from '../bin/kerckhoffs.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
 import { routesIn, middlewareOf, authenticatedAt, guardAt, readJs } from '../lib/routes.js';
-import { ignoredBy, tracked } from '../lib/git.js';
+import { ignoredBy, excludedBy, configValue, tracked } from '../lib/git.js';
 import { bodyIn } from '../lib/body.js';
 import { apply } from '../lib/fix.js';
 import { liveKeysIn } from '../checks/live-key-in-tests.js';
@@ -489,6 +489,42 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('git: the index lists what was added, an ignored file forced in included, and nothing else', t.paths && [...t.paths].sort().join() === '.env,a-name-long-enough-to-need-more-padding.txt,server/.gitignore,src.js', t.paths ? [...t.paths].join(',') : t.reason);
   run('update-index', '--index-version', '4');
   ok('git: an index in version 4 is not read, and says so', tracked(dir).paths === null && /version 4/.test(tracked(dir).reason));
+  const cv = [
+    ['[core]\n\texcludesFile = a/b\n', 'a/b'],
+    ['[Core]\n  ExcludesFile=x ; comment\n', 'x'],
+    ['[core]\nexcludesfile = "~/with space" # comment\n', '~/with space'],
+    ['[core]\nexcludesfile = "a\\"b"\n', 'a"b'],
+    ['[core]\nexcludesfile = first\n[core]\nexcludesfile = second\n', 'second'],
+    ['[core "sub"]\nexcludesfile = no\n', undefined],
+    ['[user]\nexcludesfile = no\n', undefined],
+  ];
+  const cvWrong = cv.filter(([text, want]) => configValue(text, 'core', 'excludesfile') !== want).map(([text, want]) => `${JSON.stringify(text)}: ${configValue(text, 'core', 'excludesfile')} for ${want}`);
+  ok('git: config values (any case, # and ; comments, quotes and escapes, the last one wins, subsections apart)', !cvWrong.length, cvWrong.join('; '));
+  {
+    const home = join(UNIT, 'git-home');
+    mkdirSync(join(home, '.config', 'git'), { recursive: true });
+    writeFileSync(join(home, '.gitconfig'), '[core]\n\texcludesFile = ~/global-ignore\n');
+    writeFileSync(join(home, 'global-ignore'), 'notes.txt\n');
+    writeFileSync(join(home, '.config', 'git', 'ignore'), 'xdg.txt\n');
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'local.txt\n!build/kept.js\nscratch/\n');
+    const ex = excludedBy(dir, { HOME: home });
+    const cases = [['.env', '.gitignore'], ['build/kept.js', '.gitignore'], ['local.txt', '.git/info/exclude'], ['scratch/a/b.txt', '.git/info/exclude'], ['notes.txt', 'core.excludesFile'], ['xdg.txt', null], ['src.js', null]];
+    const exWrong = cases.filter(([p, want]) => ex(p) !== want).map(([p, want]) => `${p}: ${ex(p)}, not ${want}`);
+    ok('git: excludedBy names what keeps a path out: .gitignore over .git/info/exclude over core.excludesFile from ~/.gitconfig', !exWrong.length, exWrong.join('; '));
+    const xdg = excludedBy(dir, { HOME: join(UNIT, 'git-nohome'), XDG_CONFIG_HOME: join(home, '.config') });
+    ok('git: with core.excludesFile unset, $XDG_CONFIG_HOME/git/ignore is read', xdg('xdg.txt') === 'core.excludesFile' && xdg('notes.txt') === null);
+    writeFileSync(join(home, 'only.gitconfig'), '[core]\nexcludesFile = only-ignore\n');
+    writeFileSync(join(dir, 'only-ignore'), 'only.txt\n');
+    const only = excludedBy(dir, { HOME: home, GIT_CONFIG_GLOBAL: join(home, 'only.gitconfig') });
+    ok('git: $GIT_CONFIG_GLOBAL replaces ~/.gitconfig, and a relative path is read against the working tree', only('only.txt') === 'core.excludesFile' && only('notes.txt') === null);
+    writeFileSync(join(dir, '.git', 'config'), `${readFileSync(join(dir, '.git', 'config'), 'utf8')}[core]\n\texcludesFile =\n`);
+    ok('git: .git/config overrides the global value (here, empty: no excludes file)', excludedBy(dir, { HOME: home })('notes.txt') === null);
+    const none = join(UNIT, 'git-norepo');
+    mkdirSync(none, { recursive: true });
+    writeFileSync(join(none, '.gitignore'), '.env\n');
+    const nr = excludedBy(none, { HOME: home });
+    ok('git: no .git directory at the root: .gitignore only, no exclude files', nr('.env') === '.gitignore' && nr('notes.txt') === null);
+  }
 }
 
 // ---- Versions, ranges and lockfiles (known-vuln-dependency, k36) ----
