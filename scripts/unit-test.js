@@ -522,7 +522,33 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('privilege columns: the column qualified by its own table and compared with a constant is pinned', !('public.d' in sev), JSON.stringify(sev));
   ok('privilege columns: a trigger whose function assigns new.role := makes it info', sev['public.e'] === 'info', JSON.stringify(sev));
   const urls = runAuth(dir).findings.map((f) => f.message);
-  ok('auth config: localhost:*@host is that host, and a wildcard port on localhost is not', urls.length === 1 && urls[0].includes('@evil.example.test'), urls.join(' | '));
+  ok('auth config: localhost:*@host is that host, and a wildcard port on localhost is a wildcard too; a literal port is not', urls.length === 2 && urls.some((u) => u.includes('@evil.example.test')) && urls.some((u) => u.includes('localhost:*/cb')) && !urls.some((u) => u.includes('127.0.0.1')), urls.join(' | '));
+}
+
+{
+  const { run: runColumns } = await import('../checks/privilege-columns.js');
+  const dir = join(UNIT, 'privilege-pins');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  const cases = {
+    p1: ["(select auth.uid()) = id and role = 'member'", true],
+    p2: ["(select auth.uid()) = id and role = 'member'::text", true],
+    p3: ["(select auth.uid()) = id and role in ('a', 'b')", true],
+    p4: ["((select auth.uid()) = id and (role = 'member'))", true],
+    p5: ["(select auth.uid()) = id and p5.role = (select role from public.p1 where id = (select auth.uid()))", true],
+    n1: ["(select auth.uid()) = id and (role = 'member') = false", false],
+    n2: ["(select auth.uid()) = id and coalesce(role = 'member', true)", false],
+    n3: ["(select auth.uid()) = id and case when role = 'member' then true else true end", false],
+    n4: ["(select auth.uid()) = id and role = 'member' is not false", false],
+    n5: ["(select auth.uid()) = id and not role = 'admin'", false],
+    n6: ["(select auth.uid()) = id and role <> 'admin'", false],
+    n7: ["(select auth.uid()) = id and other.role = 'member'", false],
+  };
+  
+  let sql = '';
+  for (const [n, [chk]] of Object.entries(cases)) sql += `create table public.${n} (id uuid primary key, role text);\nalter table public.${n} enable row level security;\ncreate policy "${n}" on public.${n} for update to authenticated using ((select auth.uid()) = id) with check (${chk});\n`;
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), sql);
+  const hit = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
+  for (const [n, [chk, pinned]] of Object.entries(cases)) ok(`privilege columns: ${pinned ? 'pinned' : 'not pinned'} by ${chk}`, pinned ? !hit.has(n) : hit.has(n));
 }
 
 // ---- lib/git.js ----

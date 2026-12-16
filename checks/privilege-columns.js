@@ -12,8 +12,8 @@
 //   - a permissive policy for that command admits the role; and
 //   - not every such policy's check (with check, or using for an update
 //     with none) pins the column, and no restrictive one does: compares it
-//     with a constant, a list of constants or a subquery, in a check
-//     without or.
+//     with a constant, a list of constants or a subquery, as a conjunct of
+//     its own in a check without or or not.
 // A before trigger may reset the value [S115]: one that names the column
 // (before update of role) or whose function sets new.role makes the finding
 // info, can't verify, since Kerckhoffs does not follow what it does. Any
@@ -37,34 +37,65 @@ const ROLES = ['anon', 'authenticated'];
 // list of constants, or a subquery (its stored value), as col = 'member',
 // col in ('a', 'b'), col = (select ...). Naming it any other way (col is
 // not null, f(col)) pins nothing.
-// Only a conjunct counts: a check with or, or with not before a bracket,
-// may hold without the comparison, so it pins nothing. A name inside a
-// subquery, or qualified by another table, is another table's column.
+// A check pins col only with a whole conjunct of its own: col = constant,
+// col in (constants), col = (select ...), each with an optional cast, joined
+// to the rest by and alone. A check with or or not anywhere outside a
+// subquery may hold without the comparison, so it pins nothing; so does a
+// comparison inside a call, a case or another comparison. A name qualified
+// by another table is that table's column.
 function pins(tokens, col, table) {
   const ts = tokens ?? [];
+  const isP = (t, v) => t?.type === 'punct' && t.value === v;
+  const isW = (t, v) => t?.type === 'word' && t.value === v;
   const constant = (t) => t && (t.type === 'string' || t.type === 'number' || (t.type === 'word' && ['true', 'false', 'null'].includes(t.value)));
+  const conjuncts = [];
+  let cur = [];
+  let depth = 0;
   const frames = [];
-  const sub = [];
   for (let k = 0; k < ts.length; k++) {
     const t = ts[k];
-    if (t.type === 'punct' && t.value === '(') { frames.push(ts[k + 1]?.type === 'word' && ts[k + 1].value === 'select'); continue; }
-    if (t.type === 'punct' && t.value === ')') { frames.pop(); continue; }
-    sub[k] = frames.includes(true);
-    if (sub[k]) continue;
-    if (t.type === 'word' && (t.value === 'or' || (t.value === 'not' && ts[k + 1]?.type === 'punct' && ts[k + 1].value === '('))) return false;
+    const inSub = frames.includes(true);
+    if (isP(t, '(')) { frames.push(isW(ts[k + 1], 'select')); depth++; }
+    else if (isP(t, ')')) { frames.pop(); depth--; }
+    else if (!inSub && (isW(t, 'or') || isW(t, 'not'))) return false;
+    if (depth === 0 && isW(t, 'and')) { conjuncts.push(cur); cur = []; continue; }
+    cur.push(t);
   }
-  for (let k = 0; k < ts.length; k++) {
-    const t = ts[k];
-    if (sub[k] !== false) continue;
-    if (!((t.type === 'word' || t.type === 'ident') && t.value === col)) continue;
-    if (ts[k - 1]?.type === 'punct' && ts[k - 1].value === '.' && ts[k - 2]?.value !== table) continue;
-    const op = ts[k + 1];
-    const rhs = ts[k + 2];
-    if (op?.type === 'op' && op.value === '=') {
-      if (constant(rhs)) return true;
-      if (rhs?.type === 'punct' && rhs.value === '(' && ts[k + 3]?.value === 'select') return true;
+  conjuncts.push(cur);
+  const wraps = (c) => {
+    if (c.length < 2 || !isP(c[0], '(') || !isP(c[c.length - 1], ')') || isW(c[1], 'select')) return false;
+    let d = 0;
+    for (let k = 0; k < c.length - 1; k++) { if (isP(c[k], '(')) d++; else if (isP(c[k], ')')) d--; if (d === 0) return false; }
+    return true;
+  };
+  const cast = (c, k) => {
+    while (c[k]?.type === 'op' && c[k].value === '::' && ['word', 'ident'].includes(c[k + 1]?.type)) k += 2;
+    return k;
+  };
+  for (const raw of conjuncts) {
+    let c = raw;
+    while (wraps(c)) c = c.slice(1, -1);
+    // A bracketed and: its own conjuncts, judged the same way.
+    if (c !== raw) { if (pins(c, col, table)) return true; continue; }
+    let k = 0;
+    if (c.length > 3 && ['word', 'ident'].includes(c[0].type) && c[0].value === table && isP(c[1], '.')) k = 2;
+    if (!(['word', 'ident'].includes(c[k]?.type) && c[k].value === col)) continue;
+    k++;
+    if (c[k]?.type === 'op' && c[k].value === '=') {
+      k++;
+      if (constant(c[k]) && cast(c, k + 1) === c.length) return true;
+      if (isP(c[k], '(') && isW(c[k + 1], 'select')) {
+        let d = 0;
+        let end = -1;
+        for (let m = k; m < c.length; m++) { if (isP(c[m], '(')) d++; else if (isP(c[m], ')') && --d === 0) { end = m; break; } }
+        if (end >= 0 && cast(c, end + 1) === c.length) return true;
+      }
+    } else if (isW(c[k], 'in') && isP(c[k + 1], '(')) {
+      let m = k + 2;
+      let good = constant(c[m]);
+      while (good && isP(c[cast(c, m + 1)], ',')) { m = cast(c, m + 1) + 1; good = constant(c[m]); }
+      if (good && isP(c[cast(c, m + 1)], ')') && cast(c, m + 1) + 1 === c.length) return true;
     }
-    if (op?.type === 'word' && op.value === 'in' && rhs?.type === 'punct' && rhs.value === '(' && ts[k + 3] && (constant(ts[k + 3]))) return true;
   }
   return false;
 }

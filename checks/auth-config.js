@@ -109,8 +109,8 @@ export function run(root) {
       const glob = /[*?[\]{}]/.test(authority) || /@/.test(authority);
       if (!h && !glob) { notes.push(`${file}: ${key} holds an entry with no scheme://; not judged`); continue; }
       // Wildcards in a loopback host's port alone match nothing else.
-      // Only a port may be a wildcard: localhost:*@host.example is that host.
-      if (h && !h.authority.includes('@') && LOOPBACK.test(h.authority.replace(/:(?:\d+|\*)$/, ''))) continue;
+      // A literal port only: a wildcard there can match user@ and another host.
+      if (h && !h.authority.includes('@') && LOOPBACK.test(h.authority.replace(/:\d+$/, ''))) continue;
       if (glob) {
         push(key, 'warning', url, `the URL ${url} has a wildcard (or a user part) before its path, so a sign-in, magic-link or password-reset redirect may go to any host it matches, and the page there receives the user's tokens. On a shared domain (a preview host, a platform subdomain) anyone can deploy such a page.`,
           'List each host exactly, with the path you redirect to; keep wildcards for a host you alone control, or for localhost.');
