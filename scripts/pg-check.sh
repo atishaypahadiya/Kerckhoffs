@@ -25,7 +25,9 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+# -v: --rm keeps the anonymous data volume when the container is removed by
+# force, and each run would leave one behind.
+cleanup() { docker rm -f -v "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 # Trust auth is safe here: the container has no network, so only docker
