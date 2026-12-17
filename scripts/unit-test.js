@@ -52,6 +52,7 @@ import { scanLive } from '../bin/kerckhoffs.js';
 import { routeFileOf, readNext, matcherRegex, readMiddleware, covers } from '../lib/next.js';
 import { unreadFrameworks } from '../lib/route-frameworks.js';
 import { decode, Binary } from '../lib/isolate.js';
+import { rollbackUnsafe } from '../lib/rollback.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -355,6 +356,48 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   r = await scan(dir);
   ok('brief: publicWhen on a Storage path is a note that the entry is not judged', r.status === 'complete' && JSON.stringify(r.kerckhoffs ?? {}).includes('publicWhen is judged for Cloud Firestore documents only'), r.status);
   rmSync(dir, { recursive: true, force: true });
+}
+
+{
+  const why = (body, language, opts) => rollbackUnsafe(body, language, opts);
+  const has = (body, re, language = 'plpgsql', opts) => why(body, language, opts).some((r) => re.test(r));
+  ok('rollback: nextval and setval move a sequence', has("perform nextval('s')", /sequence/) && has("select setval('s', 1)", /sequence/));
+  ok('rollback: dblink and any dblink_* call', has("select * from dblink('c', 'select 1') as t(x int)", /dblink/) && has("perform dblink_connect('c')", /dblink/));
+  ok('rollback: a write to a foreign table, known only from the caller', has('insert into remote.orders values (1)', /foreign/, 'plpgsql', { foreignTables: ['remote.orders'] })
+    && has('with d as (delete from orders returning 1) select 1', /foreign/, 'plpgsql', { foreignTables: ['public.orders'] })
+    && !why('insert into remote.orders values (1)', 'plpgsql').length);
+  ok('rollback: pg_net, the http extension and extensions.http*', has("perform net.http_get('u')", /pg_net/) && has("select http_put('u', 'b', 't')", /HTTP/) && has("select extensions.http_head('u')", /HTTP/));
+  ok('rollback: COPY to a program or a server file', has("copy t to program 'x'", /PROGRAM/) && has("copy t from '/x'", /server file/) && !why('copy t from stdin').length);
+  ok('rollback: lo_import and lo_export', has("select lo_import('/x')", /large object/) && has("select lo_export(1, '/x')", /large object/));
+  ok('rollback: server files', ['pg_file_write', 'pg_file_rename', 'pg_file_unlink'].every((f) => has(`select ${f}('a', 'b')`, /server file/)));
+  ok('rollback: session advisory locks, not the _xact_ ones', has('perform pg_try_advisory_lock_shared(1)', /advisory/) && !why('perform pg_try_advisory_xact_lock(1)').length);
+  ok('rollback: server and backend control', ['pg_terminate_backend(1)', 'pg_cancel_backend(1)', 'pg_reload_conf()', 'pg_rotate_logfile()'].every((c) => why(`perform ${c}`).length === 1));
+  ok('rollback: set_config not local, and SET without LOCAL', has("perform set_config('a.b', '1', false)", /session/) && has("perform set_config('a.b', '1', v_local)", /session/)
+    && has("begin set role postgres; end", /session/) && !why("set local role authenticated; set transaction read only; perform set_config('a.b', '1', 'on')").length);
+  ok('rollback: EXECUTE of anything but one literal is dynamic', has('execute v', /dynamic/) && has("execute 'select ' || v", /dynamic/) && has("execute format('select %s', v) into r", /dynamic/));
+  ok('rollback: a literal given to EXECUTE is read as a body', has("execute $q$select nextval('s')$q$ into r", /sequence/) && !why("execute 'select 1' into r using v").length);
+  ok('rollback: languages other than sql and plpgsql are not read', has('return 1', /not read/, 'plpython3u') && has('x', /not read/, 'C'));
+  ok('rollback: names are matched case-insensitively, quoted or qualified', has("select PG_CATALOG.\"NEXTVAL\"('s')", /sequence/) && has('perform "net"."http_post"(\'u\')', /pg_net/));
+  ok('rollback: names in strings and comments are not calls', !why("select 'nextval(s)' /* dblink( */ -- pg_reload_conf(\n").length);
+  ok('rollback: notify, xact locks, temp tables and ordinary writes are not reasons',
+    !why("perform pg_notify('c', 'p'); notify c; perform pg_advisory_xact_lock(1); create temp table t (x int); insert into public.t values (1); update public.t set x = 2; delete from public.t").length);
+  ok('rollback: grant execute and a trigger that executes a function are not dynamic', !why('grant execute on function f() to anon; create trigger t before insert on x for each row execute function f()', 'sql').length);
+  ok('rollback: a DO block is read in its language', has("begin do $d$ begin perform nextval('s'); end $d$; end", /sequence/)
+    && has('do language plpython3u $$x$$', /not read/) && !why("insert into t values (1) on conflict (a) do update set b = 1").length);
+  ok('rollback: COPY to a dollar-quoted file name', has('copy t to $$/x$$', /server file/));
+  ok('rollback: FOR ... IN EXECUTE of one literal is read', !why("for r in execute 'select 1' loop null; end loop").length);
+  ok('rollback: a U& name cannot be read', has('select U&"\\006Eextval"(1)', /U&/));
+  ok('rollback: an E\'\' body with escapes cannot be read', has("execute E'select 1,\\nnextval(''s'')'", /cannot be read/)
+    && has("execute E'-- a\\nselect nextval(''s'')'", /cannot be read/) && has("do E'begin perform\\tnextval(''s''); end'", /cannot be read/)
+    && has("execute E'select nextval(''s'')'", /sequence/));
+  ok('rollback: a statement after BEGIN ATOMIC', has("begin atomic set app.x = '1'; end", /session/));
+  ok('rollback: every table TRUNCATE names is checked for a foreign one', has('truncate public.a, remote.x', /foreign/, 'plpgsql', { foreignTables: ['remote.x'] })
+    && has('truncate table only public.a *, only remote.x', /foreign/, 'plpgsql', { foreignTables: ['remote.x'] })
+    && !why('truncate public.a, public.b', 'plpgsql', { foreignTables: ['remote.x'] }).length);
+  ok('rollback: a carriage return ends a -- comment', has("-- c\rselect nextval('s')", /sequence/) && has("select 1 -- c\r\nselect nextval('s')", /sequence/));
+  ok('rollback: MERGE\'s do nothing is no DO block', !why('merge into public.t using public.s on t.id = s.id when matched then do nothing when not matched then insert (id) values (s.id)').length
+    && has("begin do $d$ begin perform nextval('s'); end $d$; end", /sequence/));
+  ok('rollback: a name that is an Object key is no reason', JSON.stringify(why('insert into constructor (a) values (1); select tostring(1), constructor(1)')) === '[]');
 }
 
 // The command line's exit codes (research/finding1-requirements.md).
