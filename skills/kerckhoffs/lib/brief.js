@@ -28,6 +28,8 @@ export function briefFor(root, base) {
       try { brief = JSON.parse(readFileSync(join(root, file), 'utf8')); } catch (e) { return { brief: null, file, gaps: [`${file}: not valid JSON (${describe(e)})`] }; }
       const errors = validate(schema, brief);
       if (errors.length) return { brief: null, file, gaps: [`${file}: does not match schema/brief.schema.json: ${errors.slice(0, 3).join('; ')}`] };
+      const longNames = (brief.supabase?.protectedColumns ?? []).filter((c) => Buffer.byteLength(c, 'utf8') > 63);
+      if (longNames.length) return { brief: null, file, gaps: [`${file}: supabase.protectedColumns names a column over Postgres's 63 bytes (${longNames.map((c) => JSON.stringify(c)).join(', ')})`] };
       const writeFlags = flaggedWrites(brief);
       if (writeFlags.length) return { brief: null, file, gaps: [`${file}: publicWhen makes rows or documents public to read, never to write, so it cannot be in a write half (${writeFlags.join(', ')})`] };
       return { brief, file, gaps };

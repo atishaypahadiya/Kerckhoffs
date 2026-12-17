@@ -29,6 +29,7 @@ import { queryParams } from '../checks/secret-in-url.js';
 import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
+import { briefFor } from '../lib/brief.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
@@ -324,6 +325,18 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
   ok('brief: a lower-case owner column is accepted, as before', validate(schema, brief('user_id', 'public.orders')).length === 0);
   ok('brief: a column with a space is refused', validate(schema, brief('author id')).length > 0);
   ok('brief: a column starting with a digit is refused', validate(schema, brief('1author')).length > 0);
+  const prot = (c) => validate(schema, { brief: 1, supabase: { protectedColumns: [c] } }).length === 0;
+  ok('brief: a protected column with a quote, semicolon and COMMIT is accepted', prot('role";commit;--'));
+  ok('brief: an empty protected column or one with a NUL is refused', !prot('') && !prot('a\u0000b'));
+  const dir = join(ROOT, 'dist', 'unit-brief-bytes');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { protectedColumns: ['é'.repeat(32)] } }));
+  const long = briefFor(dir, '.');
+  ok('brief: a protected column over 63 bytes in UTF-8 is a gap', long.brief === null && long.gaps.some((g) => g.includes('63 bytes')), JSON.stringify(long.gaps));
+  writeFileSync(join(dir, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, supabase: { protectedColumns: ['é'.repeat(31)] } }));
+  ok('brief: a protected column of 62 bytes is read', briefFor(dir, '.').brief !== null);
+  rmSync(dir, { recursive: true, force: true });
 }
 
 // A brief column that differs from the table's only by case is a note.

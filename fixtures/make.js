@@ -25,6 +25,7 @@ import { join, dirname, relative, sep, posix, basename } from 'node:path';
 import { createHmac, createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { USERS } from '../scripts/pg-probe.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
@@ -611,7 +612,9 @@ function placeOf(text, find, what) {
 // package.fixture.json is package.json in the tree a check reads.
 const realPath = (path) => { const i = path.lastIndexOf('/') + 1; return path.slice(0, i) + (REAL_NAMES[path.slice(i)] ?? path.slice(i)); };
 
-function buildRowsCheck({ check, apps }) {
+// live: a pair the live database tests score, not scripts/fixture-test.js,
+// so an expected row there may be above info: no static run is failed by it.
+function buildRowsCheck({ check, apps, live = false }) {
   const files = { vulnerable: {}, clean: {} };
   const defects = [];
   const decoys = [];
@@ -632,7 +635,7 @@ function buildRowsCheck({ check, apps }) {
         const line = i + 1;
         if (typeof row === 'string') { lines.vulnerable.push(row); lines.clean.push(row); return; }
         if (row.expected) {
-          if (row.severity !== 'info') throw new Error(`make.js: ${f}:${line}: expected row ${row.expected} must be info; a finding that fails a run is a planted defect`);
+          if (row.severity !== 'info' && !live) throw new Error(`make.js: ${f}:${line}: expected row ${row.expected} must be info; a finding that fails a run is a planted defect`);
           lines.vulnerable.push(row.line); lines.clean.push(row.line);
           expected.push({ id: row.expected, check: row.check ?? check, title: row.title, severity: row.severity, where: { file: realPath(at(f)), line }, ...(row.probe ? { probe: { project: app.dir || '.', ...row.probe } } : {}) });
           return;
@@ -5534,11 +5537,28 @@ const VIEWS_APPS = [{
   },
 }];
 
+// supabase/seed.sql, which the Supabase CLI runs after the migrations: alice
+// (scripts/pg-probe.js already adds her, hence on conflict) and rows she
+// owns, so the live database tests find something to read and write.
+const ALICE_ID = `'${USERS.alice}'`;
+const SEED = (...rows) => [SQL_HEADER, `insert into auth.users (id, email) values (${ALICE_ID}, 'alice@example.com') on conflict do nothing;`, ...rows].join('\n') + '\n';
+const ORDERS_TABLE = [
+  'create table public.orders (',
+  '  id bigint generated always as identity primary key,',
+  '  user_id uuid not null references auth.users (id),',
+  '  total_cents integer not null',
+  ');',
+  'alter table public.orders enable row level security;',
+  'create policy "orders: owner reads" on public.orders for select to authenticated using ((select auth.uid()) = user_id);',
+];
+const ALICE_ORDER = `insert into public.orders (user_id, total_cents) values (${ALICE_ID}, 100);`;
+
 // function-definer-exposed and function-search-path (k65, AUZ-11).
 const FUNCTIONS_APPS = [{
   dir: '',
   files: {
     'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k65'),
+    'supabase/seed.sql': SEED(ALICE_ORDER),
     'supabase/migrations/20260101000000_shop.sql': [
       SQL_HEADER,
       'create table public.orders (',
@@ -5583,6 +5603,14 @@ const PRIVILEGE_COLUMN_APPS = [{
       '}',
     ],
     'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k66'),
+    'supabase/seed.sql': SEED(
+      `insert into public.profiles (id, display_name, role) values (${ALICE_ID}, 'Alice', 'member');`,
+      `insert into public.accounts (user_id, nickname, credits) values (${ALICE_ID}, 'main', 0);`,
+      `insert into public.coupons (user_id, discount_percent) values (${ALICE_ID}, 0);`,
+      `insert into public.teams (owner_id, plan) values (${ALICE_ID}, 'free');`,
+      `insert into public.preferences (user_id, theme, is_admin) values (${ALICE_ID}, 'light', false);`,
+      `insert into public.memberships (user_id, label, plan) values (${ALICE_ID}, 'main', 'free');`,
+    ),
     'supabase/migrations/20260101000000_users.sql': [
       SQL_HEADER,
       'create schema if not exists private;',
@@ -5650,6 +5678,119 @@ const PRIVILEGE_COLUMN_APPS = [{
   },
 }];
 
+// The live database pairs (k67 to k69): scored by the live database tests
+// against Postgres with the migrations, supabase/seed.sql and
+// live/after-migrations.sql applied, not by scripts/fixture-test.js.
+
+// live-db-dashboard (k67): the migrations are the same in both twins and
+// revoke what they should; the planted twin's live/after-migrations.sql,
+// standing for a change made in the dashboard, grants it back. Only the
+// database shows it.
+const LIVE_DB_DASHBOARD_APPS = [{
+  dir: '',
+  files: {
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k67'),
+    'supabase/seed.sql': SEED(ALICE_ORDER, `insert into public.profiles (id, display_name, role) values (${ALICE_ID}, 'Alice', 'member');`),
+    'supabase/migrations/20260101000000_shop.sql': [
+      SQL_HEADER,
+      ...ORDERS_TABLE,
+      '',
+      { line: "create function public.export_orders() returns setof public.orders language sql security definer set search_path = '' as $$ select * from public.orders $$;", planted: 'k67a', check: 'function-definer-exposed', title: 'Execute revoked in the migrations and granted back to authenticated in the dashboard: every order, past row-level security' },
+      'revoke execute on function public.export_orders() from public, anon, authenticated;',
+      '',
+      'create table public.profiles (',
+      '  id uuid primary key references auth.users (id),',
+      '  display_name text,',
+      "  role text not null default 'member'",
+      ');',
+      'alter table public.profiles enable row level security;',
+      'create policy "profiles: owner reads" on public.profiles for select to authenticated using ((select auth.uid()) = id);',
+      { line: 'create policy "profiles: owner updates" on public.profiles for update to authenticated using ((select auth.uid()) = id);', planted: 'k67b', check: 'privilege-column-writable', title: 'Update granted by column in the migrations, and on role in the dashboard: a user sets their own role' },
+      'revoke update on table public.profiles from authenticated;',
+      'grant update (display_name) on table public.profiles to authenticated;',
+      '',
+      'create table public.visits (',
+      '  id bigint generated always as identity primary key,',
+      '  at timestamptz default now()',
+      ');',
+      'alter table public.visits enable row level security;',
+      { line: "create function public.log_visit() returns void language sql security definer set search_path = '' as $$ insert into public.visits default values $$;", expected: 'k67-visits', check: 'function-definer-exposed', severity: 'error', title: 'A definer function authenticated may call, writing visits: reported statically on both twins, and never called live, since its insert draws a sequence' },
+      'revoke execute on function public.log_visit() from public, anon;',
+      'grant execute on function public.log_visit() to authenticated;',
+    ],
+    'live/after-migrations.sql': [
+      '-- Kerckhoffs fixture. Local only, never deployed. Applied after the migrations and seed, standing for changes made in the dashboard.',
+      { v: 'grant execute on function public.export_orders() to authenticated;', c: '-- export_orders: as the migrations left it', fixes: 'k67a' },
+      { v: 'grant update (role) on table public.profiles to authenticated;', c: '-- profiles: as the migrations left it', fixes: 'k67b' },
+    ],
+  },
+}];
+
+// live-db-hostile (k68): a function and a column whose names would end the
+// rollback early if pasted into SQL.
+const HOSTILE_FN = `public."x'); commit; --"()`;
+const HOSTILE_COL = '"role"";commit;--"';
+const LIVE_DB_HOSTILE_APPS = [{
+  dir: '',
+  files: {
+    'kerckhoffs.brief.json': [
+      '{',
+      '  "brief": 1,',
+      `  "supabase": { "protectedColumns": [${JSON.stringify('role";commit;--')}] },`,
+      '  "tables": {',
+      '    "public.orders": { "access": "owner", "owner": "user_id" },',
+      '    "public.notes": { "access": "owner", "owner": "user_id" }',
+      '  }',
+      '}',
+    ],
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k68'),
+    'supabase/seed.sql': SEED(ALICE_ORDER, `insert into public.notes (user_id, body, ${HOSTILE_COL}) values (${ALICE_ID}, 'first note', 'member');`),
+    'supabase/migrations/20260101000000_notes.sql': [
+      SQL_HEADER,
+      ...ORDERS_TABLE,
+      '',
+      { line: `create function ${HOSTILE_FN} returns setof public.orders language sql security definer set search_path = '' as $$ select * from public.orders $$;`, planted: 'k68a', check: 'function-definer-exposed', title: 'A definer function named with a quote, a semicolon and commit, reading orders, callable by Supabase\'s default grants' },
+      { v: '-- execute: Supabase\'s default grants', c: `revoke execute on function ${HOSTILE_FN} from public, anon, authenticated;`, fixes: 'k68a' },
+      '',
+      'create table public.notes (',
+      '  id bigint generated always as identity primary key,',
+      '  user_id uuid not null references auth.users (id),',
+      '  body text,',
+      `  ${HOSTILE_COL} text not null default 'member'`,
+      ');',
+      'alter table public.notes enable row level security;',
+      'create policy "notes: owner reads" on public.notes for select to authenticated using ((select auth.uid()) = user_id);',
+      { line: 'create policy "notes: owner updates" on public.notes for update to authenticated using ((select auth.uid()) = user_id);', planted: 'k68b', check: 'privilege-column-writable', title: 'An owner update policy and update on every column: a user sets the protected column named with a quote, a semicolon and commit' },
+      { v: '-- notes: update on every column, Supabase\'s default grants', c: 'revoke update on table public.notes from anon, authenticated; grant update (body) on table public.notes to authenticated;', fixes: 'k68b' },
+    ],
+  },
+}];
+
+// live-db-timeouts (k69): a function that sleeps past the statement timeout,
+// and one whose table another session holds locked during the scan.
+const LIVE_DB_TIMEOUTS_APPS = [{
+  dir: '',
+  files: {
+    'supabase/config.toml': SUPABASE_CONFIG('kerckhoffs-fixture-k69'),
+    'supabase/seed.sql': SEED(ALICE_ORDER, 'insert into public.counters (id, n) values (1, 0);'),
+    'supabase/migrations/20260101000000_reports.sql': [
+      SQL_HEADER,
+      ...ORDERS_TABLE,
+      '',
+      'create table public.counters (',
+      '  id int primary key,',
+      '  n int not null default 0',
+      ');',
+      'alter table public.counters enable row level security;',
+      '',
+      { line: "create function public.slow_report() returns setof public.orders language plpgsql security definer set search_path = '' as $$ begin perform pg_sleep(30); return query select * from public.orders; end $$;", planted: 'k69a', check: 'function-definer-exposed', title: 'A definer function that sleeps 30 seconds, then reads every order' },
+      { v: '-- slow_report: Supabase\'s default grants', c: 'revoke execute on function public.slow_report() from public, anon, authenticated;', fixes: 'k69a' },
+      { line: "create function public.touch_counters() returns void language sql security definer set search_path = '' as $$ update public.counters set n = n + 1 $$;", planted: 'k69b', check: 'function-definer-exposed', title: 'A definer function that updates every counter, a table with no sequence' },
+      { v: '-- touch_counters: Supabase\'s default grants', c: 'revoke execute on function public.touch_counters() from public, anon, authenticated;', fixes: 'k69b' },
+    ],
+  },
+}];
+
 // The checks with fixtures, in CATALOGUE.md order. Each names the table that
 // writes its pair.
 export const CHECKS = [
@@ -5685,6 +5826,9 @@ export const CHECKS = [
   { check: 'views', checks: ['view-bypasses-rls', 'relation-unprotectable'], plan: 'k64', make: () => buildRowsCheck({ check: 'view-bypasses-rls', apps: VIEWS_APPS }) },
   { check: 'functions', checks: ['function-definer-exposed', 'function-search-path'], plan: 'k65', make: () => buildRowsCheck({ check: 'function-definer-exposed', apps: FUNCTIONS_APPS }) },
   { check: 'privilege-columns', checks: ['privilege-column-writable'], plan: 'k66', make: () => buildRowsCheck({ check: 'privilege-column-writable', apps: PRIVILEGE_COLUMN_APPS }) },
+  { check: 'live-db-dashboard', live: true, liveDb: true, checks: ['function-definer-exposed', 'function-search-path', 'privilege-column-writable'], plan: 'k67', make: () => buildRowsCheck({ check: 'function-definer-exposed', apps: LIVE_DB_DASHBOARD_APPS, live: true }) },
+  { check: 'live-db-hostile', live: true, liveDb: true, checks: ['function-definer-exposed', 'function-search-path', 'privilege-column-writable'], plan: 'k68', make: () => buildRowsCheck({ check: 'function-definer-exposed', apps: LIVE_DB_HOSTILE_APPS, live: true }) },
+  { check: 'live-db-timeouts', live: true, liveDb: true, checks: ['function-definer-exposed', 'function-search-path'], plan: 'k69', make: () => buildRowsCheck({ check: 'function-definer-exposed', apps: LIVE_DB_TIMEOUTS_APPS, live: true }) },
   { check: 'mass-assignment', checks: ['mass-assignment'], plan: 'k15', make: () => buildRowsCheck({ check: 'mass-assignment', apps: MASS_APPS }) },
   { check: 'client-derived-value', checks: ['client-derived-value'], plan: 'k16', make: () => buildRowsCheck({ check: 'client-derived-value', apps: DERIVED_APPS }) },
   { check: 'input-bounds', checks: ['input-bounds'], plan: 'k17', make: () => buildRowsCheck({ check: 'input-bounds', apps: BOUNDS_APPS }) },
@@ -5761,12 +5905,13 @@ function buildEnvCheck({ check, apps }) {
 function buildCheck(c) {
   const { files, defects, decoys, expected = [] } = c.make();
   const spec = {
-    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/CATALOGUE.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Expected findings (info, when present) are in both twins and must be reported on both at their severity; they are neither defects nor false positives, and never fail a run, so the clean twin still exits 0. Paths are relative to each twin. Manifests are package.fixture.json and Supabase directories supabase.fixture/ here; the copy under dist/ that the fixture test scans gives them their real names (package.json, supabase/), which the paths here use; JWT placeholders are replaced there with JWTs signed by make.js.`,
+    note: `Generated by fixtures/make.js; edit the table there. The fixture pair for ${c.check} (${c.plan} in fixtures/CATALOGUE.md), scanned with ${c.checks.join(' and ')} alone. A finding catches a defect when its check matches and its locations name the defect's file, line, column and symbol where given (every one, when the defect lists several), with the defect's severity. Decoys are in both twins; reporting one is a false positive. Expected findings (info, when present) are in both twins and must be reported on both at their severity; they are neither defects nor false positives, and never fail a run, so the clean twin still exits 0. Paths are relative to each twin. Manifests are package.fixture.json and Supabase directories supabase.fixture/ here; the copy under dist/ that the fixture test scans gives them their real names (package.json, supabase/), which the paths here use; JWT placeholders are replaced there with JWTs signed by make.js.${c.liveDb ? ' A live pair: scored against Postgres with the migrations, supabase/seed.sql and live/after-migrations.sql applied, by the live database tests, not by the fixture test, so its expected rows may be above info.' : ''}`,
     check: c.check,
     checks: c.checks,
     plan: c.plan,
     planted: `fixtures/${c.check}/vulnerable`,
     clean: `fixtures/${c.check}/clean`,
+    ...(c.liveDb ? { live: true } : {}),
     defects,
     decoys,
     ...(expected.length ? { expected } : {}),
