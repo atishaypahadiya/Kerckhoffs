@@ -33,20 +33,29 @@
 // what the migrations stored, as a public bucket's flag the Storage server
 // reads.
 // select: allowed when it sees the matching row; insert: when the row goes
-// in; update and delete: when they touch the matching row. Refused by a
-// policy, a missing grant, or a table that does not exist: denied.
+// in; update and delete: when they touch the matching row; rpc (path names a
+// function, called with no arguments): when it returns a row. With then
+// ({ table, match, present }), what the request returns is set aside: after
+// it, in the same transaction and past row-level security, allowed when a
+// row matching match is there (present, the default) or gone (present:
+// false). So a write a trigger undoes, or a function's delete, is judged by
+// what is stored. Refused by a policy, a missing grant, a table or function
+// that does not exist, or an exception the SQL raises: denied.
+// definer-search-path (service catalog) asks Postgres's catalog, not a
+// caller: allowed when path is a security definer function with no
+// search_path set, since a search path is a setting, not a request.
 //
 // probe: { service: 'postgrest', project, path: 'public.orders', method:
 //   select | insert | update | delete, as: anonymous | stranger | owner |
 //   service,
 //   seed?: row for path, or [{ table, row }], match?: { column: value },
 //   data?: { column: value }, claims?: extra JWT claims, migrations?: a
-//   directory relative to project, expect? }
+//   directory relative to project, then?, expect? }
 // Values 'alice' and 'mallory' stand for those users' ids.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename, dirname, relative } from 'node:path';
 
 export const USERS = { alice: 'a11ce000-0000-4000-8000-000000000001', mallory: '3a110a00-0000-4000-8000-000000000002' };
 const CALLERS = { anonymous: { role: 'anon' }, owner: { role: 'authenticated', user: 'alice' }, stranger: { role: 'authenticated', user: 'mallory' }, service: { role: 'service_role' } };
@@ -168,6 +177,7 @@ export function template(container, projectDir, custom = null) {
 let probes = 0;
 // 'allow', 'deny', or throws when the request failed for another reason.
 export function runProbe(container, projectDir, p) {
+  if (p.service === 'catalog') return catalogProbe(container, projectDir, p);
   if (p.service !== 'postgrest') throw new Error(`pg-probe: service ${p.service} is not a Supabase table`);
   const caller = CALLERS[p.as];
   if (!caller) throw new Error(`pg-probe: unknown caller ${p.as}`);
@@ -184,6 +194,7 @@ export function runProbe(container, projectDir, p) {
       insert: insert(p.path, p.data ?? {}).replace(' overriding system value', ''),
       update: `update ${table(p.path)} set ${Object.entries(p.data ?? {}).map(([k, v]) => `${ident(k)} = ${lit(v)}`).join(', ')} where ${where(match)};`,
       delete: `delete from ${table(p.path)} where ${where(match)};`,
+      rpc: `select count(*) from ${table(p.path)}();`,
     }[p.method];
     if (!request) throw new Error(`pg-probe: unknown method ${p.method}`);
     const sql = [
@@ -193,16 +204,23 @@ export function runProbe(container, projectDir, p) {
       `set local role ${caller.role};`,
       '\\echo @@request',
       request,
+      ...(p.then ? ['reset role;', '\\echo @@then', `select count(*) from ${table(p.then.table)} where ${where(p.then.match ?? {})};`] : []),
       'rollback;',
     ].join('\n');
     r = psql(container, db, sql);
     const after = r.out.split('@@request\n')[1];
     if (after === undefined) throw new Error(`seed: ${r.err.trim().split('\n')[0]}`);
     if (r.status !== 0) {
-      // Refused by a policy or a missing grant (42501), or the table or its
-      // schema does not exist (42P01, 3F000): denied.
-      if (/ERROR:\s+(42501|42P01|3F000):/.test(r.err)) return 'deny';
+      // Refused by a policy or a missing grant (42501), the table, function
+      // or schema does not exist (42P01, 42883, 3F000), or the SQL raised
+      // (P0001): denied.
+      if (/ERROR:\s+(42501|42P01|42883|3F000|P0001):/.test(r.err)) return 'deny';
       throw new Error(`request: ${r.err.trim().split('\n')[0]}`);
+    }
+    if (p.then) {
+      const stored = Number((after.split('@@then\n')[1] ?? '').trim().split('\n')[0]);
+      if (!Number.isFinite(stored)) throw new Error(`then: unexpected output ${after}`);
+      return (stored > 0) === (p.then.present ?? true) ? 'allow' : 'deny';
     }
     const line = after.trim().split('\n')[0] ?? '';
     const n = p.method === 'select' ? Number(line) : Number(line.split(' ').at(-1));
@@ -211,4 +229,28 @@ export function runProbe(container, projectDir, p) {
   } finally {
     psql(container, 'postgres', `drop database if exists ${db};`);
   }
+}
+
+function catalogProbe(container, projectDir, p) {
+  if (p.method !== 'definer-search-path') throw new Error(`pg-probe: unknown catalog question ${p.method}`);
+  const [schema, name] = p.path.split('.');
+  const tpl = template(container, projectDir, p.migrations ?? null);
+  const r = psql(container, tpl, `select count(*) from pg_proc f join pg_namespace n on n.oid = f.pronamespace where n.nspname = ${lit(schema)} and f.proname = ${lit(name)} and f.prosecdef and not exists (select from unnest(coalesce(f.proconfig, '{}')) c where c like 'search\\_path=%');`);
+  if (r.status !== 0) throw new Error(`catalog: ${r.err.trim().split('\n')[0]}`);
+  return Number(r.out.trim()) > 0 ? 'allow' : 'deny';
+}
+
+// Every migration directory under a twin, as { project, custom }: a
+// supabase/migrations directory as the Supabase CLI applies it, any other
+// migrations directory as every .sql file in it.
+export function migrationDirs(twinDir) {
+  const out = [];
+  for (const e of readdirSync(twinDir, { recursive: true, withFileTypes: true })) {
+    if (!e.isDirectory() || e.name !== 'migrations') continue;
+    const dir = join(e.parentPath, e.name);
+    if (!readdirSync(dir).some((f) => f.endsWith('.sql'))) continue;
+    if (basename(e.parentPath) === 'supabase') out.push({ project: dirname(e.parentPath), custom: null });
+    else out.push({ project: twinDir, custom: relative(twinDir, dir) });
+  }
+  return out;
 }

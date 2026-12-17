@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts plain Postgres in Docker, with no network at all, and runs
-# scripts/pg-check.js against it: every row-level security planted row and
-# decoy, checked by Postgres's own policy engine (fixtures/CATALOGUE.md,
+# scripts/pg-check.js against it: the row-level security, view, function and
+# column privilege fixtures, checked by Postgres's own engine, and every
+# fixture's migrations applied (fixtures/CATALOGUE.md,
 # "Database for row-level security"). Development and CI only
 # (.github/workflows/postgres.yml); not part of npm test, since it needs
 # Docker.

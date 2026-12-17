@@ -5,6 +5,7 @@
     "public.profiles": { "access": "owner", "owner": "id" },
     "public.accounts": { "access": "owner", "owner": "user_id" },
     "public.coupons": { "access": "owner", "owner": "user_id" },
-    "public.teams": { "access": "owner", "owner": "owner_id" }
+    "public.teams": { "access": "owner", "owner": "owner_id" },
+    "public.memberships": { "access": "owner", "owner": "user_id" }
   }
 }

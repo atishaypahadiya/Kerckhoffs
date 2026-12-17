@@ -17,6 +17,22 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 10
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.all_orders",
+        "method": "rpc",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ]
       }
     },
     {
@@ -27,6 +43,29 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 11
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.close_store",
+        "method": "rpc",
+        "as": "anonymous",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "then": {
+          "table": "public.orders",
+          "match": {
+            "user_id": "alice"
+          },
+          "present": false
+        }
       }
     },
     {
@@ -37,6 +76,12 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 12
+      },
+      "probe": {
+        "project": ".",
+        "service": "catalog",
+        "path": "public.order_count",
+        "method": "definer-search-path"
       }
     },
     {
@@ -47,6 +92,29 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 13
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.purge_orders",
+        "method": "rpc",
+        "as": "anonymous",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "then": {
+          "table": "public.orders",
+          "match": {
+            "user_id": "alice"
+          },
+          "present": false
+        }
       }
     }
   ],
@@ -57,6 +125,23 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 16
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.my_orders",
+        "method": "rpc",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "expect": "deny"
       }
     },
     {

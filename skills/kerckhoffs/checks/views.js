@@ -7,7 +7,7 @@
 // migrations create views as postgres, which bypasses row-level security
 // [S32]. Reported:
 //   view-bypasses-rls (error): a view an API role can select from, without
-//     security_invoker, that reads, directly or through other views, a table
+//     security_invoker, that reads, directly or through views without it, a table
 //     the role could not read freely on its own: one with row-level security on, one in a schema or under
 //     grants the role cannot reach, or anything in auth (auth.users holds
 //     every user's email and phone) [S33, lints 0010 and 0002];
@@ -61,6 +61,9 @@ export function run(root) {
           if (!inner) { unknown.add(key); return false; }
           if (seenIds.has(key)) return false;
           if (inner.kind !== 'view') return !roles.every((role) => reachable(p, state.schemaUsage, inner, role, ['select']));
+          // A security_invoker view checks what it reads as the caller, even
+          // when another view reads it [S113]: nothing beneath is bypassed.
+          if (inner.invoker) return false;
           return inner.reads.some((x) => isGuarded(x, new Set([...seenIds, key])));
         };
         const guarded = r.reads.filter((n) => isGuarded(n, new Set([id])));

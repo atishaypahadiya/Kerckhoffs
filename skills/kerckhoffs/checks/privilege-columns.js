@@ -141,6 +141,7 @@ export function run(root) {
         const hits = new Map();
         const policies = new Set();
         const triggered = new Map();
+        const blind = new Set();
         for (const role of ROLES) {
           if (!reachable(p, state.schemaUsage, t, role, [cmd])) continue;
           const writable = writableColumns(t, role, cmd);
@@ -155,6 +156,10 @@ export function run(root) {
           const open = cols.filter((c) => !permissive.every((x) => pins(checkOf(x), c, t.name)) && !restrictive.some((x) => pins(checkOf(x), c, t.name)));
           if (!open.length) continue;
           for (const c of open) hits.set(c, [...(hits.get(c) ?? []), role]);
+          // An update filtered on a column also needs a select policy that
+          // shows the row; without one it touches nothing [S55], and only an
+          // update with no filter gets through.
+          if (cmd === 'update' && ![...t.policies.values()].some((x) => x.permissive && (x.cmd === 'select' || x.cmd === 'all') && (x.roles.includes(role) || x.roles.includes('public')))) blind.add(role);
           for (const x of permissive) if (!open.every((c) => pins(checkOf(x), c, t.name))) policies.add(x);
           for (const tr of t.triggers ?? []) if (open.some((c) => mayReset(state, tr, cmd, c))) triggered.set(tr.name, tr);
         }
@@ -166,16 +171,18 @@ export function run(root) {
         locations.push({ file: t.created.file, line: t.created.line });
         const keep = [...t.columns].filter((c) => !protectedCols.includes(c) && !['id', 'user_id', 'owner_id', 'created_at'].includes(c));
         const verb = cmd === 'update' ? 'update' : 'insert';
-        const example = cmd === 'update' ? `PATCH /rest/v1/${t.name}?id=eq.<their own id> with {"${cols[0]}": ...}` : `POST /rest/v1/${t.name} with {"${cols[0]}": ...}`;
+        const unseen = cmd === 'update' && roles.every((r) => blind.has(r));
+        const example = cmd === 'update' ? (unseen ? `PATCH /rest/v1/${t.name} with {"${cols[0]}": ...} and no filter` : `PATCH /rest/v1/${t.name}?id=eq.<their own id> with {"${cols[0]}": ...}`) : `POST /rest/v1/${t.name} with {"${cols[0]}": ...}`;
+        const unseenNote = unseen ? ` No select policy shows ${roles.join(' or ')} these rows, so Postgres lets a filtered update touch none of them; an update with no filter still reaches them, wherever the API accepts one, so this is a warning.` : '';
         const trig = [...triggered.values()];
         const reset = cols.every((c) => trig.some((tr) => mayReset(state, tr, cmd, c)));
         const trigger = trig.length ? ` A before ${cmd} trigger (${trig.map((x) => x.name).join(', ')}) may reset ${cols.filter((c) => trig.some((tr) => mayReset(state, tr, cmd, c))).join(', ')}; Kerckhoffs does not follow what a trigger does, so ${reset ? 'this is info' : 'the others keep this an error'}: check that it resets the value for every caller but the server.` : '';
         findings.push(finding({
           specialist: 'kerckhoffs',
           check: CHECK,
-          severity: trig.length && reset ? 'info' : 'error',
+          severity: trig.length && reset ? 'info' : unseen ? 'warning' : 'error',
           fingerprint: fingerprint(CHECK, p.dir || '.', id, cmd),
-          message: `${id} lets ${roles.join(' and ')} ${verb} rows that ${pols.map((x) => `policy "${x.name}"`).join(' and ')} allow, and the ${verb} privilege covers ${cols.join(', ')}, which ${listFrom} names as granting power: ${who(p, roles)} can send ${example} and set ${cols.length === 1 ? 'it' : 'them'} on their own row, since the policy checks which row, not which columns.${trigger} Revoke ${verb} on the table and grant it on the columns users may change; or pin ${cols.length === 1 ? 'the column' : 'each column'} in the policy's with check.`,
+          message: `${id} lets ${roles.join(' and ')} ${verb} rows that ${pols.map((x) => `policy "${x.name}"`).join(' and ')} allow, and the ${verb} privilege covers ${cols.join(', ')}, which ${listFrom} names as granting power: ${who(p, roles)} can send ${example} and set ${cols.length === 1 ? 'it' : 'them'} on their own row, since the policy checks which row, not which columns.${unseenNote}${trigger} Revoke ${verb} on the table and grant it on the columns users may change; or pin ${cols.length === 1 ? 'the column' : 'each column'} in the policy's with check.`,
           floor: 'security',
           detection: ['static'],
           rules: ['INP-03', 'AUZ-06'],

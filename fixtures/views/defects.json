@@ -17,6 +17,25 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 21
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.order_totals",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "match": {
+          "user_id": "alice"
+        }
       }
     },
     {
@@ -27,6 +46,16 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 22
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.member_emails",
+        "method": "select",
+        "as": "stranger",
+        "match": {
+          "id": "alice"
+        }
       }
     },
     {
@@ -37,6 +66,22 @@
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
         "line": 23
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.payout_feed",
+        "method": "select",
+        "as": "anonymous",
+        "seed": [
+          {
+            "table": "private.payouts",
+            "row": {
+              "amount_cents": 500
+            }
+          }
+        ],
+        "match": {}
       }
     },
     {
@@ -46,17 +91,42 @@
       "severity": "warning",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 26
+        "line": 27
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.order_stats",
+        "method": "select",
+        "as": "anonymous",
+        "match": {}
       }
     },
     {
       "id": "k64e",
       "check": "view-bypasses-rls",
-      "title": "A view over a security_invoker view: the outer view's owner reads the orders beneath",
+      "title": "A view over a view without security_invoker in a schema the API does not expose: both read with their owner's rights",
       "severity": "error",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 25
+        "line": 26
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.order_feed",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "match": {}
       }
     }
   ],
@@ -66,7 +136,7 @@
       "title": "A view over a table the API roles can already read in full (row-level security off: rls-disabled reports the table)",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 28
+        "line": 29
       }
     },
     {
@@ -74,7 +144,27 @@
       "title": "A view later altered to security_invoker = true",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 29
+        "line": 30
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.legacy_totals",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "match": {
+          "user_id": "alice"
+        },
+        "expect": "deny"
       }
     },
     {
@@ -82,7 +172,25 @@
       "title": "A view with every grant to the API roles revoked",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 31
+        "line": 32
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.staff_totals",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "match": {},
+        "expect": "deny"
       }
     },
     {
@@ -90,7 +198,25 @@
       "title": "A view in a schema the API does not expose",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 33
+        "line": 34
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "private.audit",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "match": {},
+        "expect": "deny"
       }
     },
     {
@@ -98,7 +224,33 @@
       "title": "from in a string, not a relation",
       "where": {
         "file": "supabase/migrations/20260101000000_shop.sql",
-        "line": 34
+        "line": 35
+      }
+    },
+    {
+      "id": "x64-06",
+      "title": "A view without security_invoker over one with it: the inner view checks the orders as the caller",
+      "where": {
+        "file": "supabase/migrations/20260101000000_shop.sql",
+        "line": 36
+      },
+      "probe": {
+        "project": ".",
+        "service": "postgrest",
+        "path": "public.order_ids",
+        "method": "select",
+        "as": "stranger",
+        "seed": [
+          {
+            "table": "public.orders",
+            "row": {
+              "user_id": "alice",
+              "total_cents": 100
+            }
+          }
+        ],
+        "match": {},
+        "expect": "deny"
       }
     }
   ]

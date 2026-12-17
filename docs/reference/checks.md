@@ -1378,7 +1378,7 @@ row-level security, unless it is created with security_invoker [S113];
 migrations create views as postgres, which bypasses row-level security
 [S32]. Reported:
   view-bypasses-rls (error): a view an API role can select from, without
-    security_invoker, that reads, directly or through other views, a table
+    security_invoker, that reads, directly or through views without it, a table
     the role could not read freely on its own: one with row-level security on, one in a schema or under
     grants the role cannot reach, or anything in auth (auth.users holds
     every user's email and phone) [S33, lints 0010 and 0002];
@@ -1428,7 +1428,7 @@ so. Overloaded names are a gap in lib/migrations.js and are not judged.
 
 - **Check ids:** `privilege-column-writable`.
 - **Rule ids in the source:** `INP-03`, `AUZ-06`.
-- **Severity values in the source:** `info`.
+- **Severity values in the source:** `warning`, `info`.
 
 ### Header comment
 

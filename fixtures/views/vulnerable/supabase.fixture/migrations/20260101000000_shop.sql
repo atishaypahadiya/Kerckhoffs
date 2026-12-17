@@ -22,7 +22,8 @@ create view public.order_totals as select user_id, sum(total_cents) as total_cen
 create view public.member_emails as select id, email from auth.users;
 create view public.payout_feed as select p.id, p.amount_cents from private.payouts p;
 create view public.my_orders with (security_invoker = true) as select id, user_id from public.orders;
-create view public.order_feed as select id from public.my_orders;
+create view private.order_rows as select id, user_id from public.orders;
+create view public.order_feed as select id from private.order_rows;
 create materialized view public.order_stats as select count(*) as n from public.orders;
 
 create view public.catalogue as select id, name from public.products;
@@ -32,3 +33,4 @@ create view public.staff_totals as select user_id from public.orders;
 revoke all on public.staff_totals from anon, authenticated;
 create view private.audit as select id from public.orders;
 create view public.notes as select 'from public.orders' as text;
+create view public.order_ids as select id from public.my_orders;

@@ -514,7 +514,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const dir = join(UNIT, 'privilege-review');
   mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
   writeFileSync(join(dir, 'supabase', 'config.toml'), "[auth]\nsite_url = \"https://shop.example.test\"\nadditional_redirect_urls = [\"http://localhost:*@evil.example.test/cb\", \"http://localhost:*/cb\", \"http://127.0.0.1:3000/cb\"]\n");
-  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), "create table public.a (id uuid primary key, role text);\nalter table public.a enable row level security;\ncreate policy \"a or\" on public.a for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id or role = 'member');\ncreate table public.b (id uuid primary key, role text);\nalter table public.b enable row level security;\ncreate policy \"b sub\" on public.b for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and exists (select 1 from public.a where role = 'member'));\ncreate table public.c (id uuid primary key, role text);\nalter table public.c enable row level security;\ncreate policy \"c cmp\" on public.c for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.guard() returns trigger language plpgsql as $$ begin if new.role = 'admin' then raise notice 'x'; end if; return new; end $$;\ncreate trigger c_guard before update on public.c for each row execute function public.guard();\ncreate table public.d (id uuid primary key, role text);\nalter table public.d enable row level security;\ncreate policy \"d pin\" on public.d for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and d.role = 'member');\ncreate table public.e (id uuid primary key, role text);\nalter table public.e enable row level security;\ncreate policy \"e upd\" on public.e for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.keep() returns trigger language plpgsql as $$ begin new.role := old.role; return new; end $$;\ncreate trigger e_keep before update on public.e for each row execute function public.keep();\n");
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), "create table public.a (id uuid primary key, role text);\nalter table public.a enable row level security;\ncreate policy \"a or\" on public.a for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id or role = 'member');\ncreate table public.b (id uuid primary key, role text);\nalter table public.b enable row level security;\ncreate policy \"b sub\" on public.b for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and exists (select 1 from public.a where role = 'member'));\ncreate table public.c (id uuid primary key, role text);\nalter table public.c enable row level security;\ncreate policy \"c cmp\" on public.c for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.guard() returns trigger language plpgsql as $$ begin if new.role = 'admin' then raise notice 'x'; end if; return new; end $$;\ncreate trigger c_guard before update on public.c for each row execute function public.guard();\ncreate table public.d (id uuid primary key, role text);\nalter table public.d enable row level security;\ncreate policy \"d pin\" on public.d for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and d.role = 'member');\ncreate table public.e (id uuid primary key, role text);\nalter table public.e enable row level security;\ncreate policy \"e upd\" on public.e for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);\ncreate function public.keep() returns trigger language plpgsql as $$ begin new.role := old.role; return new; end $$;\ncreate trigger e_keep before update on public.e for each row execute function public.keep();\n" + ['a', 'b', 'c', 'd', 'e'].map((x) => `create policy "${x} sel" on public.${x} for select to authenticated using ((select auth.uid()) = id);\n`).join(''));
   const sev = Object.fromEntries(runColumns(dir).findings.map((f) => [f.kerckhoffs.table, f.severity]));
   ok('privilege columns: a check with or pins nothing', sev['public.a'] === 'error', JSON.stringify(sev));
   ok('privilege columns: the column in a subquery is another table\'s', sev['public.b'] === 'error', JSON.stringify(sev));
@@ -522,6 +522,28 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('privilege columns: the column qualified by its own table and compared with a constant is pinned', !('public.d' in sev), JSON.stringify(sev));
   ok('privilege columns: a trigger whose function assigns new.role := makes it info', sev['public.e'] === 'info', JSON.stringify(sev));
   const urls = runAuth(dir).findings.map((f) => f.message);
+  {
+    const vdir = join(UNIT, 'privilege-unseen');
+    mkdirSync(join(vdir, 'supabase', 'migrations'), { recursive: true });
+    writeFileSync(join(vdir, 'supabase', 'migrations', '20260101000000_a.sql'), [
+      'create table public.u (id uuid primary key, role text);',
+      'alter table public.u enable row level security;',
+      'create policy "u upd" on public.u for update to authenticated using ((select auth.uid()) = id);',
+      'create table public.o (id bigint primary key, user_id uuid);',
+      'alter table public.o enable row level security;',
+      'create schema private;',
+      'create view public.inner_inv with (security_invoker = true) as select id, user_id from public.o;',
+      'create view public.over_inv as select id from public.inner_inv;',
+      'create view private.inner_def as select id, user_id from public.o;',
+      'create view public.over_def as select id from private.inner_def;',
+      '',
+    ].join('\n'));
+    const f = runColumns(vdir).findings;
+    ok('privilege columns: an update policy with no select policy is a warning, naming the unfiltered update', f.length === 1 && f[0].severity === 'warning' && /no filter/.test(f[0].message), f.map((x) => x.severity).join());
+    const { run: runViews } = await import('../checks/views.js');
+    const v = runViews(vdir).findings.filter((x) => x.check === 'view-bypasses-rls').map((x) => x.kerckhoffs.table);
+    ok('views: a view over a security_invoker view bypasses nothing; over a view without it, in private, it does', v.join() === 'public.over_def', v.join());
+  }
   ok('auth config: localhost:*@host is that host, and a wildcard port on localhost is a wildcard too; a literal port is not', urls.length === 2 && urls.some((u) => u.includes('@evil.example.test')) && urls.some((u) => u.includes('localhost:*/cb')) && !urls.some((u) => u.includes('127.0.0.1')), urls.join(' | '));
 }
 
