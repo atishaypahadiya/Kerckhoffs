@@ -628,6 +628,18 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_a.sql'), sql);
   const hit = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
   for (const [n, [chk, pinned]] of Object.entries(cases)) ok(`privilege columns: ${pinned ? 'pinned' : 'not pinned'} by ${chk}`, pinned ? !hit.has(n) : hit.has(n));
+  const signed = { s1: 'balance = -1', s2: 'balance in (-1, 0, 2.5)', s3: 'balance = (0)::numeric', s4: 'balance::numeric = 0', s5: 'balance::pg_catalog.numeric = 0' };
+  sql = '';
+  for (const [n, chk] of Object.entries(signed)) sql += `create table public.${n} (id uuid primary key, balance numeric);\nalter table public.${n} enable row level security;\ncreate policy "${n}" on public.${n} for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and ${chk});\n`;
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000001_b.sql'), sql);
+  const hit2 = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
+  ok('privilege columns: a signed number, or a bracketed one with a cast, pins the column', Object.keys(signed).every((n) => !hit2.has(n)), [...hit2].join());
+  const lossy = { l1: 'balance::integer = 0', l2: 'balance::numeric(3, 0) = 0' };
+  sql = '';
+  for (const [n, chk] of Object.entries(lossy)) sql += `create table public.${n} (id uuid primary key, balance numeric);\nalter table public.${n} enable row level security;\ncreate policy "${n}" on public.${n} for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id and ${chk});\n`;
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000002_c.sql'), sql);
+  const hit3 = new Set(runColumns(dir).findings.map((f) => f.kerckhoffs.table.split('.')[1]));
+  ok('privilege columns: a cast of the column that rounds pins nothing', Object.keys(lossy).every((n) => hit3.has(n)), [...hit3].join());
 }
 
 // ---- lib/git.js ----
@@ -1847,7 +1859,7 @@ const fileOf = (f) => f.where.locations[0].file;
     'create function public.nopath() returns void language plpgsql security definer as $$ begin perform 1; end $$;',
   ].join('\n'));
   const row = (name, { definer = 't', path = 't', language = 'plpgsql', ex = 't', args = '' } = {}) => ['public', name, definer, path, language, 'begin delete from public.t; end', 'f', ex, ex, 't', 't', args];
-  const db = { execute: async () => ({ rows: [row('by_lang', { language: 'plv8' }), row('two', { definer: 'f', args: 'a integer' }), row('two', { ex: 'f', args: 'a text' }), row('nopath', { definer: 'f' })] }) };
+  const db = { execute: async (sql) => ({ rows: sql.includes('p.prosecdef') ? [row('by_lang', { language: 'plv8' }), row('two', { definer: 'f', args: 'a integer' }), row('two', { ex: 'f', args: 'a text' }), row('nopath', { definer: 'f' })] : [] }) };
   const out = await probe(dir, { db });
   const fnOf = (c) => c.why.match(/public\.\w+/)?.[0];
   ok('live-db: a body in a language not read is a note, never a contradiction', !out.contradicted.some((c) => fnOf(c) === 'public.by_lang') && out.notes.some((n) => n.startsWith('public.by_lang:')), JSON.stringify(out.contradicted));
@@ -1856,6 +1868,83 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db: an invoker function in the database contradicts its static search_path finding', out.contradicted.some((c) => c.check === 'function-search-path' && c.why === 'the database says public.nopath is security invoker'));
   const only = await probe(dir, { db, only: ['function-search-path'] });
   ok('live-db: --only leaves other checks out of contradicted', only.contradicted.length === 1 && only.contradicted[0].check === 'function-search-path', JSON.stringify(only.contradicted));
+}
+
+// --live-db G05, on a stand-in for the database: policies as Postgres writes
+// them back (= any of an array, a cast column, a multi-word cast) pin the
+// column as their migration spelling does; a trigger the catalogue shows
+// resetting the column makes the finding info; a table with row-level
+// security off is not judged; a static finding on a table the database
+// lacks is contradicted.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-g05');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_t.sql'), [
+    'create table public.gone (id uuid primary key, role text);',
+    'alter table public.gone enable row level security;',
+    'create policy "gone: owner updates" on public.gone for update to authenticated using (auth.uid() = id);',
+  ].join('\n'));
+  const owner = '(( SELECT auth.uid() AS uid) = id)';
+  const checks = {
+    any_array: `(${owner} AND (role = ANY (ARRAY['member'::text, 'guest'::text])))`,
+    any_literal: `((id = ( SELECT auth.uid() AS uid)) AND (role = ANY ('{member,guest}'::text[])))`,
+    cast_column: `(((role)::text = 'member'::text) AND ${owner})`,
+    varchar: `((role = 'member'::character varying(20)) AND ${owner})`,
+    varchar_in: `(((role)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[])) AND ${owner})`,
+    numeric: `(${owner} AND (role = (0)::numeric))`,
+    numeric_neg: `((role = ('-1'::integer)::numeric) AND ${owner})`,
+    numeric_any: `((role = ANY (ARRAY[('-1'::integer)::numeric, 2.5])) AND ${owner})`,
+    double: `((role = (1)::double precision) AND ${owner})`,
+    enum_schema: `((role = 'free'::billing.plan_t) AND ${owner})`,
+    enum_quoted: `((role = 'free'::"Odd"."Plan T") AND ${owner})`,
+    enum_any: `((role = ANY (ARRAY['free'::billing.plan_t, 'pro'::billing.plan_t])) AND ${owner})`,
+    not_constant: `((role = (id)::numeric) AND ${owner})`,
+    narrowed: `(((role)::character varying(5) = 'membe'::text) AND ${owner})`,
+    rounded: `(((role)::integer = 0) AND ${owner})`,
+    open: null,
+    reset: null,
+    off: null,
+  };
+  const names = Object.keys(checks);
+  const rows = {
+    tables: names.map((n) => ['public', n, n === 'off' ? 'f' : 't', 't', 't', 't', 't', 't', 't']),
+    columns: names.flatMap((n) => [['public', n, 'id', 't', 't', 't', 't'], ['public', n, 'role', 't', 't', 't', 't']]),
+    policies: names.flatMap((n) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', owner, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', owner, checks[n]]]),
+    triggers: [['public', 'reset', 'keep_role', 'f', 't', '[]', '9001', 'begin new.role := old.role; return new; end']],
+  };
+  const db = { execute: async (sql) => ({ rows: sql.includes('pg_trigger') ? rows.triggers : sql.includes('pg_policies') ? rows.policies : sql.includes('has_any_column_privilege') ? rows.tables : sql.includes('has_column_privilege') ? rows.columns : [] }) };
+  const out = await probe(dir, { db, only: ['privilege-column-writable'] });
+  const by = Object.fromEntries(out.findings.map((f) => [f.kerckhoffs.table, f]));
+  ok('live-db: a policy written back with = any, a cast column or a multi-word cast pins the column', ['any_array', 'any_literal', 'cast_column', 'varchar', 'varchar_in'].every((n) => !by[`public.${n}`]), Object.keys(by).join());
+  ok('live-db: a bracketed constant with its casts, (0)::numeric or (\'-1\'::integer)::numeric, alone or in an array, pins the column', ['numeric', 'numeric_neg', 'numeric_any', 'double'].every((n) => !by[`public.${n}`]), Object.keys(by).join());
+  ok('live-db: a cast to a schema-qualified type, quoted or not, pins the column', ['enum_schema', 'enum_quoted', 'enum_any'].every((n) => !by[`public.${n}`]), Object.keys(by).join());
+  ok('live-db: a bracketed column with a cast is no constant', by['public.not_constant']?.severity === 'error', Object.keys(by).join());
+  ok('live-db: a cast of the column that can lose something, to varchar(5) or integer, pins nothing', by['public.narrowed']?.severity === 'error' && by['public.rounded']?.severity === 'error', Object.keys(by).join());
+  ok('live-db: an owner-only update policy leaves role open, found live', by['public.open']?.severity === 'error' && JSON.stringify(by['public.open'].detection) === '["live"]' && by['public.open'].kerckhoffs.liveDb.catalogue.update.authenticated === true);
+  ok('live-db: a trigger whose body resets the column makes the finding info', by['public.reset']?.severity === 'info');
+  ok('live-db: a table with row-level security off is not judged', !by['public.off']);
+  ok('live-db: a static finding on a table the database lacks is contradicted', out.contradicted.length === 1 && out.contradicted[0].why === 'the database has no table public.gone', JSON.stringify(out.contradicted));
+  ok('live-db: nothing is a gap', out.gaps.length === 0, out.gaps.join('; '));
+}
+
+// --live-db's catalogue reads run outside a transaction, so none may resolve
+// an operator, function or type through search_path, where the project's own
+// (public.& (smallint, integer)) could be picked.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const sent = [];
+  await probe(join(UNIT, 'live-db-g05'), { db: { execute: async (sql) => { sent.push(sql); return { rows: [] }; } } });
+  const KEYWORDS = new Set(['exists', 'coalesce', 'array', 'any', 'join', 'in', 'and', 'or', 'not']);
+  const loose = sent.flatMap((sql) => {
+    const bare = sql.replace(/'(?:[^']|'')*'/g, "''");
+    const casts = [...bare.matchAll(/::\s*([\w."]+)/g)].map((m) => m[1]).filter((t) => !t.startsWith('pg_catalog.'));
+    const calls = [...bare.replace(/operator\(pg_catalog\.[^)]+\)/g, ' ').matchAll(/([\w."]+)\s*\(/g)].map((m) => m[1]).filter((f) => !f.startsWith('pg_catalog.') && !KEYWORDS.has(f.toLowerCase()));
+    const ops = [...bare.replace(/operator\(pg_catalog\.[^)]+\)/g, ' ').replace(/::/g, ' ').replace(/\$\d+/g, ' ').matchAll(/[=<>!~&|+\-*/%^#@]+/g)].map((m) => m[0]);
+    return [...casts.map((c) => `::${c}`), ...calls.map((c) => `${c}(`), ...ops];
+  });
+  ok('live-db: catalogue reads name only pg_catalog\'s operators, functions and types', sent.length >= 5 && !loose.length, loose.join(' '));
 }
 
 rmSync(UNIT, { recursive: true, force: true });

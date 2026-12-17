@@ -165,8 +165,9 @@ export function mergeLive(findings, live) {
 // A finding the database shows on the same check and resource as a static
 // one is that finding, read live: it keeps everything the static scan gave
 // it, fingerprint, severity, location and message, and gains "live" and what
-// the database answered. A finding only the database shows is added.
-const resourceOf = (f) => `${f.check}|${f.kerckhoffs?.supabase}|${f.kerckhoffs?.function}`;
+// the database answered. A finding only the database shows is added. The
+// resource is a function, or a table and command.
+const resourceOf = (f) => JSON.stringify([f.check, f.kerckhoffs?.supabase, f.kerckhoffs?.function ?? null, f.kerckhoffs?.table ?? null, f.kerckhoffs?.commands ?? null]);
 export function mergeLiveDb(findings, live) {
   for (const lf of live) {
     const f = findings.find((x) => resourceOf(x) === resourceOf(lf) && x.detection.includes('static'));
