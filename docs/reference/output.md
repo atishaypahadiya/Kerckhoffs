@@ -136,6 +136,16 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `secret.prefix` | `string` | no | The issuer's documented prefix only, such as sk_test_. |
 | `secret.role` | `string` | no | For a JWT: its role claim, read without verifying the signature. |
 | `secret.length` | `integer` | yes |  |
+| `liveDb` | `object` | no | For a finding read in the owner's local database (--live-db): what its catalogue answered and what was attempted, in transactions always rolled back. Privileges, SQLSTATEs and outcomes, never row values. |
+| `liveDb.catalogue` | `object` or `object` | yes | What the catalogue answered: for a function, prosecdef, whether search_path is set, and execute and schema usage per API role; for a column, update and insert per API role and the table's policies. |
+| `liveDb.attempts` | array of `object` | yes |  |
+| `liveDb.attempts[].check` | `string` | yes |  |
+| `liveDb.attempts[].target` | `string` | yes | schema.function for a call, schema.table.column for a write. |
+| `liveDb.attempts[].as` | `"anon"`, `"authenticated"` | yes |  |
+| `liveDb.attempts[].kind` | `"call"`, `"update"`, `"insert"` | yes |  |
+| `liveDb.attempts[].outcome` | `"allowed"`, `"denied"`, `"undecided"`, `"timed-out"` | yes |  |
+| `liveDb.attempts[].sqlstate` | `string` | no |  |
+| `liveDb.contradicts` | `true` | no | The database says the static finding does not hold. |
 | `live` | `object` | no | For a finding observed live: the requests that show it (method, concrete path, who sent them, the status), never bodies, cookies or tokens; none for a route reported as not tested. |
 | `live.requests` | array of `object` | yes | Empty only for an info finding saying a route was not tested (the rate-limit probe's budget did not cover it). |
 | `live.requests[].method` | `string` | yes |  |

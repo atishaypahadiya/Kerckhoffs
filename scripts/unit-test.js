@@ -1831,6 +1831,33 @@ const fileOf = (f) => f.where.locations[0].file;
   await new Promise((r) => downgrade.close(r));
 }
 
+// --live-db G03, on a stand-in for the database: a static finding the
+// database could not decide is not contradicted, the reason names every
+// overload, and --only reaches the contradictions too.
+{
+  const { probe } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-g03');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  writeFileSync(join(dir, 'supabase', 'migrations', '20260101000000_f.sql'), [
+    'create table public.t (id int primary key);',
+    'alter table public.t enable row level security;',
+    "create function public.by_lang() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    "create function public.two() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    'create function public.nopath() returns void language plpgsql security definer as $$ begin perform 1; end $$;',
+  ].join('\n'));
+  const row = (name, { definer = 't', path = 't', language = 'plpgsql', ex = 't', args = '' } = {}) => ['public', name, definer, path, language, 'begin delete from public.t; end', 'f', ex, ex, 't', 't', args];
+  const db = { execute: async () => ({ rows: [row('by_lang', { language: 'plv8' }), row('two', { definer: 'f', args: 'a integer' }), row('two', { ex: 'f', args: 'a text' }), row('nopath', { definer: 'f' })] }) };
+  const out = await probe(dir, { db });
+  const fnOf = (c) => c.why.match(/public\.\w+/)?.[0];
+  ok('live-db: a body in a language not read is a note, never a contradiction', !out.contradicted.some((c) => fnOf(c) === 'public.by_lang') && out.notes.some((n) => n.startsWith('public.by_lang:')), JSON.stringify(out.contradicted));
+  const two = out.contradicted.find((c) => fnOf(c) === 'public.two');
+  ok('live-db: a contradiction names what the database says of each overload', /2 functions named public\.two/.test(two?.why) && /public\.two\(a integer\) is security invoker/.test(two.why) && /public\.two\(a text\) may be called by neither/.test(two.why), two?.why);
+  ok('live-db: an invoker function in the database contradicts its static search_path finding', out.contradicted.some((c) => c.check === 'function-search-path' && c.why === 'the database says public.nopath is security invoker'));
+  const only = await probe(dir, { db, only: ['function-search-path'] });
+  ok('live-db: --only leaves other checks out of contradicted', only.contradicted.length === 1 && only.contradicted[0].check === 'function-search-path', JSON.stringify(only.contradicted));
+}
+
 rmSync(UNIT, { recursive: true, force: true });
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

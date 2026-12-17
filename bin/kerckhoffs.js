@@ -136,7 +136,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     incomplete.push(...live.gaps);
   }
   if (liveDb) {
-    findings.push(...(only ? liveDb.findings.filter((f) => only.includes(f.check)) : liveDb.findings));
+    mergeLiveDb(findings, only ? liveDb.findings.filter((f) => only.includes(f.check)) : liveDb.findings);
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted: liveDb.contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
@@ -159,6 +159,20 @@ export function mergeLive(findings, live) {
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
     f.message = `${f.message} Confirmed live: ${lf.message}`;
     f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
+  }
+}
+
+// A finding the database shows on the same check and resource as a static
+// one is that finding, read live: it keeps everything the static scan gave
+// it, fingerprint, severity, location and message, and gains "live" and what
+// the database answered. A finding only the database shows is added.
+const resourceOf = (f) => `${f.check}|${f.kerckhoffs?.supabase}|${f.kerckhoffs?.function}`;
+export function mergeLiveDb(findings, live) {
+  for (const lf of live) {
+    const f = findings.find((x) => resourceOf(x) === resourceOf(lf) && x.detection.includes('static'));
+    if (!f) { findings.push(lf); continue; }
+    f.detection = [...new Set([...f.detection, 'live'])];
+    f.kerckhoffs = { ...f.kerckhoffs, liveDb: lf.kerckhoffs.liveDb };
   }
 }
 

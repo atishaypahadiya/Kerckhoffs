@@ -112,6 +112,67 @@
         "length": { "type": "integer", "minimum": 1 }
       }
     },
+    "liveDb": {
+      "type": "object",
+      "required": ["catalogue", "attempts"],
+      "additionalProperties": false,
+      "description": "For a finding read in the owner's local database (--live-db): what its catalogue answered and what was attempted, in transactions always rolled back. Privileges, SQLSTATEs and outcomes, never row values.",
+      "properties": {
+        "catalogue": {
+          "description": "What the catalogue answered: for a function, prosecdef, whether search_path is set, and execute and schema usage per API role; for a column, update and insert per API role and the table's policies.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["prosecdef", "searchPath", "execute", "usage"],
+              "additionalProperties": false,
+              "description": "For a function: security definer, whether search_path is set, and execute on it and usage on its schema for each API role.",
+              "properties": {
+                "prosecdef": { "type": "boolean" },
+                "searchPath": { "type": "boolean" },
+                "execute": { "$ref": "#/$defs/byRole" },
+                "usage": { "$ref": "#/$defs/byRole" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["update", "insert", "policies"],
+              "additionalProperties": false,
+              "description": "For a column: update and insert on it for each API role, and the table's policies.",
+              "properties": {
+                "update": { "$ref": "#/$defs/byRole" },
+                "insert": { "$ref": "#/$defs/byRole" },
+                "policies": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["cmd", "roles", "permissive"],
+                    "additionalProperties": false,
+                    "properties": { "cmd": { "type": "string", "minLength": 1 }, "roles": { "type": "array", "items": { "type": "string", "minLength": 1 } }, "permissive": { "type": "boolean" } }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["check", "target", "as", "kind", "outcome"],
+            "additionalProperties": false,
+            "properties": {
+              "check": { "type": "string", "minLength": 1 },
+              "target": { "type": "string", "minLength": 1, "description": "schema.function for a call, schema.table.column for a write." },
+              "as": { "enum": ["anon", "authenticated"] },
+              "kind": { "enum": ["call", "update", "insert"] },
+              "outcome": { "enum": ["allowed", "denied", "undecided", "timed-out"] },
+              "sqlstate": { "type": "string", "pattern": "^[0-9A-Z]{5}$" }
+            }
+          }
+        },
+        "contradicts": { "enum": [true], "description": "The database says the static finding does not hold." }
+      }
+    },
     "live": {
       "type": "object",
       "required": ["requests"],
@@ -156,6 +217,14 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "byRole": {
+      "type": "object",
+      "required": ["anon", "authenticated"],
+      "additionalProperties": false,
+      "properties": { "anon": { "type": "boolean" }, "authenticated": { "type": "boolean" } }
     }
   }
 }
