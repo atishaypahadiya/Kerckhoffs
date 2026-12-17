@@ -58,6 +58,15 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `ROUNDS` | `5` | The shared timing rule: a relative timing is judged only over at least five alternating repeats; all clearing is a finding, all failing is the other verdict, and a mix is "timing unreliable". For auth-rate-limit a repeat is one round: a first attempt, then a burst of 20, one request at a time, all with a name used in no other round, then one request to a control route. A time is slowed when it exceeds 1.5 times the time it is compared with plus 50 ms. |
 | `BURST` | `20` | The shared timing rule: a relative timing is judged only over at least five alternating repeats; all clearing is a finding, all failing is the other verdict, and a mix is "timing unreliable". For auth-rate-limit a repeat is one round: a first attempt, then a burst of 20, one request at a time, all with a name used in no other round, then one request to a control route. A time is slowed when it exceeds 1.5 times the time it is compared with plus 50 ms. |
 
+## lib/pgwire.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `MAX_RESULT` | `10485760` (`10 * 1024 * 1024`) |  |
+| `TIMEOUT` | `10000` |  |
+| `PROTOCOL` | `196608` |  |
+| `MAX_ITERATIONS` | `1000000` | pbkdf2 cannot be interrupted, so the server's iteration count is capped. |
+
 ## lib/refs.js
 
 | Constant | Value | Comment in the source |

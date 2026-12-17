@@ -38,6 +38,7 @@ import { bodyIn } from '../lib/body.js';
 import { apply } from '../lib/fix.js';
 import { liveKeysIn } from '../checks/live-key-in-tests.js';
 import { satisfies, osvCovers } from '../lib/semver.js';
+import { quoteIdent, scramFinal, md5Password, frame, framer, parseDatabaseUrl, saslprep } from '../lib/pgwire.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { createServer } from 'node:http';
 import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
@@ -1683,6 +1684,95 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('url: a string that is a fragment is one', params('location.hash = `#access_token=${t}`').join() === 'access_token#');
   ok('url: a colour is not a fragment', params('c = "#fff"').length === 0);
   ok('url: a query parameter after a fragment is still the fragment', params('u = "/a?x=1#y=2"').join() === 'x?,y#');
+}
+
+// The Postgres client's parts that need no server.
+{
+  ok('pgwire: a plain name is quoted all the same', quoteIdent('users') === '"users"');
+  ok('pgwire: a double quote inside is doubled', quoteIdent('a"b') === '"a""b"');
+  ok('pgwire: a semicolon and COMMIT stay inside one identifier', quoteIdent('x"; COMMIT; --') === '"x""; COMMIT; --"');
+  ok('pgwire: COMMIT alone is an identifier', quoteIdent('COMMIT') === '"COMMIT"');
+  let nul = false;
+  try { quoteIdent('a\0b'); } catch { nul = true; }
+  ok('pgwire: a NUL byte is refused', nul);
+
+  // RFC 7677, section 3.
+  const { clientFinal, serverSignature } = await scramFinal({
+    password: 'pencil',
+    clientFirstBare: 'n=user,r=rOprNGfwEbeRWgbNEkqO',
+    serverFirst: 'r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096',
+  });
+  ok('pgwire: SCRAM client-final matches RFC 7677', clientFinal === 'c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=', clientFinal);
+  ok('pgwire: SCRAM server signature matches RFC 7677', serverSignature.toString('base64') === '6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=');
+  let stolen = false;
+  try { await scramFinal({ password: 'pencil', clientFirstBare: 'n=,r=abc', serverFirst: 'r=xyz123,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096' }); } catch { stolen = true; }
+  ok('pgwire: a server nonce that does not extend the client\'s is refused', stolen);
+
+  ok('pgwire: SASLprep maps U+200B to a space and drops U+200C, as Postgres does', saslprep('a\u200bb\u200cc') === 'a bc');
+  ok('pgwire: MD5 digest', md5Password('user', 'pencil', Buffer.from([1, 2, 3, 4])) === 'md54376eb6913b38f9aaff38dc7cf19ca76');
+
+  ok('pgwire: a typed message is type, length with itself, payload', frame('Q', Buffer.from('SELECT 1\0')).equals(Buffer.from([0x51, 0, 0, 0, 13, ...Buffer.from('SELECT 1\0')])));
+  ok('pgwire: Sync is five bytes', frame('S').equals(Buffer.from([0x53, 0, 0, 0, 4])));
+  ok('pgwire: the startup message has no type byte', frame('', Buffer.from([0, 3, 0, 0, 0])).equals(Buffer.from([0, 0, 0, 9, 0, 3, 0, 0, 0])));
+  const stream = Buffer.concat([frame('Z', Buffer.from('I')), frame('C', Buffer.from('SELECT 1\0'))]);
+  const push = framer();
+  const got = [...push(stream.subarray(0, 3)), ...push(stream.subarray(3, 9)), ...push(stream.subarray(9))];
+  ok('pgwire: messages split across chunks come out whole', got.length === 2 && got[0].type === 'Z' && got[0].body.toString() === 'I' && got[1].type === 'C' && got[1].body.toString() === 'SELECT 1\0');
+  let big = false;
+  try { framer(100)(Buffer.from([0x44, 0, 0, 1, 0])); } catch { big = true; }
+  ok('pgwire: a message declared over the limit is refused before it is buffered', big);
+
+  ok('pgwire: a remote host is refused', !!parseDatabaseUrl('postgres://u@192.0.2.10/db').refuse);
+  ok('pgwire: a host parameter naming another host is refused', !!parseDatabaseUrl('postgres://u@127.0.0.1/db?host=192.0.2.10').refuse);
+  ok('pgwire: another scheme is a usage error', !!parseDatabaseUrl('mysql://u@127.0.0.1/db').usage);
+  const parsed = parseDatabaseUrl('postgresql://us%40er:p%3Aw@localhost:6543/app').target;
+  ok('pgwire: user and password are percent-decoded, and the report URL has no password', parsed.user === 'us@er' && parsed.password === 'p:w' && parsed.port === 6543 && !parsed.url.includes('p%3Aw'), parsed.url);
+  const inQuery = parseDatabaseUrl('postgres://u@127.0.0.1/db?sslmode=disable&password=q%2Bw+x&sslpassword=zz9#frag').target;
+  ok('pgwire: password= in the query signs in, decoded as libpq does', inQuery.password === 'q+w+x', inQuery.password);
+  ok('pgwire: the report URL drops password=, sslpassword= and the fragment', !/q%2Bw|q\+w|zz9|frag/.test(inQuery.url) && inQuery.url.includes('sslmode=disable'), inQuery.url);
+  ok('pgwire: query passwords are secrets in every form', ['q+w+x', 'q%2Bw+x', 'zz9'].every((s) => inQuery.secrets.includes(s)));
+  const early = parseDatabaseUrl('postgres://u:12/rest@127.0.0.1/db');
+  ok('pgwire: an unencoded / in the password is a usage error that echoes none of it', !!early.usage && !/12|rest/.test(early.usage), JSON.stringify(early));
+  // Built from parts so the self-scan does not read a remote URL with a password.
+  const hashed = parseDatabaseUrl(['postgres://u', '12#x9q@192.0.2.10/db'].join(':'));
+  ok('pgwire: an unencoded # in the password echoes none of it', !!hashed.usage && !/12|x9q/.test(hashed.usage), JSON.stringify(hashed));
+}
+
+// A FATAL error closes the connection without ReadyForQuery; its SQLSTATE stands.
+{
+  const { createServer: tcpServer } = await import('node:net');
+  const { connect: pgConnect } = await import('../lib/pgwire.js');
+  const fatal = (code) => Buffer.concat([Buffer.from('SFATAL\0'), Buffer.from(`C${code}\0`), Buffer.from('Mterminating connection\0'), Buffer.from([0])]);
+  const srv = tcpServer((s) => {
+    let started = false;
+    s.on('data', () => {
+      if (!started) { started = true; s.write(Buffer.concat([frame('R', Buffer.from([0, 0, 0, 0])), frame('Z', Buffer.from('I'))])); return; }
+      s.end(frame('E', fatal('57P01')));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const c = await pgConnect(`postgres://u@127.0.0.1:${srv.address().port}/db`);
+  let code = null;
+  try { await c.query('SELECT 1'); } catch (e) { code = e.code; }
+  ok('pgwire: a FATAL error before the close keeps its SQLSTATE', code === '57P01', code);
+  await c.close();
+  await new Promise((r) => srv.close(r));
+
+  let sentPassword = false;
+  const downgrade = tcpServer((s) => {
+    let step = 0;
+    s.on('data', (d) => {
+      step += 1;
+      if (step === 1) s.write(frame('R', Buffer.concat([Buffer.from([0, 0, 0, 10]), Buffer.from('SCRAM-SHA-256\0\0')])));
+      else if (step === 2) s.write(frame('R', Buffer.from([0, 0, 0, 3])));
+      else if (d[0] === 0x70) sentPassword = true;
+    });
+  });
+  await new Promise((r) => downgrade.listen(0, '127.0.0.1', r));
+  let refusal = null;
+  try { await pgConnect(`postgres://u:${'pw'}9@127.0.0.1:${downgrade.address().port}/db`, { timeoutMs: 2000 }); } catch (e) { refusal = e.code; }
+  ok('pgwire: a cleartext request after SCRAM has started is refused, and no password is sent', refusal === 'SCRAM' && !sentPassword, refusal);
+  await new Promise((r) => downgrade.close(r));
 }
 
 rmSync(UNIT, { recursive: true, force: true });
