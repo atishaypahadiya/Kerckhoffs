@@ -2,7 +2,7 @@
 // Runs Kerckhoffs's checks on a directory of the owner's own code and writes
 // one report/1.
 //
-// Usage: node bin/kerckhoffs.js <dir> [--out <file>]
+// Usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] [--live-db]
 //        node bin/kerckhoffs.js --version
 //   The report goes to <file>, or dist/reports/<dir name>/report.json. The
 //   flag may come before or after <dir>. --version prints the version and
@@ -36,7 +36,9 @@ import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { briefFor } from '../lib/brief.js';
+import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
 import { probe as liveProbe } from '../checks/live.js';
+import { probe as liveDbProbe } from '../checks/live-db.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
 import * as rlsDisabled from '../checks/rls-disabled.js';
@@ -97,7 +99,7 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // per file (lib/isolate.js); an error that still escapes a check stops that
 // check only: the report is partial, naming the check, and the others run.
 // `modules` replaces the list of check modules (for the controls).
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, refuse = null } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -133,6 +135,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.live = { target: live.target, requests: live.requests, notes: live.notes };
     incomplete.push(...live.gaps);
   }
+  if (liveDb) {
+    findings.push(...(only ? liveDb.findings.filter((f) => only.includes(f.check)) : liveDb.findings));
+    run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted: liveDb.contradicted, notes: liveDb.notes };
+    incomplete.push(...liveDb.gaps);
+  }
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
   return report({ ...base, findings, run });
@@ -158,23 +165,79 @@ export function mergeLive(findings, live) {
 // Live mode: the probes, then the static scan they merge into. The target is
 // checked before anything is sent: a URL that is not http(s) on loopback is
 // refused (exit 2). parseTarget's usage errors are the CLI's to report (64).
-export async function scanLive(dir, url, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver } = {}) {
-  const t = parseTarget(url);
-  if (t.usage) throw new Error(t.usage);
-  if (t.refuse) return scan(dir, { started, refuse: t.refuse });
-  try { await resolveLoopback(t.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live ${t.target.hostHeader}: ${e.message}; Kerckhoffs sends requests only to the owner's app on this machine, and nothing was sent` }); }
+export async function scanLive(dir, url, opts = {}) {
+  return scanWithLive(dir, { ...opts, liveUrl: url, liveDb: false });
+}
+
+// --live-db: the database at KERCKHOFFS_LIVE_DATABASE_URL, and --live too
+// when liveUrl is given. Both targets are checked before either is sent
+// anything, so a refused one means nothing was sent to the other.
+export const LIVE_DB_VAR = 'KERCKHOFFS_LIVE_DATABASE_URL';
+export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
+  return scanWithLive(dir, { ...opts, liveUrl, liveDb: true });
+}
+
+// Startup settings, so the server bounds every statement on the connection,
+// catalogue reads included, and not only the client's own timeout.
+const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
+
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false } = {}) {
+  let t = null;
+  if (liveUrl !== null) {
+    t = parseTarget(liveUrl);
+    if (t.usage) throw new Error(t.usage);
+    if (t.refuse) return scan(dir, { started, refuse: t.refuse });
+    try { await resolveLoopback(t.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live ${t.target.hostHeader}: ${e.message}; Kerckhoffs sends requests only to the owner's app on this machine, and nothing was sent` }); }
+  }
+  let d = null;
+  const raw = env[LIVE_DB_VAR] ?? '';
+  if (liveDb) {
+    d = parseDatabaseUrl(raw);
+    if (d.usage) throw new Error(`${LIVE_DB_VAR}: ${d.usage}`);
+    if (d.refuse) return scan(dir, { started, refuse: `--live-db: ${d.refuse}` });
+    try { await resolveLoopback(d.target.host, resolver); } catch (e) { return scan(dir, { started, refuse: `--live-db: the database host ${d.target.where} is not loopback (${e.message}); Kerckhoffs reads only the owner's database on this machine, and nothing was sent` }); }
+  }
   let root;
   try { root = realpathSync(resolve(dir)); } catch { return scan(dir, { started }); }
   const scope = readScope(root);
   if (scope.error) return scan(dir, { started });
   const { brief, gaps: briefGaps } = briefFor(root, '.');
   enter(root, scope.exclude);
-  let live;
+  let live = null;
+  let fromDb = null;
   try {
-    const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver });
-    live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
+    if (d) fromDb = await readDatabase(root, raw, d.target, { brief, only, resolver });
+    if (t && !fromDb?.refuse) {
+      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver });
+      live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
+    }
   } finally { leave(); }
-  return scan(dir, { started, only, modules, live });
+  if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
+  return scan(dir, { started, only, modules, live, liveDb: fromDb });
+}
+
+// What checks/live-db.js reads over one connection. A database that can't be
+// reached, signed in to or read is a gap: the static findings stand, and
+// none is marked live. Every message is scrubbed of the password in each
+// form the URL can hold it, on top of lib/pgwire.js's own scrubbing.
+async function readDatabase(root, raw, target, { brief, only, resolver }) {
+  const scrub = (s) => target.secrets.reduce((m, p) => m.split(p).join('***'), String(s));
+  const empty = { target: target.url, findings: [], attempts: [], skipped: [], contradicted: [], notes: [], gaps: [] };
+  let db;
+  try {
+    db = await connect(raw, { resolver, options: LIVE_DB_LIMITS });
+  } catch (e) {
+    if (e.refuse) return { refuse: `--live-db: ${scrub(e.message)}` };
+    return { ...empty, gaps: [`--live-db: nothing in the database at ${target.where} was read, so no finding is marked live (${scrub(e.message)})`] };
+  }
+  try {
+    const r = await liveDbProbe(root, { db, brief, only });
+    return { ...empty, ...r, target: target.url, notes: r.notes.map(scrub), gaps: r.gaps.map(scrub) };
+  } catch (e) {
+    return { ...empty, gaps: [`--live-db: reading the database at ${target.where} stopped (${scrub(describe(e))}), so nothing it would have shown is reported and no finding is marked live`] };
+  } finally {
+    await db.close();
+  }
 }
 
 // Each check gets the root and the scan's start time (rules that compare
@@ -277,14 +340,17 @@ if (process.argv[1] && invoked()) {
   const liveUrl = liveAt >= 0 ? args[liveAt + 1] : null;
   const values = new Set([outAt, liveAt].filter((i) => i >= 0).map((i) => i + 1));
   const dir = args.find((a, i) => !a.startsWith('--') && !values.has(i));
-  const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] | --version'); if (why) console.error(why); process.exit(64); };
-  if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live'].includes(a) && !values.has(i))) usage();
+  const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] [--live-db] | --version'); if (why) console.error(why); process.exit(64); };
+  if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live', '--live-db'].includes(a) && !values.has(i))) usage();
   if (liveAt >= 0 && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const liveDb = args.includes('--live-db');
+  if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
+  if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
   const outProblem = outAt >= 0 && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   for (const f of r.findings) {
     const loc = f.where.locations?.[0];

@@ -14,6 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, readdirSync, chmodSync, cpSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { copyTwin } from './fixture-test.js';
 
@@ -218,6 +219,27 @@ for (const url of ['http://example.com', 'http://10.0.0.1:3000', 'http://127.0.0
   const r = cli(clean, '--live', url, '--out', at);
   const rep = json(at);
   ok(`--live ${url.replace('hunter2', '***')}: refused, exit 2, nothing sent, and no credential in the report`, r.status === 2 && rep?.status === 'refused' && rep.findings.length === 0 && /nothing was sent/.test(rep.reason) && !JSON.stringify(rep).includes('hunter2'), `exit ${r.status}: ${rep?.reason ?? r.stderr}`);
+}
+
+// --live-db: the URL comes from KERCKHOFFS_LIVE_DATABASE_URL. Unset or not
+// postgres is bad usage (64); a host off loopback is refused (2). The
+// password is made at run time, so no connection string with one is in
+// this file for the self-scan to find.
+{
+  const pw = `p@${randomBytes(6).toString('hex')}/`;
+  const enc = encodeURIComponent(pw);
+  const dbCli = (url, ...args) => spawnSync(process.execPath, [BIN, clean, '--live-db', ...args], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, KERCKHOFFS_LIVE_DATABASE_URL: url } });
+  for (const [label, url] of [['unset', ''], ['an http URL', 'http://127.0.0.1:5432/postgres']]) {
+    const r = dbCli(url, '--out', join(OUT, 'x.json'));
+    ok(`--live-db with the variable ${label}: exit 64 naming it, nothing written`, r.status === 64 && /KERCKHOFFS_LIVE_DATABASE_URL/.test(r.stderr) && !existsSync(join(OUT, 'x.json')), `exit ${r.status}`);
+  }
+  for (const host of ['192.0.2.10:5432', 'db.example.com', '127.0.0.1:5432/postgres?host=192.0.2.10']) {
+    const at = join(OUT, 'live-db-refused.json');
+    rmSync(at, { force: true });
+    const r = dbCli(`postgresql://postgres:${enc}@${host}`, '--out', at);
+    const text = existsSync(at) ? readFileSync(at, 'utf8') : '';
+    ok(`--live-db on ${host}: refused, exit 2, nothing sent, no password anywhere`, r.status === 2 && json(at)?.status === 'refused' && /nothing was sent/.test(json(at)?.reason) && ![text, r.stdout, r.stderr].some((t) => t.includes(pw) || t.includes(enc)), `exit ${r.status}: ${json(at)?.reason ?? r.stderr}`);
+  }
 }
 
 // The command run by a path that is not its real one: a symlinked checkout,
