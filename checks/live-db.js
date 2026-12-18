@@ -70,36 +70,62 @@ function projectOf(root, notes) {
   return null;
 }
 
-// { findings, attempts, skipped, contradicted, notes, gaps }: gaps make the
-// report partial, notes do not.
+// { findings, attempts, skipped, read, notes, gaps }: gaps make the report
+// partial, notes do not. read holds, by contradictionKey, what the database
+// answered on each static error or warning it gives no finding of its own:
+// { catalogue, why, unreachable }, where unreachable is case (a) of the
+// contradiction rule (settle) and why says what the catalogue showed.
 export async function probe(root, { db, brief = null, only = null } = {}) {
-  const out = { findings: [], attempts: [], skipped: [], contradicted: [], notes: [], gaps: [] };
+  const out = { findings: [], attempts: [], skipped: [], read: new Map(), notes: [], gaps: [] };
   const p = projectOf(root, out.notes);
   if (!p) return out;
   let cat = null;
   const reach = async () => (cat ??= await readReach(db));
-  if (!only || functions.CHECKS.some((c) => only.includes(c))) await g03(root, p, db, out, only);
+  if (!only || functions.CHECKS.some((c) => only.includes(c))) await g03(root, p, db, out, only, reach);
   if (!only || only.includes(CALL_CHECK)) await calls(p, db, out, reach);
   if (!only || only.includes(columns.CHECK)) await g05(root, p, db, out, reach);
   return out;
 }
 
+export const contradictionKey = (c) => `${c.check}|${c.fingerprint}`;
+
+// A static finding the database gives none of its own. An info finding is
+// never contradicted: it stands, and a note says what the database showed.
+function record(s, entry, out) {
+  if (RANK[s.severity] > RANK.info) out.read.set(contradictionKey(s), entry);
+  else out.notes.push(`the info finding ${s.fingerprint} stands, though ${entry.why}`);
+}
+
+// Every routine of that name the catalogue holds, of any kind or owner, or
+// null when that read timed out. A name the narrower reads miss may still be
+// a routine or relation, which is not "missing".
+async function others(reach, pick) {
+  try { return pick(await reach()); } catch (e) {
+    if (!TIMED_OUT.includes(e.code)) throw e;
+    return null;
+  }
+}
+
 // G03: each function judged by checks/functions.js on the catalogue's values.
 // A finding the migrations also give merges with it in scan(); a static
-// finding on a function read here that the database doesn't bear out is
-// contradicted. One the database could not decide (a body in a language not
-// read, or a function that could not be judged) is not: nothing disproved it.
-async function g03(root, p, db, out, only) {
+// finding the database gives none of is recorded with what it showed, for
+// settle() to decide.
+async function g03(root, p, db, out, only, reach) {
+  const statics = functions.run(root).findings.filter((s) => {
+    const id = s.kerckhoffs.function;
+    return (!only || only.includes(s.check)) && s.kerckhoffs.supabase === (p.dir || '.') && p.exposed.includes(id.slice(0, id.indexOf('.')));
+  });
   let rows;
   try {
     ({ rows } = await db.execute(FUNCTIONS, [textArray(p.exposed)]));
   } catch (e) {
     if (!TIMED_OUT.includes(e.code)) throw e;
     out.notes.push(`the catalogue read of functions timed out (${e.code}), so no function finding is read live`);
+    for (const s of statics) record(s, { catalogue: null, why: `the catalogue read of functions timed out (${e.code})`, unreachable: false }, out);
     return;
   }
   const read = new Map();
-  const undecided = new Set();
+  const undecided = new Map();
   for (const [schema, name, prosecdef, searchPath, language, body, trigger, exA, exU, usA, usU, args] of rows) {
     const id = `${schema}.${name}`;
     const catalogue = { prosecdef: bool(prosecdef), searchPath: bool(searchPath), execute: { anon: bool(exA), authenticated: bool(exU) }, usage: { anon: bool(usA), authenticated: bool(usU) } };
@@ -111,7 +137,7 @@ async function g03(root, p, db, out, only) {
       const r = functions.judge(p, f, roles, { where: { resources: [{ kind: 'function', name: id }] }, detection: ['live'], extra: { liveDb: { catalogue, attempts: [] } } });
       if (r.note) {
         out.notes.push(r.note);
-        undecided.add(`function-definer-exposed|${id}`);
+        undecided.set(`function-definer-exposed|${id}`, `the database's ${id} has a body in ${language ?? 'a form'} that is not read`);
       }
       // Overloads share a name and so a fingerprint: the most severe stands.
       for (const lf of r.findings) {
@@ -121,31 +147,50 @@ async function g03(root, p, db, out, only) {
       }
     } catch (e) {
       out.gaps.push(`--live-db: ${id} in the database could not be judged (${e.message})`);
-      for (const c of functions.CHECKS) undecided.add(`${c}|${id}`);
+      for (const c of functions.CHECKS) undecided.set(`${c}|${id}`, `${id} in the database could not be judged (${e.message})`);
     }
   }
   const live = new Set(out.findings.map((f) => f.fingerprint));
-  for (const s of functions.run(root).findings) {
+  for (const s of statics) {
+    if (live.has(s.fingerprint)) continue;
     const id = s.kerckhoffs.function;
-    if (only && !only.includes(s.check)) continue;
-    if (s.kerckhoffs.supabase !== (p.dir || '.') || live.has(s.fingerprint) || undecided.has(`${s.check}|${id}`) || !p.exposed.includes(id.slice(0, id.indexOf('.')))) continue;
-    out.contradicted.push({ check: s.check, fingerprint: s.fingerprint, why: why(s.check, id, read.get(id)) });
+    const overloads = read.get(id);
+    // Overloads each answer for themselves; the first stands for the name,
+    // and the reason names each.
+    const catalogue = overloads?.[0].catalogue ?? null;
+    const held = undecided.get(`${s.check}|${id}`);
+    if (held) { record(s, { catalogue, why: held, unreachable: false }, out); continue; }
+    if (!overloads) {
+      const kinds = await others(reach, (cat) => cat.fns.filter((x) => x.id === id));
+      if (kinds === null) record(s, { catalogue, why: `the database has no plain function ${id} of the project's, and whether it has another routine of that name couldn't be read (timed out)`, unreachable: false }, out);
+      else if (kinds.length) record(s, { catalogue, why: `the database's ${id} is ${kinds.map((x) => (x.extension ? 'an extension\'s function' : KIND_NAME[x.kind] ? `a ${KIND_NAME[x.kind]}` : 'not a plain function')).join(' and ')}`, unreachable: false }, out);
+      else record(s, { catalogue, why: `the database has no function ${id}`, unreachable: true }, out);
+      continue;
+    }
+    record(s, { catalogue, ...why(s, id, overloads) }, out);
   }
 }
 
-// Why the database bears out no finding of this check on id: what it says
-// of each function of that name, since none of them earned one.
-function why(check, id, read) {
-  if (!read) return `the database has no function ${id}`;
+const KIND_NAME = { p: 'procedure', a: 'aggregate', w: 'window function' };
+
+// What the database says of each function named id, since none of them
+// earned this finding. Case (a): every overload is out of reach of every
+// role the finding names, by execute or by schema usage. A finding that
+// names no role (function-search-path) is never out of reach this way.
+function why(s, id, read) {
+  const roles = s.kerckhoffs.roles ?? [];
+  const shut = (c) => roles.length > 0 && (!roles.some((r) => c.execute[r]) || !roles.some((r) => c.usage[r]));
   const reasons = read.map(({ catalogue: c, trigger }) => {
+    if (shut(c)) return `may not be called by ${roles.join(' or ')} (execute: ${roles.map((r) => `${r} ${c.execute[r]}`).join(', ')}; usage on its schema: ${roles.map((r) => `${r} ${c.usage[r]}`).join(', ')})`;
     if (!c.prosecdef) return 'is security invoker';
-    if (check === 'function-search-path') return 'sets search_path';
+    if (s.check === 'function-search-path') return 'sets search_path';
     if (!functions.ROLES.some((r) => c.execute[r] && c.usage[r])) return `may be called by neither anon nor authenticated (execute: anon ${c.execute.anon}, authenticated ${c.execute.authenticated}; usage on its schema: anon ${c.usage.anon}, authenticated ${c.usage.authenticated})`;
     if (trigger) return 'returns trigger';
     return 'has a body that asks who is calling or touches no table';
   });
-  if (read.length === 1) return `the database says ${id} ${reasons[0]}`;
-  return `the database has ${read.length} functions named ${id}, and none is flagged: ${read.map(({ args }, i) => `${id}(${args}) ${reasons[i]}`).join('; ')}`;
+  const unreachable = read.every(({ catalogue }) => shut(catalogue));
+  if (read.length === 1) return { why: `the database says ${id} ${reasons[0]}`, unreachable };
+  return { why: `the database has ${read.length} functions named ${id}, and none is flagged: ${read.map(({ args }, i) => `${id}(${args}) ${reasons[i]}`).join('; ')}`, unreachable };
 }
 
 // G05's reads. Every table in the exposed schemas, with row-level security on
@@ -196,8 +241,8 @@ order by n.nspname, c.relname, t.tgname`;
 // G05: each table with row-level security on, judged by
 // checks/privilege-columns.js on the catalogue's privileges, its policies'
 // text as Postgres writes it back, and its triggers' bodies. A static finding
-// on a table read here that the database doesn't bear out is contradicted,
-// unless the table could not be judged.
+// the database gives none of is recorded with what it showed, for settle()
+// to decide.
 async function g05(root, p, db, out, reach) {
   const prot = columns.protectedFor(root, p);
   const schemas = [textArray(p.exposed)];
@@ -207,6 +252,10 @@ async function g05(root, p, db, out, reach) {
   } catch (e) {
     if (!TIMED_OUT.includes(e.code)) throw e;
     out.notes.push(`the catalogue read of tables timed out (${e.code}), so no privilege-column finding is read live`);
+    for (const s of columns.run(root).findings) {
+      const id = s.kerckhoffs.table;
+      if (s.kerckhoffs.supabase === (p.dir || '.') && p.exposed.includes(id.slice(0, id.indexOf('.')))) record(s, { catalogue: null, why: `the catalogue read of tables timed out (${e.code})`, unreachable: false }, out);
+    }
     return;
   }
   const tables = new Map();
@@ -223,10 +272,10 @@ async function g05(root, p, db, out, reach) {
     t.columns.add(col);
     t.privileges.set(col, { update: { anon: bool(upA), authenticated: bool(upU) }, insert: { anon: bool(inA), authenticated: bool(inU) } });
   }
-  const undecided = new Set();
+  const undecided = new Map();
   const fail = (id, e) => {
     out.gaps.push(`--live-db: ${id} in the database could not be judged (${e.message})`);
-    undecided.add(id);
+    undecided.set(id, `${id} in the database could not be judged (${e.message})`);
   };
   for (const [schema, name, policy, permissive, roles, cmd, qual, check] of reads.policies) {
     const id = `${schema}.${name}`;
@@ -250,14 +299,7 @@ async function g05(root, p, db, out, reach) {
     if (!t.rls || undecided.has(id)) continue;
     const reach = (role, cmd) => t.usage[role] && t.any[cmd][role];
     const writable = (role, cmd) => new Set([...t.privileges].filter(([, v]) => v[cmd][role]).map(([c]) => c));
-    const catalogue = (cols) => {
-      const any = (cmd, role) => cols.some((c) => t.privileges.get(c)?.[cmd][role] === true);
-      return {
-        update: { anon: any('update', 'anon'), authenticated: any('update', 'authenticated') },
-        insert: { anon: any('insert', 'anon'), authenticated: any('insert', 'authenticated') },
-        policies: t.policies.map((x) => ({ cmd: x.cmd, roles: x.roles, permissive: x.permissive })),
-      };
-    };
+    const catalogue = (cols) => columnCatalogue(t, cols);
     try {
       for (const lf of columns.judge(p, t, {
         protectedCols: prot.cols,
@@ -276,24 +318,60 @@ async function g05(root, p, db, out, reach) {
   await writes(root, p, db, out, [...tables.values()].filter((t) => t.rls), prot.cols, reach);
   for (const s of columns.run(root).findings) {
     const id = s.kerckhoffs.table;
-    if (s.kerckhoffs.supabase !== (p.dir || '.') || live.has(s.fingerprint) || undecided.has(id) || !p.exposed.includes(id.slice(0, id.indexOf('.')))) continue;
-    out.contradicted.push({ check: s.check, fingerprint: s.fingerprint, why: whyColumns(id, s.kerckhoffs.commands[0], s.kerckhoffs.columns, tables.get(id)) });
+    if (s.kerckhoffs.supabase !== (p.dir || '.') || live.has(s.fingerprint) || !p.exposed.includes(id.slice(0, id.indexOf('.')))) continue;
+    const t = tables.get(id);
+    // Column privileges are read only on a table with row-level security
+    // on; with it off, or none of the columns there, nothing was answered.
+    const present = s.kerckhoffs.columns.filter((col) => t?.rls && t.columns.has(col));
+    const catalogue = present.length ? columnCatalogue(t, present) : null;
+    if (undecided.has(id)) { record(s, { catalogue, why: undecided.get(id), unreachable: false }, out); continue; }
+    if (!t) {
+      const rels = await others(reach, (cat) => cat.rels.filter((r) => r.id === id));
+      if (rels === null) record(s, { catalogue, why: `the database has no table ${id}, and whether it has another relation of that name couldn't be read (timed out)`, unreachable: false }, out);
+      else if (rels.length) record(s, { catalogue, why: `the database's ${id} is ${rels.map((r) => REL_NAME[r.kind] ?? 'not a table').join(' and ')}`, unreachable: false }, out);
+      else record(s, { catalogue, why: `the database has no table ${id}`, unreachable: true }, out);
+      continue;
+    }
+    record(s, { catalogue, ...whyColumns(id, s.kerckhoffs, t) }, out);
   }
 }
 
-// Why the database bears out no finding on table id for cmd: the first rule
-// of checks/privilege-columns.js the catalogue fails, for the columns the
-// static finding names.
-function whyColumns(id, cmd, cols, t) {
-  if (!t) return `the database has no table ${id}`;
-  if (!t.rls) return `row-level security is off on ${id} in the database, so it is rls-disabled's to report`;
+const REL_NAME = { v: 'a view', m: 'a materialized view', f: 'a foreign table' };
+
+function columnCatalogue(t, cols) {
+  const any = (cmd, role) => cols.some((c) => t.privileges.get(c)?.[cmd][role] === true);
+  return {
+    update: { anon: any('update', 'anon'), authenticated: any('update', 'authenticated') },
+    insert: { anon: any('insert', 'anon'), authenticated: any('insert', 'authenticated') },
+    policies: t.policies.map((x) => ({ cmd: x.cmd, roles: x.roles, permissive: x.permissive })),
+  };
+}
+
+const ownWrite = (k) => (a) => a.check === columns.CHECK && k.commands.includes(a.kind) && k.columns.some((col) => a.target === `${k.table}.${col}`);
+
+// Why the database bears out no finding on table t for the static finding's
+// command and columns: the first rule of checks/privilege-columns.js the
+// catalogue fails. Case (a): each column is missing, or no role the finding
+// names holds the column privilege for the command. Row-level security off
+// is never case (a): the columns are then readable and writable as granted,
+// and their privileges were not read.
+function whyColumns(id, k, t) {
+  const cmd = k.commands[0];
+  const cols = k.columns;
+  const roles = k.roles ?? [];
+  if (!t.rls) return { why: `row-level security is off on ${id} in the database, so no column of it was judged or tried`, unreachable: false };
+  const absent = cols.filter((c) => !t.columns.has(c));
   const present = cols.filter((c) => t.columns.has(c));
-  if (!present.length) return `the database's ${id} has no column ${cols.join(', ')}`;
+  const shut = present.filter((c) => roles.length > 0 && !roles.some((r) => t.privileges.get(c)[cmd][r]));
+  if (absent.length + shut.length === cols.length) {
+    const parts = [absent.length ? `has no column ${absent.join(', ')}` : '', shut.length ? `gives ${roles.join(' and ')} no ${cmd} privilege on ${shut.join(', ')}` : ''];
+    return { why: `the database's ${id} ${parts.filter(Boolean).join(', and ')}`, unreachable: true };
+  }
   const holders = functions.ROLES.filter((r) => t.usage[r] && present.some((c) => t.privileges.get(c)[cmd][r]));
-  if (!holders.length) return `the database says neither anon nor authenticated may ${cmd} ${present.join(', ')} on ${id}`;
+  if (!holders.length) return { why: `the database says neither anon nor authenticated may ${cmd} ${present.join(', ')} on ${id}`, unreachable: false };
   const admits = t.policies.some((x) => x.permissive && (x.cmd === cmd || x.cmd === 'all') && holders.some((r) => x.roles.includes(r) || x.roles.includes('public')) && (x.check ?? (cmd === 'update' ? x.using : null)));
-  if (!admits) return `the database has no permissive ${cmd} policy on ${id} that admits ${holders.join(' or ')}`;
-  return `the database's ${cmd} policies on ${id} pin ${present.join(', ')}`;
+  if (!admits) return { why: `the database has no permissive ${cmd} policy on ${id} that admits ${holders.join(' or ')}`, unreachable: false };
+  return { why: `the database's ${cmd} policies on ${id} pin ${present.join(', ')}`, unreachable: false };
 }
 
 // G03's attempts: each function in the exposed schemas is called as anon and
@@ -647,10 +725,6 @@ async function calls(p, db, out, reach) {
     out.notes.push(...notes);
   }
   for (const a of out.attempts) for (const lf of out.findings) if (lf.check === a.check && lf.kerckhoffs.function === a.target) lf.kerckhoffs.liveDb.attempts.push(a);
-  for (const lf of out.findings) {
-    const s = liveSaid(lf.kerckhoffs.liveDb);
-    if (s) lf.message = `${lf.message} ${s}`;
-  }
 }
 
 // One call, as `as`, from BEGIN to a ROLLBACK that always runs. Every
@@ -745,9 +819,10 @@ const SORTS = {
 const INTEGERS = ['int2', 'int4', 'int8'];
 // What a column must hold when a row is made, by its base type.
 const TYPED = { text: { param: 'kerckhoffs-probe' }, number: { param: '0' }, boolean: { param: 'false' }, time: { expr: 'pg_catalog.now()' }, json: { param: '{}' } };
-// A write refused by a privilege, a policy, a check constraint or a trigger
-// that raised: the database said no.
-const WRITE_DENIED = ['42501', 'P0001', '23514'];
+// A write refused by a privilege, a policy or a trigger that raised: the
+// database said no. A check constraint (23514) is not here: it refused the
+// probe value, and a value it allows, such as 'admin', may still be written.
+const WRITE_DENIED = ['42501', 'P0001'];
 const rowsOf = (r) => Number(/(\d+)$/.exec(r?.command ?? '')?.[1] ?? 0);
 
 // The owner column: the brief's, or the column a policy compares with
@@ -828,14 +903,18 @@ function planWrite(t, col, { cat, shapes, types, brief, userWhy }) {
   reach.write(rel, 'update', [lower(col)], `the update of ${col} updates ${rel.id}`);
   why.push(...reach.write(rel, 'insert', [...new Set([...given, lower(col)])], `the insert of ${col} inserts into ${rel.id}`).reasons);
   if (why.length) return skip(why.join('; '));
-  const blind = !t.policies.some((x) => x.permissive && ['select', 'all'].includes(x.cmd) && (x.roles.includes('authenticated') || x.roles.includes('public')));
+  const admits = (cmds) => t.policies.some((x) => x.permissive && cmds.includes(x.cmd) && (x.roles.includes('authenticated') || x.roles.includes('public')));
+  const blind = !admits(['select', 'all']);
+  // With a policy that lets authenticated update some rows, an update that
+  // reached no row says only that the row made for it isn't one of them.
+  const updatable = admits(['update', 'all']);
   const probe = (current) => {
     if (sort === 'text') return 'kerckhoffs-probe-admin';
     if (sort === 'number') return current !== null && Number(current) === 1000 ? '1001' : '1000';
     if (sort === 'boolean') return ['t', 'true'].includes(current) ? 'false' : 'true';
     return [...labels].reverse().find((l) => l !== current);
   };
-  return { target, id, rel, col, key, row, identity, blind, probe };
+  return { target, id, rel, col, key, row, identity, blind, updatable, probe };
 }
 
 async function writes(root, p, db, out, tables, protectedCols, reach) {
@@ -860,27 +939,19 @@ async function writes(root, p, db, out, tables, protectedCols, reach) {
   const { brief } = briefFor(root, p.base);
   const { users, userWhy } = testUser(cat);
   const made = [];
-  const resets = new Map();
   for (const { t, col } of todo) {
     const w = planWrite(t, col, { cat, shapes, types, brief, userWhy });
     if (w.why) { out.skipped.push({ target: w.target, why: w.why }); continue; }
     const notes = new Set();
     for (const kind of ['update', 'insert']) {
       const { attempt: a, reset } = await tryWrite(db, w, kind, users, notes);
-      made.push({ table: w.id, a });
-      if (reset) resets.set(`${w.id}|${kind}`, [...(resets.get(`${w.id}|${kind}`) ?? []), col]);
+      made.push(a);
+      if (reset) RESET.add(a);
     }
     out.notes.push(...notes);
   }
-  out.attempts.push(...made.map((m) => m.a));
-  for (const lf of out.findings) {
-    if (lf.check !== columns.CHECK) continue;
-    const { table, commands } = lf.kerckhoffs;
-    lf.kerckhoffs.liveDb.attempts.push(...made.filter((m) => m.table === table && commands.includes(m.a.kind)).map((m) => m.a));
-    for (const cmd of commands) if (resets.has(`${table}|${cmd}`)) RESET.set(lf.kerckhoffs.liveDb, { cmd, cols: resets.get(`${table}|${cmd}`) });
-    const s = liveSaid(lf.kerckhoffs.liveDb);
-    if (s) lf.message = `${lf.message} ${s}`;
-  }
+  out.attempts.push(...made);
+  for (const lf of out.findings) if (lf.check === columns.CHECK) lf.kerckhoffs.liveDb.attempts.push(...made.filter(ownWrite(lf.kerckhoffs)));
 }
 
 // One write of a protected column as the authenticated test user, from
@@ -943,31 +1014,124 @@ async function tryWrite(db, w, kind, users, notes) {
     stage = 'after';
     await run('RESET ROLE');
     if (await holding() > before) return { attempt: { ...a, outcome: 'allowed' } };
+    if (kind === 'update' && !touched && w.updatable) {
+      notes.add(`${w.target}, updated as authenticated: the update reached no row, though a policy lets authenticated update some, so it is undecided`);
+      return { attempt: { ...a, outcome: 'undecided' } };
+    }
     return { attempt: { ...a, outcome: 'denied' }, reset: touched > 0 };
   } catch (e) {
     if (fatal(e)) throw e;
     if (TIMED_OUT.includes(e.code) && stage !== 'after') return { attempt: { ...a, outcome: 'timed-out', sqlstate: e.code } };
     if (stage === 'write' && WRITE_DENIED.includes(e.code)) return { attempt: { ...a, outcome: 'denied', sqlstate: e.code } };
-    notes.add(`${w.target}, ${kind === 'update' ? 'updated' : 'inserted'} as authenticated: ${stage === 'setup' ? 'the transaction or the row to write could not be made' : stage === 'write' ? 'the write failed' : 'reading what the write left failed'} (${e.code}), so it is undecided`);
+    const failed = stage === 'write' && e.code === '23514' ? 'the probe value broke a check constraint, and a value it allows may still be written' : stage === 'write' ? 'the write failed' : 'reading what the write left failed';
+    notes.add(`${w.target}, ${kind === 'update' ? 'updated' : 'inserted'} as authenticated: ${stage === 'setup' ? 'the transaction or the row to write could not be made' : failed} (${e.code}), so it is undecided`);
     return { attempt: { ...a, outcome: 'undecided', sqlstate: e.code } };
   } finally {
     await run('ROLLBACK').catch(() => {});
   }
 }
 
-// The sentences a finding gains from its attempts: a call or a write that
-// timed out leaves the static finding standing, and a write a trigger reset
-// settles the trigger's info finding. RESET is keyed by the finding's liveDb,
-// which carries nothing but the schema's keys.
-const RESET = new WeakMap();
-export function liveSaid(liveDb) {
-  const said = [];
-  const t = (liveDb?.attempts ?? []).filter((a) => a.outcome === 'timed-out');
-  if (t.length) {
-    const codes = [...new Set(t.map((a) => `${a.sqlstate}, ${a.sqlstate === '55P03' ? 'lock timeout' : 'statement timeout'}`))];
-    said.push(`${t.every((a) => a.kind === 'call') ? 'Called' : 'Tried'} live as ${[...new Set(t.map((a) => a.as))].join(' and ')} in transactions that were rolled back, it timed out (${codes.join('; ')}), so the database neither bore this out nor refuted it.`);
+// The write attempts a trigger reset: they went through and the value did not
+// change. A WeakSet, since an attempt carries nothing but the schema's keys.
+const RESET = new WeakSet();
+
+const timedOutSaid = (attempts) => {
+  const t = attempts.filter((a) => a.outcome === 'timed-out');
+  if (!t.length) return '';
+  const codes = [...new Set(t.map((a) => `${a.sqlstate}, ${a.sqlstate === '55P03' ? 'lock timeout' : 'statement timeout'}`))];
+  return `${t.every((a) => a.kind === 'call') ? 'Called' : 'Tried'} live as ${[...new Set(t.map((a) => a.as))].join(' and ')} in transactions that were rolled back, it timed out (${codes.join('; ')}), so the database neither bore this out nor refuted it.`;
+};
+const resetSaid = (attempts, table) => ['update', 'insert'].map((kind) => {
+  const cols = attempts.filter((a) => a.kind === kind && RESET.has(a)).map((a) => a.target.slice(table.length + 1));
+  return cols.length ? `Tried live as authenticated in a transaction that was rolled back, the ${kind} of ${cols.join(', ')} went through and the trigger reset it, so the value did not change.` : '';
+}).filter(Boolean).join(' ');
+
+// The targets a finding names, each with its own check's attempts on it: its
+// function, or each column and command. A function with an overload that was
+// skipped is not fully tried, since its finding may come from that one. A
+// call tests function-definer-exposed only, so a search_path finding is never
+// tried, even on a function that was called.
+function targetsOf(k, cols, skipped, guard) {
+  const own = k.liveDb.attempts;
+  if (k.function) {
+    const skip = skipped.some((s) => s.target === k.function);
+    const untried = skip ? `${k.function} has an overload that was not called` : guard.length ? `a call of ${k.function} doesn't test this finding` : `${k.function} was not called`;
+    return [{ untried, attempts: skip ? [] : own.filter((a) => a.target === k.function) }];
   }
-  const r = liveDb && RESET.get(liveDb);
-  if (r) said.push(`Tried live as authenticated in a transaction that was rolled back, the ${r.cmd} of ${r.cols.join(', ')} went through and the trigger reset it, so the value did not change.`);
-  return said.join(' ');
+  return k.commands.flatMap((cmd) => cols.map((col) => ({ untried: `the ${cmd} of ${col} was not tried`, attempts: own.filter((a) => a.kind === cmd && a.target === `${k.table}.${col}`) })));
+}
+
+// A clean deny: a permission error, which is also how row-level security
+// refuses a new row (42501). A denial with any other SQLSTATE, or with none
+// (a call or write that reached no row, a read that came back empty, which
+// is all row-level security does to a SELECT), settles nothing.
+const clean = (a) => a.outcome === 'denied' && a.sqlstate === '42501';
+
+const subject = (k, a) => (a.kind === 'call' ? `the call as ${a.as}` : `the ${a.kind} of ${a.target.slice(k.table.length + 1)}`);
+function told(k, a) {
+  const s = subject(k, a);
+  if (a.outcome === 'allowed') return `${s} was allowed`;
+  if (a.outcome === 'timed-out') return `${s} timed out (${a.sqlstate}, ${a.sqlstate === '55P03' ? 'lock timeout' : 'statement timeout'})`;
+  if (a.outcome === 'undecided') return `${s} was undecided${a.sqlstate ? ` (${a.sqlstate})` : ''}`;
+  if (a.sqlstate) return a.sqlstate === '42501' ? `${s} was refused with a permission error (42501)` : `${s} was refused with ${a.sqlstate}, not a permission error`;
+  if (RESET.has(a)) return `${s} went through and a trigger reset it`;
+  if (a.kind === 'call') return `${s} raised no error, and no row of a table was changed or returned`;
+  return a.kind === 'update' ? `${s} reached no row` : `${s} raised no error and left no row holding the value`;
+}
+const shown = (k, a) => `${a.kind === 'call' ? 'the call' : `the ${a.kind} of ${a.target.slice(k.table.length + 1)}`} as ${a.as} ${a.outcome}${a.sqlstate ? ` (${a.sqlstate})` : ''}`;
+const standing = (why) => `Read live, ${why}; the local database can differ from the hosted one, so the finding stands.`;
+const undecided = (why) => `Read live, the database couldn't disprove it: ${why}; the finding stands.`;
+
+// What the database made of a finding, by the contradiction rule of
+// spec/phase-1.md (p1-merge), which is a whitelist. A static error or
+// warning is contradicted only on a match of one of two cases, and in both
+// every attempt on its targets must be a clean deny:
+//   (a) entry.unreachable: the catalogue shows its target out of reach;
+//   (b) every target it and its live finding name has an attempt of its own
+//       check, and each is a clean deny.
+// Anything else leaves it standing: confirmed when the database gave the same
+// finding (merged) and, where an attempt was made, one was allowed; otherwise
+// undecided, with a sentence saying why. A contradicted finding keeps its
+// severity (decision 4). merged is the live finding a static one merged
+// with; entry is what probe recorded for a static finding the database gave
+// none of; attempts holds every attempt of the scan, since the database may
+// name more or fewer columns than the migrations. Returns why it is
+// contradicted, or null.
+export function settle(f, { merged = null, entry = null, attempts = null, skipped = [] } = {}) {
+  const k = f.kerckhoffs;
+  const every = attempts ?? k.liveDb.attempts;
+  const cols = [...new Set([...(k.columns ?? []), ...(merged?.kerckhoffs.columns ?? [])])];
+  if (k.table) k.liveDb.attempts = every.filter(ownWrite({ ...k, columns: cols }));
+  else if (entry) k.liveDb.attempts = every.filter((a) => a.check === f.check && a.target === k.function);
+  const own = k.liveDb.attempts;
+  const guard = k.function ? every.filter((a) => a.target === k.function) : own;
+  const targets = targetsOf(k, cols, skipped, guard);
+  const quiet = guard.every(clean);
+  const tried = targets.every((t) => t.attempts.length > 0);
+  const caseA = Boolean(entry?.unreachable) && quiet;
+  const caseB = quiet && tried && own.length > 0 && own.every(clean);
+  const weighty = f.detection.includes('static') && RANK[f.severity] > RANK.info;
+  const reset = resetSaid(own, k.table);
+  if (weighty && (caseA || caseB)) {
+    const why = caseA
+      ? `${entry.why}${guard.length ? `, and every attempt on it was refused with a permission error (42501) in a transaction that was rolled back` : ''}`
+      : `the database refused every attempt with a permission error (42501), in transactions that were rolled back (${own.map((a) => shown(k, a)).join('; ')})`;
+    k.liveDb.contradicts = true;
+    f.message = [f.message, reset, standing(why)].filter(Boolean).join(' ');
+    return why;
+  }
+  const said = [];
+  if (k.unverified && tried && targets.every((t) => t.attempts.every((a) => ['allowed', 'denied'].includes(a.outcome)))) {
+    delete k.unverified;
+    const rest = own.filter((a) => !RESET.has(a));
+    if (rest.length) said.push(`Tried live in transactions that were rolled back, ${rest.map((a) => shown(k, a)).join('; ')}.`);
+  }
+  const confirmed = Boolean(merged) && (own.length === 0 || own.some((a) => a.outcome === 'allowed'));
+  if (weighty && !confirmed) {
+    const reasons = [entry?.why, ...guard.filter((a) => !clean(a)).map((a) => told(k, a)), ...(quiet ? targets.filter((t) => !t.attempts.length).map((t) => t.untried) : [])].filter(Boolean);
+    f.message = [f.message, reset, ...said, undecided(reasons.join('; ') || 'no attempt settled it')].filter(Boolean).join(' ');
+    return null;
+  }
+  f.message = [f.message, timedOutSaid(own), reset, ...said].filter(Boolean).join(' ');
+  return null;
 }

@@ -1843,9 +1843,10 @@ const fileOf = (f) => f.where.locations[0].file;
   await new Promise((r) => downgrade.close(r));
 }
 
-// --live-db G03, on a stand-in for the database: a static finding the
-// database could not decide is not contradicted, the reason names every
-// overload, and --only reaches the contradictions too.
+// --live-db G03, on a stand-in for the database: what probe records of a
+// static finding the database gives none of. Only a function out of reach of
+// every role the finding names, in every overload, or missing, is case (a);
+// a body not read, an invoker function or an overload in reach is not.
 {
   const { probe } = await import('../checks/live-db.js');
   const dir = join(UNIT, 'live-db-g03');
@@ -1857,17 +1858,27 @@ const fileOf = (f) => f.where.locations[0].file;
     "create function public.by_lang() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
     "create function public.two() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
     'create function public.nopath() returns void language plpgsql security definer as $$ begin perform 1; end $$;',
+    "create function public.shut() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    "create function public.unused() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
+    "create function public.gone() returns void language plpgsql security definer set search_path = '' as $$ begin delete from public.t; end $$;",
   ].join('\n'));
-  const row = (name, { definer = 't', path = 't', language = 'plpgsql', ex = 't', args = '' } = {}) => ['public', name, definer, path, language, 'begin delete from public.t; end', 'f', ex, ex, 't', 't', args];
-  const db = { execute: async (sql) => ({ rows: sql.includes('p.prosecdef') ? [row('by_lang', { language: 'plv8' }), row('two', { definer: 'f', args: 'a integer' }), row('two', { ex: 'f', args: 'a text' }), row('nopath', { definer: 'f' })] : [] }) };
+  const row = (name, { definer = 't', path = 't', language = 'plpgsql', ex = 't', us = 't', args = '' } = {}) => ['public', name, definer, path, language, 'begin delete from public.t; end', 'f', ex, ex, us, us, args];
+  const fns = [row('by_lang', { language: 'plv8' }), row('two', { definer: 'f', args: 'a integer' }), row('two', { ex: 'f', args: 'a text' }), row('nopath', { definer: 'f' }), row('shut', { ex: 'f', args: 'a integer' }), row('shut', { ex: 'f', args: 'a text' }), row('unused', { us: 'f' })];
+  const db = { execute: async (sql) => ({ rows: sql.includes('p.prosecdef') ? fns : [] }) };
   const out = await probe(dir, { db });
-  const fnOf = (c) => c.why.match(/public\.\w+/)?.[0];
-  ok('live-db: a body in a language not read is a note, never a contradiction', !out.contradicted.some((c) => fnOf(c) === 'public.by_lang') && out.notes.some((n) => n.startsWith('public.by_lang:')), JSON.stringify(out.contradicted));
-  const two = out.contradicted.find((c) => fnOf(c) === 'public.two');
-  ok('live-db: a contradiction names what the database says of each overload', /2 functions named public\.two/.test(two?.why) && /public\.two\(a integer\) is security invoker/.test(two.why) && /public\.two\(a text\) may be called by neither/.test(two.why), two?.why);
-  ok('live-db: an invoker function in the database contradicts its static search_path finding', out.contradicted.some((c) => c.check === 'function-search-path' && c.why === 'the database says public.nopath is security invoker'));
+  const entry = (check, fn) => [...out.read].find(([k, e]) => k.startsWith(`${check}|`) && new RegExp(`public\\.${fn}\\b`).test(e.why))?.[1];
+  const lang = entry('function-definer-exposed', 'by_lang');
+  ok('live-db: a body in a language not read is recorded, never out of reach', lang && !lang.unreachable && /not read/.test(lang.why) && out.notes.some((n) => n.startsWith('public.by_lang:')), JSON.stringify(lang));
+  const two = entry('function-definer-exposed', 'two');
+  ok('live-db: the reason names what the database says of each overload, and one in reach is not case (a)', /2 functions named public\.two/.test(two?.why) && /public\.two\(a integer\) is security invoker/.test(two.why) && /public\.two\(a text\) may not be called by/.test(two.why) && !two.unreachable, two?.why);
+  const nopath = entry('function-search-path', 'nopath');
+  ok('live-db: an invoker function in the database is recorded against its static search_path finding, not as case (a)', nopath?.why === 'the database says public.nopath is security invoker' && !nopath.unreachable, JSON.stringify(nopath));
+  ok('live-db: every overload executable by no role the finding names is case (a)', entry('function-definer-exposed', 'shut')?.unreachable === true);
+  ok('live-db: a schema none of its roles may use is case (a)', entry('function-definer-exposed', 'unused')?.unreachable === true);
+  const gone = entry('function-definer-exposed', 'gone');
+  ok('live-db: a function the database lacks is case (a)', gone?.why === 'the database has no function public.gone' && gone.unreachable === true, JSON.stringify(gone));
   const only = await probe(dir, { db, only: ['function-search-path'] });
-  ok('live-db: --only leaves other checks out of contradicted', only.contradicted.length === 1 && only.contradicted[0].check === 'function-search-path', JSON.stringify(only.contradicted));
+  ok('live-db: --only leaves other checks out of what is recorded', only.read.size === 1 && [...only.read.keys()][0].startsWith('function-search-path|'), JSON.stringify([...only.read.keys()]));
 }
 
 // What a body names, for the attempts to follow: calls, reads, writes, and an
@@ -1974,7 +1985,7 @@ const fileOf = (f) => f.where.locations[0].file;
 // column as their migration spelling does; a trigger the catalogue shows
 // resetting the column makes the finding info; a table with row-level
 // security off is not judged; a static finding on a table the database
-// lacks is contradicted.
+// lacks is case (a).
 {
   const { probe } = await import('../checks/live-db.js');
   const dir = join(UNIT, 'live-db-g05');
@@ -1984,6 +1995,11 @@ const fileOf = (f) => f.where.locations[0].file;
     'create table public.gone (id uuid primary key, role text);',
     'alter table public.gone enable row level security;',
     'create policy "gone: owner updates" on public.gone for update to authenticated using (auth.uid() = id);',
+    'create table public.kept (id uuid primary key, role text);',
+    'alter table public.kept enable row level security;',
+    'create policy "kept: owner updates" on public.kept for update to authenticated using (auth.uid() = id);',
+    'create function public.keep_role() returns trigger language plpgsql as $$ begin new.role := old.role; return new; end $$;',
+    'create trigger keep_role before update on public.kept for each row execute function public.keep_role();',
   ].join('\n'));
   const owner = '(( SELECT auth.uid() AS uid) = id)';
   const checks = {
@@ -2024,8 +2040,12 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db: an owner-only update policy leaves role open, found live', by['public.open']?.severity === 'error' && JSON.stringify(by['public.open'].detection) === '["live"]' && by['public.open'].kerckhoffs.liveDb.catalogue.update.authenticated === true);
   ok('live-db: a trigger whose body resets the column makes the finding info', by['public.reset']?.severity === 'info');
   ok('live-db: a table with row-level security off is not judged', !by['public.off']);
-  ok('live-db: a static finding on a table the database lacks is contradicted', out.contradicted.length === 1 && out.contradicted[0].why === 'the database has no table public.gone', JSON.stringify(out.contradicted));
+  const goneT = [...out.read.values()];
+  ok('live-db: a static finding on a table the database lacks is case (a)', goneT.length === 1 && goneT[0].why === 'the database has no table public.gone' && goneT[0].unreachable === true, JSON.stringify(goneT));
   ok('live-db: nothing is a gap', out.gaps.length === 0, out.gaps.join('; '));
+  const { run: staticColumns } = await import('../checks/privilege-columns.js');
+  const kept = staticColumns(dir).findings.find((f) => f.kerckhoffs.table === 'public.kept');
+  ok('live-db: a static info finding the database doesn\'t bear out is a note, never recorded for settle', kept?.severity === 'info' && ![...out.read.keys()].some((k) => k.endsWith(kept.fingerprint)) && out.notes.some((n) => n.includes(kept.fingerprint) && n.includes('the database has no table public.kept')), JSON.stringify(out.notes));
 }
 
 // --live-db G05 attempts, on a stand-in for the database: a protected column
@@ -2054,8 +2074,13 @@ const fileOf = (f) => f.where.locations[0].file;
   const types = [['20', 'pg_catalog', 'int8', 'b', '0', '[]'], ['25', 'pg_catalog', 'text', 'b', '0', '[]'], ['2950', 'pg_catalog', 'uuid', 'b', '0', '[]']];
   const sent = [];
   let holding = 0;
+  let refuse = null;
+  let updated = 'UPDATE 1';
   const db = { execute: async (sql, params = []) => {
     sent.push({ sql, params });
+    if (refuse && /^(UPDATE|INSERT) /.test(sql) && sql.includes('"public"."w"') && !sql.includes('RETURNING')) throw Object.assign(new Error('refused'), { code: refuse });
+    if (updated !== 'UPDATE 1' && sql.startsWith('SELECT pg_catalog.count(*)')) return { rows: [['0']] };
+    if (sql.startsWith('UPDATE') && sql.includes('"public"."w"')) return { rows: [], command: updated };
     const key = Object.keys(REACH).find((k) => REACH[k] === sql);
     if (key) return { rows: reach[key] ?? [] };
     if (sql === SHAPES) return { rows: shapes };
@@ -2084,6 +2109,18 @@ const fileOf = (f) => f.where.locations[0].file;
     return [...[...bare.matchAll(/::\s*([\w."]+)/g)].map((m) => m[1]).filter((t) => !t.startsWith('pg_catalog.')), ...[...bare.matchAll(/([\w."]+)\s*\(/g)].map((m) => m[1]).filter((f) => !f.startsWith('pg_catalog.') && !['exists', 'coalesce', 'any'].includes(f)), ...[...bare.replace(/::/g, ' ').replace(/\$\d+/g, ' ').matchAll(/[=<>!~&|+\-*/%^#@]+/g)].map((m) => m[0])];
   });
   ok('live-db writes: the column and type reads name only pg_catalog\'s operators, functions and types', !loose.length, loose.join(' '));
+  const outcomes = (o) => o.attempts.filter((a) => a.target === 'public.w.role').map((a) => `${a.kind}:${a.outcome}${a.sqlstate ? `:${a.sqlstate}` : ''}`).join();
+  refuse = '23514';
+  const checked = await probe(dir, { db, only: ['privilege-column-writable'] });
+  ok('live-db writes: a check constraint that refuses the probe value leaves both writes undecided, with a note', outcomes(checked) === 'update:undecided:23514,insert:undecided:23514' && checked.notes.some((n) => n.includes('public.w.role') && n.includes('check constraint')), `${outcomes(checked)} ${JSON.stringify(checked.notes)}`);
+  refuse = '42501';
+  ok('live-db writes: a privilege or policy that refuses the write is a denial', outcomes(await probe(dir, { db, only: ['privilege-column-writable'] })) === 'update:denied:42501,insert:denied:42501');
+  refuse = null;
+  updated = 'UPDATE 0';
+  const missed = await probe(dir, { db, only: ['privilege-column-writable'] });
+  ok('live-db writes: an update that reached no row, under a policy that lets authenticated update some, is undecided', outcomes(missed).startsWith('update:undecided,') && missed.notes.some((n) => n.includes('public.w.role') && n.includes('reached no row')), `${outcomes(missed)} ${JSON.stringify(missed.notes)}`);
+  g05.policies = g05.policies.filter((x) => x[5] !== 'UPDATE');
+  ok('live-db writes: an update that reached no row, with no policy that lets authenticated update any, is denied', outcomes(await probe(dir, { db, only: ['privilege-column-writable'] })).startsWith('update:denied,'));
 }
 
 // --live-db's catalogue reads run outside a transaction, so none may resolve
@@ -2102,6 +2139,119 @@ const fileOf = (f) => f.where.locations[0].file;
     return [...casts.map((c) => `::${c}`), ...calls.map((c) => `${c}(`), ...ops];
   });
   ok('live-db: catalogue reads name only pg_catalog\'s operators, functions and types', sent.length >= 5 && !loose.length, loose.join(' '));
+}
+
+// --live-db's merge, by the contradiction rule's whitelist: case (a), the
+// catalogue showing the target out of reach, and case (b), every target
+// tried and every attempt a clean deny (42501), each only while no attempt
+// on the targets is anything but a clean deny. Everything else is undecided,
+// and an undecided static error or warning says why and stands.
+{
+  const { mergeLiveDb } = await import('../bin/kerckhoffs.js');
+  const ext = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const fnCat = { prosecdef: true, searchPath: true, execute: { anon: true, authenticated: true }, usage: { anon: true, authenticated: true } };
+  const colCat = { update: { anon: false, authenticated: true }, insert: { anon: false, authenticated: false }, policies: [] };
+  const call = (target, as, outcome, sqlstate) => ({ check: 'function-definer-exposed', target, as, kind: 'call', outcome, ...(sqlstate ? { sqlstate } : {}) });
+  const write = (target, outcome, sqlstate, kind = 'update') => ({ check: 'privilege-column-writable', target, as: 'authenticated', kind, outcome, ...(sqlstate ? { sqlstate } : {}) });
+  const fnF = (name, severity, detection, liveDb, check = 'function-definer-exposed') => ({ check, severity, fingerprint: `fp-${name}`, message: `${name} is exposed.`, detection, where: {}, kerckhoffs: { supabase: 'supabase', function: `public.${name}`, roles: ['anon', 'authenticated'], ...(liveDb ? { liveDb } : {}) } });
+  const colF = (table, severity, detection, liveDb, unverified, cols = ['plan']) => ({ check: 'privilege-column-writable', severity, fingerprint: `fp-${table}`, message: `${table} is writable.`, detection, where: {}, kerckhoffs: { supabase: 'supabase', table: `public.${table}`, roles: ['authenticated'], commands: ['update'], columns: cols, ...(unverified ? { unverified } : {}), ...(liveDb ? { liveDb } : {}) } });
+  const key = (f) => `${f.check}|${f.fingerprint}`;
+  const STANDS = /Read live, the database couldn't disprove it: .+; the finding stands\.$/;
+  const undecided = (f, all) => !f.kerckhoffs.liveDb.contradicts && !all.some((x) => x.fingerprint === f.fingerprint) && STANDS.test(f.message) && !/not reproduced|wasn't reproduced|was not reproduced/i.test(f.message);
+
+  // Case (b) and what blocks it, on findings the database also gives.
+  const merged = (name, attempts) => [fnF(name, 'error', ['static']), fnF(name, 'error', ['live'], { catalogue: fnCat, attempts })];
+  const pairs = {
+    denied: merged('denied', [call('public.denied', 'anon', 'denied', '42501'), call('public.denied', 'authenticated', 'denied', '42501')]),
+    raise: merged('raise', [call('public.raise', 'anon', 'denied', '42501'), call('public.raise', 'authenticated', 'denied', 'P0001')]),
+    empty: merged('empty', [call('public.empty', 'anon', 'denied'), call('public.empty', 'authenticated', 'denied')]),
+    open: merged('open', [call('public.open', 'anon', 'denied', '42501'), call('public.open', 'authenticated', 'allowed')]),
+    slow: merged('slow', [call('public.slow', 'anon', 'timed-out', '57014'), call('public.slow', 'authenticated', 'denied', '42501')]),
+    over: merged('over', [call('public.over', 'anon', 'denied', '42501'), call('public.over', 'authenticated', 'denied', '42501')]),
+  };
+  const findings = Object.values(pairs).map(([st]) => st);
+  const all = mergeLiveDb(findings, Object.values(pairs).map(([, lf]) => lf), { skipped: [{ target: 'public.over', why: 'it takes arguments (a integer), and only a function callable without any is called' }] });
+  const [denied, raise, empty, open, slow, over] = findings;
+  ok('live-db merge: case (b), a static error whose every call was refused with 42501, keeps fingerprint and severity, is flagged and listed', denied.severity === 'error' && denied.detection.includes('live') && denied.kerckhoffs.liveDb.contradicts === true && denied.message.startsWith('denied is exposed. ') && /42501/.test(denied.message) && all.some((x) => x.fingerprint === 'fp-denied' && /42501/.test(x.why)), denied.message);
+  ok('live-db merge: a refusal with P0001 is no clean deny, so the finding is undecided and names it', undecided(raise, all) && /P0001, not a permission error/.test(raise.message), raise.message);
+  ok('live-db merge: calls that raised no error and showed no row are undecided, never case (b)', undecided(empty, all) && /no row of a table was changed or returned/.test(empty.message), empty.message);
+  ok('live-db merge: one allowed call confirms, and the message is unchanged', !open.kerckhoffs.liveDb.contradicts && open.message === 'open is exposed.' && !all.some((x) => x.fingerprint === 'fp-open'));
+  ok('live-db merge: a timed-out call is undecided and says it timed out', undecided(slow, all) && /timed out \(57014/.test(slow.message), slow.message);
+  ok('live-db merge: a function with an overload that was never called is undecided, though the call made was refused', undecided(over, all) && /overload that was not called/.test(over.message), over.message);
+  ok('live-db merge: only case (b) was listed', all.length === 1, JSON.stringify(all));
+
+  // Case (a) and what blocks it, on static findings the database gives none of.
+  const statics = {
+    revoked: fnF('revoked', 'error', ['static']),
+    leaky: fnF('leaky', 'error', ['static']),
+    hollow: fnF('hollow', 'error', ['static']),
+    invoker: fnF('invoker', 'warning', ['static'], null, 'function-search-path'),
+    asks: fnF('asks', 'error', ['static']),
+    off: colF('off', 'error', ['static']),
+  };
+  const read = new Map([
+    [key(statics.revoked), { catalogue: { ...fnCat, execute: { anon: false, authenticated: false } }, why: 'the database says public.revoked may not be called by anon or authenticated', unreachable: true }],
+    [key(statics.leaky), { catalogue: { ...fnCat, execute: { anon: false, authenticated: false } }, why: 'the database says public.leaky may not be called by anon or authenticated', unreachable: true }],
+    [key(statics.hollow), { catalogue: { ...fnCat, execute: { anon: false, authenticated: false } }, why: 'the database says public.hollow may not be called by anon or authenticated', unreachable: true }],
+    [key(statics.invoker), { catalogue: { ...fnCat, prosecdef: false }, why: 'the database says public.invoker is security invoker', unreachable: false }],
+    [key(statics.asks), { catalogue: fnCat, why: 'the database says public.asks has a body that asks who is calling or touches no table', unreachable: false }],
+    [key(statics.off), { catalogue: null, why: 'row-level security is off on public.off in the database, so no column of it was judged or tried', unreachable: false }],
+  ]);
+  const attempts = [
+    call('public.revoked', 'anon', 'denied', '42501'), call('public.revoked', 'authenticated', 'denied', '42501'),
+    call('public.leaky', 'anon', 'denied', '42501'), call('public.leaky', 'authenticated', 'allowed'),
+    call('public.hollow', 'anon', 'denied'), call('public.hollow', 'authenticated', 'undecided'),
+    call('public.invoker', 'anon', 'denied', '42501'), call('public.invoker', 'authenticated', 'denied', '42501'),
+    call('public.asks', 'anon', 'denied', '42501'), call('public.asks', 'authenticated', 'allowed'),
+  ];
+  const list = Object.values(statics);
+  const all2 = mergeLiveDb(list, [], { read, attempts });
+  const { revoked, leaky, hollow, invoker, asks, off } = statics;
+  ok('live-db merge: case (a), out of reach with every call refused with 42501, is contradicted, not live, and carries what the database answered', revoked.severity === 'error' && JSON.stringify(revoked.detection) === '["static"]' && revoked.kerckhoffs.liveDb.contradicts === true && revoked.kerckhoffs.liveDb.catalogue.execute.anon === false && revoked.kerckhoffs.liveDb.attempts.length === 2 && revoked.message.includes('may not be called') && all2.some((x) => x.fingerprint === 'fp-revoked'), revoked.message);
+  ok('live-db merge: a catalogue out of reach with an allowed call is undecided', undecided(leaky, all2) && /the call as authenticated was allowed/.test(leaky.message), leaky.message);
+  ok('live-db merge: a catalogue out of reach with an empty or undecided call is undecided, never case (a)', undecided(hollow, all2) && /was undecided/.test(hollow.message), hollow.message);
+  ok('live-db merge: a search_path finding on an invoker function is undecided, whatever the calls of another check did', undecided(invoker, all2) && invoker.message.includes('is security invoker') && invoker.kerckhoffs.liveDb.attempts.length === 0, invoker.message);
+  ok('live-db merge: a body the database reads as asking who calls, with a call allowed, is undecided', undecided(asks, all2) && /asks who is calling.*the call as authenticated was allowed/.test(asks.message), asks.message);
+  ok('live-db merge: row-level security off is undecided, never case (a)', undecided(off, all2) && /row-level security is off/.test(off.message), off.message);
+  ok('live-db merge: only case (a) was listed', all2.length === 1 && all2[0].fingerprint === 'fp-revoked', JSON.stringify(all2));
+
+  // Columns: the union of the static and live columns, and refusals that
+  // settle nothing.
+  const w = (table, col, outcome, sqlstate, kind) => write(`public.${table}.${col}`, outcome, sqlstate, kind);
+  const scan = [w('more', 'role', 'denied', '42501'), w('more', 'credits', 'allowed'), w('fewer', 'role', 'denied', '42501'), w('fewer', 'plan', 'denied', '42501'), w('fewer2', 'role', 'denied', '42501'), w('fewer2', 'plan', 'allowed'), w('missed', 'role', 'denied'), w('chk', 'role', 'undecided', '23514'), w('chk', 'role', 'undecided', '23514', 'insert'), w('untried', 'role', 'denied', '42501')];
+  const more = colF('more', 'error', ['static'], null, null, ['role']);
+  const fewer = colF('fewer', 'error', ['static'], null, null, ['role', 'plan']);
+  const fewer2 = colF('fewer2', 'error', ['static'], null, null, ['role', 'plan']);
+  const missed = colF('missed', 'error', ['static'], null, null, ['role']);
+  const chk = colF('chk', 'error', ['static'], null, null, ['role']);
+  const untried = colF('untried', 'error', ['static'], null, null, ['role', 'plan']);
+  const cols = [more, fewer, fewer2, missed, chk, untried];
+  const lcol = (table, c) => colF(table, 'error', ['live'], { catalogue: colCat, attempts: [] }, null, c);
+  const all3 = mergeLiveDb(cols, [lcol('more', ['role', 'credits']), lcol('fewer', ['role']), lcol('fewer2', ['role']), lcol('missed', ['role']), lcol('chk', ['role']), lcol('untried', ['role'])], { attempts: scan });
+  ok('live-db merge: a column the database adds that was allowed confirms, and its attempt is the finding\'s', !more.kerckhoffs.liveDb.contradicts && more.kerckhoffs.liveDb.attempts.some((a) => a.target === 'public.more.credits' && a.outcome === 'allowed') && more.message === 'more is writable.', more.message);
+  ok('live-db merge: a static column the database no longer flags still counts, so every write refused with 42501 is case (b)', fewer.kerckhoffs.liveDb.contradicts === true && fewer.kerckhoffs.liveDb.attempts.length === 2 && /update of plan as authenticated denied \(42501\)/.test(fewer.message) && all3.some((x) => x.fingerprint === 'fp-fewer'), fewer.message);
+  ok('live-db merge: an allowed write on a static column the database no longer flags confirms', !fewer2.kerckhoffs.liveDb.contradicts && !all3.some((x) => x.fingerprint === 'fp-fewer2'));
+  ok('live-db merge: an update that reached no row is undecided, never case (b)', undecided(missed, all3) && /the update of role reached no row/.test(missed.message), missed.message);
+  ok('live-db merge: a write a check constraint refused (23514) is undecided', undecided(chk, all3) && /23514/.test(chk.message) && chk.severity === 'error', chk.message);
+  ok('live-db merge: a column never tried is undecided, though the one tried was refused', undecided(untried, all3) && /the update of plan was not tried/.test(untried.message), untried.message);
+  ok('live-db merge: only fewer was listed', all3.length === 1, JSON.stringify(all3));
+
+  // Info findings: settled by attempts, never contradicted or undecided.
+  const teams = colF('teams', 'info', ['static'], null, 'a trigger may reset it');
+  const half = colF('half', 'info', ['static'], null, 'a trigger may reset it');
+  const quiet = colF('quiet', 'info', ['static'], null, 'a trigger may reset it');
+  const infos = [teams, half, quiet];
+  const all4 = mergeLiveDb(infos, [
+    colF('teams', 'info', ['live'], { catalogue: colCat, attempts: [write('public.teams.plan', 'allowed'), write('public.teams.other', 'denied')] }),
+    colF('half', 'info', ['live'], { catalogue: colCat, attempts: [write('public.half.plan', 'undecided')] }),
+    colF('quiet', 'info', ['live'], { catalogue: colCat, attempts: [write('public.quiet.plan', 'denied', '42501')] }),
+  ]);
+  ok('live-db merge: an unverified info finding settled by the attempt on its own column loses unverified and says so', teams.severity === 'info' && !('unverified' in teams.kerckhoffs) && /update of plan as authenticated allowed/.test(teams.message) && !teams.message.includes('other') && !teams.kerckhoffs.liveDb.contradicts, teams.message);
+  ok('live-db merge: an undecided attempt settles nothing', half.kerckhoffs.unverified === 'a trigger may reset it' && half.message === 'half is writable.');
+  ok('live-db merge: an info finding is never contradicted', !quiet.kerckhoffs.liveDb.contradicts && !all4.length && !STANDS.test(quiet.message), quiet.message);
+
+  const bad = [denied, revoked, off, teams].flatMap((f) => validate(ext.properties.liveDb, f.kerckhoffs.liveDb, ext, 'liveDb'));
+  ok('live-db merge: liveDb fits the schema, a null catalogue included', !bad.length, bad.join('; '));
 }
 
 rmSync(UNIT, { recursive: true, force: true });

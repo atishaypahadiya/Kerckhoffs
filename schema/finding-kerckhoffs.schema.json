@@ -119,8 +119,9 @@
       "description": "For a finding read in the owner's local database (--live-db): what its catalogue answered and what was attempted, in transactions always rolled back. Privileges, SQLSTATEs and outcomes, never row values.",
       "properties": {
         "catalogue": {
-          "description": "What the catalogue answered: for a function, prosecdef, whether search_path is set, and execute and schema usage per API role; for a column, update and insert per API role and the table's policies.",
+          "description": "What the catalogue answered: for a function, prosecdef, whether search_path is set, and execute and schema usage per API role; for a column, update and insert per API role and the table's policies. Null on a contradicted finding whose function, table or columns the database lacks, or whose table has row-level security off.",
           "oneOf": [
+            { "type": "null" },
             {
               "type": "object",
               "required": ["prosecdef", "searchPath", "execute", "usage"],
