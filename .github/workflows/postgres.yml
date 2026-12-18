@@ -9,7 +9,7 @@ name: postgres
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'build-*']
     # Every change but prose runs this: no check or probe reads a .md file.
     # A release tag runs every time: path filters do not apply to tag pushes.
     tags: ['v*']
