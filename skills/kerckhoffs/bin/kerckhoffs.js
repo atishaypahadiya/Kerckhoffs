@@ -38,7 +38,7 @@ import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
 import { probe as liveProbe } from '../checks/live.js';
-import { probe as liveDbProbe } from '../checks/live-db.js';
+import { probe as liveDbProbe, liveSaid } from '../checks/live-db.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
 import * as rlsDisabled from '../checks/rls-disabled.js';
@@ -165,8 +165,9 @@ export function mergeLive(findings, live) {
 // A finding the database shows on the same check and resource as a static
 // one is that finding, read live: it keeps everything the static scan gave
 // it, fingerprint, severity, location and message, and gains "live" and what
-// the database answered. A finding only the database shows is added. The
-// resource is a function, or a table and command.
+// the database answered, with a sentence when a call timed out. A finding
+// only the database shows is added. The resource is a function, or a table
+// and command.
 const resourceOf = (f) => JSON.stringify([f.check, f.kerckhoffs?.supabase, f.kerckhoffs?.function ?? null, f.kerckhoffs?.table ?? null, f.kerckhoffs?.commands ?? null]);
 export function mergeLiveDb(findings, live) {
   for (const lf of live) {
@@ -174,6 +175,8 @@ export function mergeLiveDb(findings, live) {
     if (!f) { findings.push(lf); continue; }
     f.detection = [...new Set([...f.detection, 'live'])];
     f.kerckhoffs = { ...f.kerckhoffs, liveDb: lf.kerckhoffs.liveDb };
+    const said = liveSaid(lf.kerckhoffs.liveDb);
+    if (said) f.message = `${f.message} ${said}`;
   }
 }
 

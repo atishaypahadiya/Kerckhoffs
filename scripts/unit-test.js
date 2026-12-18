@@ -1870,6 +1870,105 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db: --only leaves other checks out of contradicted', only.contradicted.length === 1 && only.contradicted[0].check === 'function-search-path', JSON.stringify(only.contradicted));
 }
 
+// What a body names, for the attempts to follow: calls, reads, writes, and an
+// insert's column list (none for default values, unknown for a bare values).
+{
+  const { touches } = await import('../lib/rollback.js');
+  const t = touches("insert into public.visits (id, at) values (1, now()); insert into public.log default values; insert into t values (1); update only public.a set x = 1 from public.b; select * from public.f() join c on true; perform auth.uid(); execute 'delete from public.d'");
+  ok('touches: an insert\'s column list, default values and a bare values', JSON.stringify(t.writes.filter((w) => w.kind === 'insert').map((w) => w.columns)) === '[["id","at"],[],null]', JSON.stringify(t.writes));
+  ok('touches: update and an executed literal\'s delete are writes', t.writes.some((w) => w.kind === 'update' && w.table === 'a') && t.writes.some((w) => w.kind === 'delete' && w.table === 'd'));
+  ok('touches: from and join read tables, never a function in from', ['b', 'c'].every((x) => t.reads.some((r) => r.table === x)) && !t.reads.some((r) => r.table === 'f'), JSON.stringify(t.reads));
+  ok('touches: calls are named with their schema, an insert target is no call', t.calls.some((c) => c.schema === 'public' && c.name === 'f') && t.calls.some((c) => c.schema === 'auth' && c.name === 'uid') && !t.calls.some((c) => c.name === 'visits'), JSON.stringify(t.calls));
+  ok('touches: a body in another language names nothing', JSON.stringify(touches('delete from t', 'plv8')) === '{"calls":[],"reads":[],"writes":[],"ops":[],"names":[]}');
+  const tables = (body) => touches(body).reads.map((r) => r.table).sort().join();
+  ok('touches: every item of a comma list is read', tables('select 1 from public.a, public.b x, only c where true') === 'a,b,c', tables('select 1 from public.a, public.b x, only c where true'));
+  ok('touches: a delete\'s and a merge\'s using list is read', tables('delete from public.a using public.b, c where a.id = b.id') === 'a,b,c' && tables('merge into t using s on t.id = s.id when matched then delete') === 's', tables('delete from public.a using public.b, c where a.id = b.id'));
+  ok('touches: a parenthesised join and a subquery in from are read', tables('select 1 from (public.a join public.c on true) left join (select * from d) q on true, e') === 'a,c,d,e', tables('select 1 from (public.a join public.c on true) left join (select * from d) q on true, e'));
+  ok('touches: a join\'s using columns, extract\'s from and a column alias list are no relations', tables('select extract(year from created) from a join b using (id), f(x) as g(h, i)') === 'a,b', tables('select extract(year from created) from a join b using (id), f(x) as g(h, i)'));
+  ok('touches: a from list ends at where, and a subquery in where is read', tables('select 1 from a where x in (select y from b) and c = 1') === 'a,b');
+}
+
+// --live-db G03 attempts, on a stand-in for the database: a function is
+// skipped when anything it reaches can't be rolled back: an identity column
+// it doesn't give, a trigger or its WHEN condition, a check constraint, an
+// index expression or a domain on a table it writes, a domain it casts to,
+// or the policy of any table in a from list. Any other is called as anon and
+// as authenticated, each from BEGIN and both SET LOCAL timeouts to ROLLBACK.
+{
+  const { probe, REACH } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-attempts');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  const fn = (oid, name, body, { args = '', trigger = 'f', language = 'sql', kind = 'f', argCalls = '[]', composite = 'f', types = '' } = {}) => [oid, 'public', name, kind, language, body, 'f', args ? 't' : 'f', 'f', trigger, 'f', args, argCalls, '[]', composite, types];
+  const rel = (oid, name, kind = 'r') => [oid, 'public', name, kind, 'f', '[]', '[]'];
+  const NEXTVAL = '[["pg_catalog","nextval","1574"]]';
+  const rows = {
+    routines: [
+      fn('1', 'visit', 'insert into public.visits default values'),
+      fn('2', 'give', 'insert into public.visits (id) values (1)'),
+      fn('3', 'touch', 'update public.t set n = 1'),
+      fn('4', 'hook', 'begin perform net.http_post(\'https://example.test\'); return new; end', { trigger: 't', language: 'plpgsql' }),
+      fn('5', 'with_args', 'select 1', { args: 'a integer' }),
+      fn('6', 'drawn', 'select n', { argCalls: NEXTVAL }),
+      fn('7', 'upsert', 'insert into public.t (n) values (1) on conflict (n) do update set n = 2'),
+      fn('8', 'op', 'select 1 where 2 <#> 3'),
+      fn('9', 'seq', "select nextval('public.s')"),
+      fn('20', 'parent', 'delete from public.parent'),
+      fn('21', 'temp', 'insert into scratch values (1)'),
+      fn('22', 'locks', 'select 1 from public.visits for update'),
+      fn('30', 'checked', 'insert into public.ledger (id) values (1)'),
+      fn('31', 'guarded', 'update public.t2 set n = 1'),
+      fn('32', 'indexed', 'insert into public.ix (id) values (1)'),
+      fn('33', 'safe_trg', 'begin return new; end', { trigger: 't', language: 'plpgsql' }),
+      fn('34', 'domained', 'insert into public.dom_t (id) values (1)'),
+      fn('35', 'casts', 'select 1::posint'),
+      fn('36', 'listed', 'select 1 from public.a, public.b'),
+      fn('37', 'joined', 'select 1 from (public.a join public.b on true)'),
+      fn('38', 'proc', 'insert into public.a values (1)', { kind: 'p' }),
+      fn('39', 'row', 'select * from public.a', { composite: 't' }),
+      fn('41', 'returns_domain', 'select 1', { types: '40' }),
+    ],
+    relations: [rel('10', 'visits'), rel('11', 't'), rel('12', 'parent', 'p'), rel('13', 'parent_1'), rel('14', 'ledger'), rel('15', 'a'), rel('16', 'b'), rel('17', 'dom_t'), rel('18', 't2'), rel('19', 'ix')],
+    defaults: [['10', 'id', 't', 'f', '[]', '[]']],
+    triggers: [['11', 'notify', '4', 'public', 'hook', 'f', 'f', 't', 'f', '[]', '[]'], ['13', 'gone', '9001', 'public', 'dblink_exec', 'f', 't', 'f', 'f', '[]', '[]'], ['18', 'when', '33', 'public', 'safe_trg', 'f', 'f', 't', 'f', NEXTVAL, '[]']],
+    children: [['12', '13']],
+    operators: [['<#>', '9']],
+    policies: [['16', 'remote', '[["public","dblink_exec","9002"]]', '[]']],
+    constraints: [['14', '0', 'positive', NEXTVAL, '[]']],
+    indexes: [['19', 'ix_expr', '[["public","seq","9"]]', '[]']],
+    types: [['40', 'public', 'posint', '23', '0', '0', NEXTVAL, '[]']],
+    columnTypes: [['17', '40']],
+  };
+  const sent = [];
+  const db = { execute: async (sql) => {
+    sent.push(sql);
+    const key = Object.keys(REACH).find((k) => REACH[k] === sql);
+    return { rows: key ? rows[key] ?? [] : [] };
+  } };
+  const out = await probe(dir, { db, only: ['function-definer-exposed'] });
+  const why = (name) => out.skipped.find((s) => s.target === `public.${name}`)?.why ?? '';
+  ok('live-db attempts: an insert that leaves an identity column to its default is skipped for the sequence', /draws a sequence/.test(why('visit')), why('visit'));
+  ok('live-db attempts: a trigger on a table the function writes is followed', /whose trigger "notify" runs public\.hook, where net\.http_post sends HTTP/.test(why('touch')), why('touch'));
+  ok('live-db attempts: a trigger function and a function with arguments are skipped', /returns trigger/.test(why('hook')) && /takes arguments \(a integer\)/.test(why('with_args')));
+  ok('live-db attempts: an upsert\'s do update is an update, and its table\'s update trigger is followed', /updates public\.t, whose trigger "notify" runs public\.hook/.test(why('upsert')), why('upsert'));
+  ok('live-db attempts: an operator the project defines is followed to its function', /uses the operator <#>, which runs public\.seq, where nextval moves a sequence/.test(why('op')), why('op'));
+  ok('live-db attempts: a write reaches the partitions under a table, and a trigger function outside the catalogue read is judged by name', /reaches public\.parent_1 under it, whose trigger "gone" runs public\.dblink_exec, where dblink_exec works over a dblink connection/.test(why('parent')), why('parent'));
+  ok('live-db attempts: a write to a table the catalogue doesn\'t show is skipped, a row lock is no write', /inserts into scratch, where the catalogue shows no such table/.test(why('temp')) && !why('locks'), `${why('temp')} | ${why('locks')}`);
+  ok('live-db attempts: an argument default a bare call would run is followed', /^its argument defaults, where nextval moves a sequence$/.test(why('drawn')), why('drawn'));
+  ok('live-db attempts: a check constraint on a table the function writes is followed', /inserts into public\.ledger, whose constraint "positive", where nextval moves a sequence/.test(why('checked')), why('checked'));
+  ok('live-db attempts: a trigger\'s WHEN condition is followed, though its function is safe', /updates public\.t2, under the WHEN condition of its trigger "when", where nextval moves a sequence/.test(why('guarded')), why('guarded'));
+  ok('live-db attempts: an index expression is followed', /inserts into public\.ix, whose index "ix_expr", which calls public\.seq, where nextval/.test(why('indexed')), why('indexed'));
+  ok('live-db attempts: a domain\'s check is followed from a column, a cast and a result type', /inserts into public\.dom_t, whose column type public\.posint, whose check or default, where nextval/.test(why('domained')) && /^names the type public\.posint, whose check or default, where nextval/.test(why('casts')) && /^its argument or result type public\.posint/.test(why('returns_domain')), `${why('domained')} | ${why('casts')} | ${why('returns_domain')}`);
+  ok('live-db attempts: the policy of a table later in a from list, or inside a parenthesised join, is followed', /reads public\.b, under its policy "remote", where dblink_exec/.test(why('listed')) && /reads public\.b, under its policy "remote"/.test(why('joined')), `${why('listed')} | ${why('joined')}`);
+  ok('live-db attempts: a procedure is listed as skipped, never called', /procedure/.test(why('proc')) && !out.attempts.some((a) => a.target === 'public.proc'), why('proc'));
+  const calls = out.attempts.filter((a) => a.target === 'public.give');
+  ok('live-db attempts: an insert that gives the identity column is called, as anon and as authenticated', calls.map((a) => a.as).join() === 'anon,authenticated' && out.attempts.every((a) => ['public.give', 'public.locks', 'public.row'].includes(a.target)), JSON.stringify(out.attempts));
+  const callOf = (name) => sent.find((s) => s.includes(`"public"."${name}"()`)) ?? '';
+  ok('live-db attempts: a row result carries something only when one of its columns does', /json_each_text\(pg_catalog\.row_to_json\(kerckhoffs_result\)\)/.test(callOf('row')) && !/row_to_json/.test(callOf('give')), callOf('row'));
+  const tx = sent.slice(sent.indexOf('BEGIN'));
+  ok('live-db attempts: each call opens with both SET LOCAL timeouts and ends with ROLLBACK', tx[1] === "SET LOCAL statement_timeout = '5s'" && tx[2] === "SET LOCAL lock_timeout = '2s'" && tx.filter((s) => s === 'BEGIN').length === out.attempts.length && tx.filter((s) => s === 'ROLLBACK').length === out.attempts.length && tx.at(-1) === 'ROLLBACK' && tx.some((s) => s.includes('"public"."give"()')), tx.join(' | '));
+}
+
 // --live-db G05, on a stand-in for the database: policies as Postgres writes
 // them back (= any of an array, a cast column, a multi-word cast) pin the
 // column as their migration spelling does; a trigger the catalogue shows
