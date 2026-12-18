@@ -2028,6 +2028,64 @@ const fileOf = (f) => f.where.locations[0].file;
   ok('live-db: nothing is a gap', out.gaps.length === 0, out.gaps.join('; '));
 }
 
+// --live-db G05 attempts, on a stand-in for the database: a protected column
+// is updated on a row made in the transaction and inserted, as the
+// authenticated test user, each from BEGIN and both SET LOCAL timeouts to
+// ROLLBACK, the key given past its identity and every value a parameter; a
+// column whose row needs a reference to another table is skipped.
+{
+  const { probe, REACH, SHAPES, TYPES } = await import('../checks/live-db.js');
+  const dir = join(UNIT, 'live-db-writes');
+  mkdirSync(join(dir, 'supabase', 'migrations'), { recursive: true });
+  writeFileSync(join(dir, 'supabase', 'config.toml'), 'project_id = "unit"\n[api]\nschemas = ["public"]\n');
+  const owner = '(( SELECT auth.uid() AS uid) = user_id)';
+  const yes = ['t', 't', 't', 't'];
+  const g05 = {
+    tables: ['w', 'fk'].map((n) => ['public', n, 't', 't', 't', ...yes]),
+    columns: ['w', 'fk'].flatMap((n) => ['id', 'user_id', 'role'].map((c) => ['public', n, c, ...yes])),
+    policies: ['w', 'fk'].flatMap((n) => [['public', n, 'reads', 'PERMISSIVE', '["authenticated"]', 'SELECT', owner, null], ['public', n, 'updates', 'PERMISSIVE', '["authenticated"]', 'UPDATE', owner, null]]),
+  };
+  const reach = {
+    relations: [['100', 'auth', 'users', 'r', 'f', '[]', '[]'], ['101', 'public', 'w', 'r', 'f', '[]', '[]'], ['102', 'public', 'fk', 'r', 'f', '[]', '[]']],
+    defaults: [['101', 'id', 't', 'f', '[]', '[]'], ['102', 'id', 't', 'f', '[]', '[]']],
+  };
+  const shape = (n, refs) => [['public', n, 'id', '20', 't', 'f', 't', 'f', 't', '[]'], ['public', n, 'user_id', '2950', 't', 'f', 'f', 'f', 'f', refs], ['public', n, 'role', '25', 't', 't', 'f', 'f', 'f', '[]']];
+  const shapes = [...shape('w', '[["auth","users"]]'), ...shape('fk', '[["public","other"]]')];
+  const types = [['20', 'pg_catalog', 'int8', 'b', '0', '[]'], ['25', 'pg_catalog', 'text', 'b', '0', '[]'], ['2950', 'pg_catalog', 'uuid', 'b', '0', '[]']];
+  const sent = [];
+  let holding = 0;
+  const db = { execute: async (sql, params = []) => {
+    sent.push({ sql, params });
+    const key = Object.keys(REACH).find((k) => REACH[k] === sql);
+    if (key) return { rows: reach[key] ?? [] };
+    if (sql === SHAPES) return { rows: shapes };
+    if (sql === TYPES) return { rows: types };
+    if (sql.includes('pg_policies')) return { rows: g05.policies };
+    if (sql.includes('has_any_column_privilege')) return { rows: g05.tables };
+    if (sql.includes('has_column_privilege')) return { rows: g05.columns };
+    if (sql.startsWith('SELECT pg_catalog.max(')) return { rows: [['5']] };
+    if (sql.includes('RETURNING')) return { rows: [['6']], command: 'INSERT 0 1' };
+    if (sql.startsWith('SELECT pg_catalog.count(*)')) return { rows: [[String(holding++ % 2)]] };
+    if (sql.startsWith('UPDATE')) return { rows: [], command: 'UPDATE 1' };
+    if (sql.startsWith('INSERT')) return { rows: [], command: 'INSERT 0 1' };
+    return { rows: [] };
+  } };
+  const out = await probe(dir, { db, only: ['privilege-column-writable'] });
+  const writes = out.attempts.filter((a) => a.target === 'public.w.role');
+  ok('live-db writes: a protected column is updated and inserted as authenticated, and allowed when a row then holds the probe value', writes.map((a) => `${a.kind}:${a.as}:${a.outcome}`).join() === 'update:authenticated:allowed,insert:authenticated:allowed', JSON.stringify(out.attempts));
+  ok('live-db writes: a row that must reference another table is skipped, never written', /its column user_id references public\.other/.test(out.skipped.find((s) => s.target === 'public.fk.role')?.why) && !sent.some((s) => s.sql.includes('"public"."fk"')), JSON.stringify(out.skipped));
+  const tx = sent.map((s) => s.sql).filter((s) => !/^select\s/.test(s));
+  const begins = tx.flatMap((s, i) => (s === 'BEGIN' ? [i] : []));
+  ok('live-db writes: each write opens with both SET LOCAL timeouts and ends with ROLLBACK', begins.length === 2 && begins.every((i) => tx[i + 1] === "SET LOCAL statement_timeout = '5s'" && tx[i + 2] === "SET LOCAL lock_timeout = '2s'") && tx.filter((s) => s === 'ROLLBACK').length === 2 && tx.at(-1) === 'ROLLBACK', tx.join(' | '));
+  ok('live-db writes: the update names its row by key, past an identity given explicitly', tx.includes('INSERT INTO "public"."w" ("id", "user_id") OVERRIDING SYSTEM VALUE VALUES ($1, $2) RETURNING "id"::pg_catalog.text') && tx.includes('UPDATE "public"."w" SET "role" = $1 WHERE "id" operator(pg_catalog.=) $2') && tx.includes('INSERT INTO "public"."w" ("id", "user_id", "role") OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3)'), tx.join(' | '));
+  ok('live-db writes: no value is in the SQL text, the probe and the next key travel as parameters', !sent.some((s) => /kerckhoffs-probe|'[0-9a-f]{8}-/.test(s.sql)) && sent.some((s) => s.params[0] === 'kerckhoffs-probe-admin') && sent.some((s) => s.params[0] === '6'), '');
+  const loose = [SHAPES, TYPES].flatMap((sql) => {
+    const bare = sql.replace(/'(?:[^']|'')*'/g, "''").replace(/operator\(pg_catalog\.[^)]+\)/g, ' ');
+    return [...[...bare.matchAll(/::\s*([\w."]+)/g)].map((m) => m[1]).filter((t) => !t.startsWith('pg_catalog.')), ...[...bare.matchAll(/([\w."]+)\s*\(/g)].map((m) => m[1]).filter((f) => !f.startsWith('pg_catalog.') && !['exists', 'coalesce', 'any'].includes(f)), ...[...bare.replace(/::/g, ' ').replace(/\$\d+/g, ' ').matchAll(/[=<>!~&|+\-*/%^#@]+/g)].map((m) => m[0])];
+  });
+  ok('live-db writes: the column and type reads name only pg_catalog\'s operators, functions and types', !loose.length, loose.join(' '));
+}
+
 // --live-db's catalogue reads run outside a transaction, so none may resolve
 // an operator, function or type through search_path, where the project's own
 // (public.& (smallint, integer)) could be picked.

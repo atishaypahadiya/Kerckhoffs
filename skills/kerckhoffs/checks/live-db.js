@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { projects } from '../lib/supabase.js';
+import { briefFor, ownerColumnOf } from '../lib/brief.js';
 import * as functions from './functions.js';
 import * as columns from './privilege-columns.js';
 import { lex } from '../lib/sql.js';
@@ -75,9 +76,11 @@ export async function probe(root, { db, brief = null, only = null } = {}) {
   const out = { findings: [], attempts: [], skipped: [], contradicted: [], notes: [], gaps: [] };
   const p = projectOf(root, out.notes);
   if (!p) return out;
+  let cat = null;
+  const reach = async () => (cat ??= await readReach(db));
   if (!only || functions.CHECKS.some((c) => only.includes(c))) await g03(root, p, db, out, only);
-  if (!only || only.includes(CALL_CHECK)) await calls(p, db, out);
-  if (!only || only.includes(columns.CHECK)) await g05(root, p, db, out);
+  if (!only || only.includes(CALL_CHECK)) await calls(p, db, out, reach);
+  if (!only || only.includes(columns.CHECK)) await g05(root, p, db, out, reach);
   return out;
 }
 
@@ -195,7 +198,7 @@ order by n.nspname, c.relname, t.tgname`;
 // text as Postgres writes it back, and its triggers' bodies. A static finding
 // on a table read here that the database doesn't bear out is contradicted,
 // unless the table could not be judged.
-async function g05(root, p, db, out) {
+async function g05(root, p, db, out, reach) {
   const prot = columns.protectedFor(root, p);
   const schemas = [textArray(p.exposed)];
   const reads = {};
@@ -230,7 +233,7 @@ async function g05(root, p, db, out) {
     const t = tables.get(id);
     if (!t?.rls) continue;
     try {
-      t.policies.push({ name: policy, permissive: permissive === 'PERMISSIVE', cmd: cmd.toLowerCase(), roles: JSON.parse(roles), using: qual === null ? null : lex(qual), check: check === null ? null : lex(check) });
+      t.policies.push({ name: policy, permissive: permissive === 'PERMISSIVE', cmd: cmd.toLowerCase(), roles: JSON.parse(roles), using: qual === null ? null : lex(qual), check: check === null ? null : lex(check), text: [qual, check].filter((x) => x !== null) });
     } catch (e) { fail(id, e); }
   }
   const bodies = new Map();
@@ -270,6 +273,7 @@ async function g05(root, p, db, out) {
       }
     } catch (e) { fail(id, e); }
   }
+  await writes(root, p, db, out, [...tables.values()].filter((t) => t.rls), prot.cols, reach);
   for (const s of columns.run(root).findings) {
     const id = s.kerckhoffs.table;
     if (s.kerckhoffs.supabase !== (p.dir || '.') || live.has(s.fingerprint) || undecided.has(id) || !p.exposed.includes(id.slice(0, id.indexOf('.')))) continue;
@@ -612,9 +616,9 @@ const callSql = (f) => `SELECT pg_catalog.count(*), pg_catalog.count(*) FILTER (
 // too large) has no SQLSTATE: the connection is gone.
 const fatal = (e) => !/^[0-9A-Z]{5}$/.test(e?.code ?? '') || ['USAGE', 'SCRAM'].includes(e.code);
 
-async function calls(p, db, out) {
+async function calls(p, db, out, reach) {
   let cat;
-  try { cat = await readReach(db); } catch (e) {
+  try { cat = await reach(); } catch (e) {
     if (!TIMED_OUT.includes(e.code)) throw e;
     out.notes.push(`the catalogue read of what functions reach timed out (${e.code}), so no function was called`);
     return;
@@ -622,8 +626,7 @@ async function calls(p, db, out) {
   for (const f of cat.fns) if (p.exposed.includes(f.schema) && f.kind !== 'f' && !f.extension) out.skipped.push({ target: f.id, why: NOT_A_FUNCTION[f.kind] ?? `its kind (${f.kind}) is not a plain function` });
   const exposed = cat.fns.filter((f) => p.exposed.includes(f.schema) && f.kind === 'f' && !f.extension);
   const bare = (f) => !f.trigger && !f.needsArgs;
-  const users = cat.rels.find((r) => r.schema === 'auth' && r.name === 'users' && ['r', 'p'].includes(r.kind)) ?? null;
-  const userWhy = users ? reachOf(cat).write(users, 'insert', ['id'], `making the test user inserts into ${users.id}`).reasons.join('; ') : '';
+  const { users, userWhy } = testUser(cat);
   const plan = [];
   for (const f of exposed) {
     const same = exposed.filter((x) => x.schema === f.schema && x.name === f.name && bare(x));
@@ -701,11 +704,270 @@ async function attempt(db, f, as, reach, users, notes) {
   }
 }
 
-// The sentence a finding gains when a call timed out: the static finding
-// stands, and the database said nothing either way.
+function testUser(cat) {
+  const users = cat.rels.find((r) => r.schema === 'auth' && r.name === 'users' && ['r', 'p'].includes(r.kind)) ?? null;
+  const userWhy = users ? reachOf(cat).write(users, 'insert', ['id'], `making the test user inserts into ${users.id}`).reasons.join('; ') : '';
+  return { users, userWhy };
+}
+
+// G05's attempts: every protected column of every table with row-level
+// security on in an exposed schema is updated and inserted as the
+// authenticated test user, whatever the catalogue says, so a refusal is
+// shown rather than assumed. Each runs from BEGIN to a ROLLBACK that always
+// runs. The columns of those tables: their type, whether a value must be
+// given, identity or generated, a single-column primary key, and the tables
+// a foreign key on them references. The types: every base type, domain and
+// enum, with an enum's labels, so a domain is followed to its base here.
+const SHAPES = `select n.nspname, c.relname, a.attname, a.atttypid::pg_catalog.oid::pg_catalog.text, a.attnotnull, a.atthasdef,
+  a.attidentity ${NE} ''::pg_catalog."char", a.attgenerated ${NE} ''::pg_catalog."char",
+  exists (select from pg_catalog.pg_constraint k where k.conrelid ${EQ} c.oid and k.contype ${EQ} 'p'::pg_catalog."char" and k.conkey ${EQ} array[a.attnum]::pg_catalog.int2[]),
+  coalesce((select pg_catalog.json_agg(pg_catalog.json_build_array(fn.nspname, fc.relname))
+    from pg_catalog.pg_constraint k
+    join pg_catalog.pg_class fc on fc.oid ${EQ} k.confrelid
+    join pg_catalog.pg_namespace fn on fn.oid ${EQ} fc.relnamespace
+    where k.conrelid ${EQ} c.oid and k.contype ${EQ} 'f'::pg_catalog."char" and a.attnum ${EQ} any (k.conkey))::pg_catalog.text, '[]'::pg_catalog.text)
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid ${EQ} c.relnamespace
+join pg_catalog.pg_attribute a on a.attrelid ${EQ} c.oid and a.attnum ${GT} 0::pg_catalog.int2 and not a.attisdropped
+where ${SCHEMAS} and ${RELKIND} and c.relrowsecurity
+order by n.nspname, c.relname, a.attnum`;
+const TYPES = `select t.oid::pg_catalog.text, n.nspname, t.typname, t.typtype, t.typbasetype::pg_catalog.oid::pg_catalog.text,
+  coalesce((select pg_catalog.json_agg(e.enumlabel order by e.enumsortorder) from pg_catalog.pg_enum e where e.enumtypid ${EQ} t.oid)::pg_catalog.text, '[]'::pg_catalog.text)
+from pg_catalog.pg_type t
+join pg_catalog.pg_namespace n on n.oid ${EQ} t.typnamespace
+where t.typtype ${EQ} any ('{b,d,e}'::pg_catalog."char"[])`;
+export { SHAPES, TYPES };
+
+const SORTS = {
+  text: ['text', 'varchar', 'bpchar'], number: ['int2', 'int4', 'int8', 'numeric', 'float4', 'float8'], boolean: ['bool'],
+  uuid: ['uuid'], time: ['timestamptz', 'timestamp', 'date'], json: ['json', 'jsonb'],
+};
+const INTEGERS = ['int2', 'int4', 'int8'];
+// What a column must hold when a row is made, by its base type.
+const TYPED = { text: { param: 'kerckhoffs-probe' }, number: { param: '0' }, boolean: { param: 'false' }, time: { expr: 'pg_catalog.now()' }, json: { param: '{}' } };
+// A write refused by a privilege, a policy, a check constraint or a trigger
+// that raised: the database said no.
+const WRITE_DENIED = ['42501', 'P0001', '23514'];
+const rowsOf = (r) => Number(/(\d+)$/.exec(r?.command ?? '')?.[1] ?? 0);
+
+// The owner column: the brief's, or the column a policy compares with
+// auth.uid(), as Postgres writes a policy back (( SELECT auth.uid() AS uid) = user_id).
+const UID = String.raw`(?:\(\s*select\s+auth\.uid\(\)(?:\s+as\s+uid)?\s*\)|auth\.uid\(\))`;
+const NAME = String.raw`("(?:[^"]|"")+"|[a-z_][a-z0-9_$]*)`;
+const OWNER = [new RegExp(`${UID}\\s*=\\s*${NAME}`, 'gi'), new RegExp(`${NAME}\\s*=\\s*${UID}`, 'gi')];
+const unquote = (n) => (n.startsWith('"') ? n.slice(1, -1).replaceAll('""', '"') : n);
+function ownerOf(t, brief) {
+  const given = ownerColumnOf(brief?.tables?.[`${t.schema}.${t.name}`]);
+  if (given && t.columns.has(given)) return given;
+  for (const x of t.policies) for (const text of x.text ?? []) for (const re of OWNER) for (const m of text.matchAll(re)) if (t.columns.has(unquote(m[1]))) return unquote(m[1]);
+  return null;
+}
+
+// What one protected column's attempts need, or why they can't be made.
+// A reason for either command skips both: the column is one target.
+function planWrite(t, col, { cat, shapes, types, brief, userWhy }) {
+  const id = `${t.schema}.${t.name}`;
+  const target = `${id}.${col}`;
+  const skip = (why) => ({ target, why });
+  if (userWhy) return skip(`the authenticated test user can't be made: ${userWhy}`);
+  const rel = cat.rels.find((r) => r.schema === t.schema && r.name === t.name && ['r', 'p'].includes(r.kind));
+  const cols = shapes.get(id);
+  if (!rel || !cols?.has(col)) return skip(`the catalogue read of what a write reaches shows no ${rel ? 'column' : 'table'} ${rel ? target : id}`);
+  const base = (name) => {
+    let ty = types.get(cols.get(name).type);
+    for (let i = 0; ty?.kind === 'd' && i < 64; i++) ty = types.get(ty.base);
+    return ty ?? null;
+  };
+  const sortOf = (name) => {
+    const b = base(name);
+    if (b?.kind === 'e') return 'enum';
+    return b?.schema === 'pg_catalog' ? Object.keys(SORTS).find((k) => SORTS[k].includes(b.name)) ?? null : null;
+  };
+  const typeName = (name) => { const b = base(name); return b ? `${b.schema}.${b.name}` : 'unknown'; };
+  const why = [];
+  const sort = sortOf(col);
+  const labels = sort === 'enum' ? base(col).labels : [];
+  if (!['text', 'number', 'boolean', 'enum'].includes(sort)) why.push(`its type (${typeName(col)}) gets no probe value`);
+  else if (sort === 'enum' && labels.length < 2) why.push(`its enum ${typeName(col)} has no second label to set`);
+  if (cols.get(col).generated) why.push('it is a generated column');
+  const owner = ownerOf(t, brief);
+  const serial = (name) => rel.defaults.some((d) => d.column === name && d.calls.some(([s, n]) => s === 'pg_catalog' && n === 'nextval'));
+  const toAuthUsers = (refs) => refs.every(([s, n]) => s === 'auth' && n === 'users');
+  // The row: an identity or serial integer column gets one more than its
+  // current maximum, so no sequence is drawn; the owner column and any uuid
+  // referencing auth.users the test user's id; any other column that must be
+  // given a typed value.
+  const row = new Map();
+  const identity = new Set();
+  for (const [name, c] of cols) {
+    if (c.generated) continue;
+    if ((c.identity || serial(name)) && INTEGERS.includes(base(name)?.name) && base(name)?.schema === 'pg_catalog') {
+      row.set(name, { next: true });
+      if (c.identity) identity.add(name);
+    } else if (name === owner) row.set(name, { user: true });
+    else if (c.notnull && !c.hasdef) {
+      const s = sortOf(name);
+      if (s === 'uuid' && c.refs.length && toAuthUsers(c.refs)) row.set(name, { user: true });
+      else if (TYPED[s] || c.refs.length) row.set(name, TYPED[s] ?? {});
+      else why.push(`its column ${name} must be given a value, and its type (${typeName(name)}) gets none`);
+    }
+  }
+  for (const name of new Set([...row.keys(), col])) {
+    const refs = cols.get(name).refs.filter(([s, n]) => !(s === 'auth' && n === 'users'));
+    if (refs.length) why.push(`its column ${name} references ${refs.map(([s, n]) => `${s}.${n}`).join(', ')}, where the test user has no row`);
+  }
+  if (row.get(col)?.next || row.get(col)?.user) why.push(`it is the ${row.get(col).user ? 'owner column' : 'key'}, which the attempt must set itself`);
+  const pk = [...cols].find(([, c]) => c.pk)?.[0];
+  const key = pk ?? owner;
+  if (!key) why.push(`no single-column primary key or owner column names the row`);
+  const lacks = [...row.keys()].filter((name) => name !== col && t.privileges.get(name)?.insert.authenticated === false);
+  if (lacks.length) why.push(`the insert must give ${lacks.join(', ')}, which authenticated may not insert`);
+  const given = [...row.keys()].map(lower);
+  const reach = reachOf(cat);
+  reach.write(rel, 'insert', given, `making the row to update inserts into ${rel.id}`);
+  reach.write(rel, 'update', [lower(col)], `the update of ${col} updates ${rel.id}`);
+  why.push(...reach.write(rel, 'insert', [...new Set([...given, lower(col)])], `the insert of ${col} inserts into ${rel.id}`).reasons);
+  if (why.length) return skip(why.join('; '));
+  const blind = !t.policies.some((x) => x.permissive && ['select', 'all'].includes(x.cmd) && (x.roles.includes('authenticated') || x.roles.includes('public')));
+  const probe = (current) => {
+    if (sort === 'text') return 'kerckhoffs-probe-admin';
+    if (sort === 'number') return current !== null && Number(current) === 1000 ? '1001' : '1000';
+    if (sort === 'boolean') return ['t', 'true'].includes(current) ? 'false' : 'true';
+    return [...labels].reverse().find((l) => l !== current);
+  };
+  return { target, id, rel, col, key, row, identity, blind, probe };
+}
+
+async function writes(root, p, db, out, tables, protectedCols, reach) {
+  const todo = tables.flatMap((t) => protectedCols.filter((c) => t.columns.has(c)).map((col) => ({ t, col })));
+  if (!todo.length) return;
+  let cat;
+  const shapes = new Map();
+  const types = new Map();
+  try {
+    cat = await reach();
+    for (const [schema, name, col, type, notnull, hasdef, ident, generated, pk, refs] of (await db.execute(SHAPES, [textArray(p.exposed)])).rows) {
+      const id = `${schema}.${name}`;
+      if (!shapes.has(id)) shapes.set(id, new Map());
+      shapes.get(id).set(col, { type, notnull: bool(notnull), hasdef: bool(hasdef), identity: bool(ident), generated: bool(generated), pk: bool(pk), refs: JSON.parse(refs ?? '[]') });
+    }
+    for (const [oid, schema, name, kind, base, labels] of (await db.execute(TYPES)).rows) types.set(oid, { schema, name, kind, base, labels: JSON.parse(labels ?? '[]') });
+  } catch (e) {
+    if (!TIMED_OUT.includes(e.code)) throw e;
+    out.notes.push(`the catalogue read of what writes reach timed out (${e.code}), so no protected column was written`);
+    return;
+  }
+  const { brief } = briefFor(root, p.base);
+  const { users, userWhy } = testUser(cat);
+  const made = [];
+  const resets = new Map();
+  for (const { t, col } of todo) {
+    const w = planWrite(t, col, { cat, shapes, types, brief, userWhy });
+    if (w.why) { out.skipped.push({ target: w.target, why: w.why }); continue; }
+    const notes = new Set();
+    for (const kind of ['update', 'insert']) {
+      const { attempt: a, reset } = await tryWrite(db, w, kind, users, notes);
+      made.push({ table: w.id, a });
+      if (reset) resets.set(`${w.id}|${kind}`, [...(resets.get(`${w.id}|${kind}`) ?? []), col]);
+    }
+    out.notes.push(...notes);
+  }
+  out.attempts.push(...made.map((m) => m.a));
+  for (const lf of out.findings) {
+    if (lf.check !== columns.CHECK) continue;
+    const { table, commands } = lf.kerckhoffs;
+    lf.kerckhoffs.liveDb.attempts.push(...made.filter((m) => m.table === table && commands.includes(m.a.kind)).map((m) => m.a));
+    for (const cmd of commands) if (resets.has(`${table}|${cmd}`)) RESET.set(lf.kerckhoffs.liveDb, { cmd, cols: resets.get(`${table}|${cmd}`) });
+    const s = liveSaid(lf.kerckhoffs.liveDb);
+    if (s) lf.message = `${lf.message} ${s}`;
+  }
+}
+
+// One write of a protected column as the authenticated test user, from
+// BEGIN to a ROLLBACK that always runs. For an update, the row is made first
+// as the connecting role. The judge is a count, as the connecting role, of
+// rows holding the probe value before the write and after RESET ROLE, so no
+// row value leaves the server. A write that went through yet left no row
+// holding the value was reset by a trigger.
+async function tryWrite(db, w, kind, users, notes) {
+  const run = (sql, params = []) => db.execute(sql, params);
+  const a = { check: columns.CHECK, target: w.target, as: 'authenticated', kind };
+  const table = qualified(w.rel);
+  const col = quoteIdent(w.col);
+  const key = quoteIdent(w.key);
+  let stage = 'setup';
+  try {
+    await run('BEGIN');
+    await run("SET LOCAL statement_timeout = '5s'");
+    await run("SET LOCAL lock_timeout = '2s'");
+    const user = randomUUID();
+    if (users) await run(`INSERT INTO ${qualified(users)} (${quoteIdent('id')}) VALUES ($1)`, [user]);
+    const next = new Map();
+    for (const [c, v] of w.row) {
+      if (!v.next) continue;
+      const max = (await run(`SELECT pg_catalog.max(${quoteIdent(c)})::pg_catalog.text FROM ${table}`)).rows[0]?.[0];
+      next.set(c, String((max === null || max === undefined ? 0n : BigInt(max)) + 1n));
+    }
+    const insert = (row, tail = '') => {
+      if (!row.size) return [`INSERT INTO ${table} DEFAULT VALUES${tail}`, []];
+      const params = [];
+      const values = [...row].map(([c, v]) => {
+        if (v.expr) return v.expr;
+        params.push(v.user ? user : v.next ? next.get(c) : v.param);
+        return `$${params.length}`;
+      });
+      const overriding = [...row.keys()].some((c) => w.identity.has(c));
+      return [`INSERT INTO ${table} (${[...row.keys()].map(quoteIdent).join(', ')})${overriding ? ' OVERRIDING SYSTEM VALUE' : ''} VALUES (${values.join(', ')})${tail}`, params];
+    };
+    let made = null;
+    let current = null;
+    if (kind === 'update') {
+      made = (await run(...insert(w.row, ` RETURNING ${key}::pg_catalog.text`))).rows[0]?.[0] ?? null;
+      current = (await run(`SELECT ${col}::pg_catalog.text FROM ${table} WHERE ${key} ${EQ} $1`, [made])).rows[0]?.[0] ?? null;
+    }
+    const probe = w.probe(current);
+    const holding = async () => Number((await run(`SELECT pg_catalog.count(*)::pg_catalog.text FROM ${table} WHERE ${col} ${EQ} $1`, [probe])).rows[0]?.[0] ?? 0);
+    const before = await holding();
+    await run(`SET LOCAL ROLE ${quoteIdent('authenticated')}`);
+    await run(CLAIMS, [JSON.stringify({ role: 'authenticated', sub: user, aud: 'authenticated' })]);
+    stage = 'write';
+    let touched;
+    if (kind === 'update') {
+      touched = rowsOf(await run(`UPDATE ${table} SET ${col} = $1 WHERE ${key} ${EQ} $2`, [probe, made]));
+      // With no select policy that shows the row, a filtered update touches
+      // nothing; one with no filter is what gets through.
+      if (!touched && w.blind) touched = rowsOf(await run(`UPDATE ${table} SET ${col} = $1`, [probe]));
+    } else {
+      touched = rowsOf(await run(...insert(new Map([...w.row, [w.col, { param: probe }]]))));
+    }
+    stage = 'after';
+    await run('RESET ROLE');
+    if (await holding() > before) return { attempt: { ...a, outcome: 'allowed' } };
+    return { attempt: { ...a, outcome: 'denied' }, reset: touched > 0 };
+  } catch (e) {
+    if (fatal(e)) throw e;
+    if (TIMED_OUT.includes(e.code) && stage !== 'after') return { attempt: { ...a, outcome: 'timed-out', sqlstate: e.code } };
+    if (stage === 'write' && WRITE_DENIED.includes(e.code)) return { attempt: { ...a, outcome: 'denied', sqlstate: e.code } };
+    notes.add(`${w.target}, ${kind === 'update' ? 'updated' : 'inserted'} as authenticated: ${stage === 'setup' ? 'the transaction or the row to write could not be made' : stage === 'write' ? 'the write failed' : 'reading what the write left failed'} (${e.code}), so it is undecided`);
+    return { attempt: { ...a, outcome: 'undecided', sqlstate: e.code } };
+  } finally {
+    await run('ROLLBACK').catch(() => {});
+  }
+}
+
+// The sentences a finding gains from its attempts: a call or a write that
+// timed out leaves the static finding standing, and a write a trigger reset
+// settles the trigger's info finding. RESET is keyed by the finding's liveDb,
+// which carries nothing but the schema's keys.
+const RESET = new WeakMap();
 export function liveSaid(liveDb) {
+  const said = [];
   const t = (liveDb?.attempts ?? []).filter((a) => a.outcome === 'timed-out');
-  if (!t.length) return '';
-  const codes = [...new Set(t.map((a) => `${a.sqlstate}, ${a.sqlstate === '55P03' ? 'lock timeout' : 'statement timeout'}`))];
-  return `Called live as ${[...new Set(t.map((a) => a.as))].join(' and ')} in transactions that were rolled back, it timed out (${codes.join('; ')}), so the database neither bore this out nor refuted it.`;
+  if (t.length) {
+    const codes = [...new Set(t.map((a) => `${a.sqlstate}, ${a.sqlstate === '55P03' ? 'lock timeout' : 'statement timeout'}`))];
+    said.push(`${t.every((a) => a.kind === 'call') ? 'Called' : 'Tried'} live as ${[...new Set(t.map((a) => a.as))].join(' and ')} in transactions that were rolled back, it timed out (${codes.join('; ')}), so the database neither bore this out nor refuted it.`);
+  }
+  const r = liveDb && RESET.get(liveDb);
+  if (r) said.push(`Tried live as authenticated in a transaction that was rolled back, the ${r.cmd} of ${r.cols.join(', ')} went through and the trigger reset it, so the value did not change.`);
+  return said.join(' ');
 }
