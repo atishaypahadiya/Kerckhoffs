@@ -119,4 +119,17 @@ fi
 # Postgres alone.
 supabase start --workdir "$PROJECT" --network-id "$NETWORK" \
   -x gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+# The network's binding option is a promise; the published ports are the
+# proof. Every container on the network may publish on 127.0.0.1 only, and
+# the database must publish at all. The trap tears the stack down.
+on_loopback_only() { [ -n "$1" ] && ! grep -qvE -- '-> 127\.0\.0\.1:[0-9]+$' <<<"$1"; }
+for c in $(docker ps --filter "network=$NETWORK" --format '{{.Names}}'); do
+  published="$(docker port "$c")"
+  if [ "$c" = "supabase_db_$PROJECT_ID" ] && [ -z "$published" ]; then
+    echo "live-db-check: $c publishes no port" >&2; exit 1
+  fi
+  if [ -n "$published" ] && ! on_loopback_only "$published"; then
+    echo "live-db-check: $c is published beyond 127.0.0.1:" >&2; echo "$published" >&2; exit 1
+  fi
+done
 KERCKHOFFS_CHECK_NETWORK="$NETWORK" node "$ROOT/scripts/live-db-check.js" supabase "supabase_db_$PROJECT_ID" "$PROJECT"
