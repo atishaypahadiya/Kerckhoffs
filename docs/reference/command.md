@@ -17,9 +17,10 @@ There is no `--help` flag. The command treats `--help` as an unknown option.
 | Flag | Value | Source |
 |---|---|---|
 | `<dir>` | The directory to scan. | Usage line |
-| `--out <file>` | Where the report is written. Without it, the report is written to `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout. | Usage line; `bin/kerckhoffs.js` |
-| `--live <url>` | An app on loopback to send requests to, in addition to the static scan. | Usage line |
-| `--version` | Prints `kerckhoffs 0.6.0 <commit>` on standard output. | Usage line; `versionLine` in `bin/kerckhoffs.js` |
+| `--out <file>` | Where the report is written. Without it, the report is written to `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout. | `OPTIONS` in `lib/options.js` |
+| `--live <url>` | An app on loopback to send requests to, in addition to the static scan. | `OPTIONS` in `lib/options.js` |
+| `--live-db` | Also asks the owner's Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project's functions and protected columns, in transactions that are always rolled back. | `OPTIONS` in `lib/options.js` |
+| `--version` | Prints the version and the commit of this checkout on standard output. | `OPTIONS` in `lib/options.js` |
 
 ## Observed invocations
 
@@ -39,3 +40,5 @@ Each row was run from an empty scratch directory when this page was generated. `
 | `node bin/kerckhoffs.js empty --live http://example.com --out out.json` | 2 | report status `refused`, reason `--live example.com is not loopback (127.0.0.1, ::1 or localhost); Kerckhoffs sends requests only to the owner's app on this machine, and nothing was sent` |
 | `node bin/kerckhoffs.js empty --live http://u:p@127.0.0.1:3000 --out out.json` | 2 | report status `refused`, reason `--live: a URL with credentials in it is refused (the brief names environment variables for test accounts); nothing was sent` |
 | `node bin/kerckhoffs.js empty --live` | 64 | standard error: `usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] [--live-db] \| --version`, then `--live needs a URL` |
+| `node bin/kerckhoffs.js empty --live-db` | 64 | standard error: `usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] [--live-db] \| --version`, then `--live-db needs KERCKHOFFS_LIVE_DATABASE_URL set to the postgres:// URL of the owner's database on this machine` |
+| `KERCKHOFFS_LIVE_DATABASE_URL=postgres://postgres@192.0.2.1:5432/postgres node bin/kerckhoffs.js empty --live-db --out out.json` | 2 | report status `refused`, reason `--live-db: the database host 192.0.2.1:5432 is not loopback (127.0.0.1, ::1 or localhost); nothing was sent` |

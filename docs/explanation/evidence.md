@@ -16,7 +16,7 @@ Version 0.6.0 reports <!--n:checks-->64<!--/n--> check ids: <!--n:checks-static-
 - Limits and errors: `auth-rate-limit`, `limiter-unmounted`, `limiter-spoofable-key`, `costly-unlimited`, `error-detail`, `debug-mode`, `secret-in-log`.
 - Dependencies: `missing-package`, `lockfile-missing`, `sri-missing`, `known-vuln-dependency`.
 
-Each finding cites rules from `reference/`, a set of <!--n:rules-->57<!--/n--> rules with <!--n:sources-->120<!--/n--> sources behind them, written so a person can use it without the tool.
+Each finding cites rules from `reference/`, a set of <!--n:rules-->57<!--/n--> rules with <!--n:sources-->126<!--/n--> sources behind them, written so a person can use it without the tool.
 
 ## On the fixtures
 

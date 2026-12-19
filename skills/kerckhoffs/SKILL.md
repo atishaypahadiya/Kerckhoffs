@@ -9,7 +9,7 @@ metadata:
 # Kerckhoffs
 
 Kerckhoffs checks the owner's own code and deployments, never third-party sites. It reads the project as files: no
-code in it is run, imported or built, and without `--live` it opens no sockets and makes no DNS lookups.
+code in it is run, imported or built, and without `--live` or `--live-db` it opens no sockets and makes no DNS lookups.
 
 This folder holds everything Kerckhoffs needs: the command (`bin/`), the checks (`checks/`, `lib/`, `core/`), the
 schemas (`schema/`, `core/schema/`), the Public Suffix List it reads offline (`vendor/publicsuffix/`), the rules

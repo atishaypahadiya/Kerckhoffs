@@ -93,6 +93,8 @@ A function in an exposed schema is `security invoker` unless it must read past r
 
 *Why:* a `security definer` function runs "with the privileges of the user that owns it" [S111], which for a migration's function is `postgres`, so it "can return rows the caller isn't allowed to read" [S116]. Postgres grants `execute` on new functions to `PUBLIC`, and Supabase's default privileges grant it to `anon` and `authenticated` in `public` as well, so a revoke from `public` alone leaves them able to call it [S111][S117]; "RLS doesn't apply to functions" [S117]. Without a fixed `search_path`, the names in its body resolve on the caller's path [S111][S116]. Supabase's advisor reports definer functions `anon` or `authenticated` can execute (0028, 0029) and mutable search paths (0011) [S33].
 
+*Live database:* the migrations are not the whole story, since a grant made in the dashboard is in no migration. With `--live-db`, Kerckhoffs reads each function in the owner's local database: `prosecdef`, `proconfig` and `has_function_privilege` for `anon` and `authenticated` [S121][S122]. It then calls each one that has no argument without a default, as each role, in a transaction that is always rolled back [S123][S124]. A function whose call would reach anything a rollback can't undo, such as a sequence or `dblink`, is never called [S125][S126].
+
 ## Tokens
 
 ### AUZ-09 · Verify a token before trusting its claims

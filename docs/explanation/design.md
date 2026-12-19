@@ -4,7 +4,7 @@ This page explains the choices behind what Kerckhoffs 0.5.0 does and does not do
 
 ## It reads and never runs
 
-Kerckhoffs reads the files in a directory as text. It never executes, imports or builds them, follows no symlink below the directory, and without `--live` it opens no sockets, makes no DNS lookups and starts no processes ([Network](../CONTRACT.md#network)). Even what Git tracks is read from `.git/index` and the `.gitignore` files as files, without running Git.
+Kerckhoffs reads the files in a directory as text. It never executes, imports or builds them, follows no symlink below the directory, and without `--live` or `--live-db` it opens no sockets, makes no DNS lookups and starts no processes ([Network](../CONTRACT.md#network)). Even what Git tracks is read from `.git/index` and the `.gitignore` files as files, without running Git.
 
 The reason is that the directory is code the scan has not yet judged. Running a build or a test to learn more would hand that code the machine, the last thing a security check should do. The cost is that nothing is known at run time: there is no type information, a value is followed only as far as the file's text shows it, and a route registered in a loop or from a table is not seen.
 

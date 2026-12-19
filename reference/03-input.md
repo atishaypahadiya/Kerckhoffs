@@ -26,6 +26,8 @@ The server looks up the price from the product, the owner from the session, the 
 
 *Why:* ASVS 2.2.2 and 8.3.1 [S2]. In one study, scores, balances and unlock states were accepted from the client without server-side checks in agent-built apps [E6]; in a disclosed case, a client-set payment state bypassed payment [E8]. An owner policy decides which rows a user may change, not which columns: by default "the `authenticated` role can update all the columns in the table" [S118], a column privilege is apart from the table's [S114], and a before trigger can reset a value but is code to check [S115].
 
+*Live database:* with `--live-db`, Kerckhoffs reads `has_column_privilege` and `pg_policies` for each protected column in the owner's local database [S121][S122], then updates and inserts it as a fresh signed-in user, in a transaction that is always rolled back [S123][S124]. A write that would draw a sequence or reach anything else a rollback can't undo is never run [S125][S126].
+
 ### INP-04 · Enforce the order of a multi-step flow
 Strength: MUST · Evidence: standard · Applies to: checkout, sign-up, verification and approval flows
 Maps to: CWE-841 · A06:2025 · ASVS 2.3.1 (L1)

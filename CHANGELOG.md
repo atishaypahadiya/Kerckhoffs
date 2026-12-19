@@ -2,6 +2,36 @@
 
 Each section is the release's notes, as published.
 
+## 0.7.0 (unreleased)
+
+`--live-db` asks the owner's local Supabase database whether the database function and protected column findings hold, without changing it.
+
+### Baseline-affecting
+
+- None without `--live-db`: every fingerprint and finding stays as it was. With it, fingerprints are the same as in a static scan, and a finding only the database shows is fingerprinted as the static check would fingerprint it.
+
+### Added
+
+- **`--live-db`** (AUZ-11, INP-03, decision D8): with `KERCKHOFFS_LIVE_DATABASE_URL` set to a `postgres://` or `postgresql://` URL on loopback, Kerckhoffs reads the catalogue (`has_function_privilege`, `has_schema_privilege`, `prosecdef`, `proconfig`, `has_column_privilege`, `pg_policies`) and judges each function and protected column by the static checks' own rules (S121, S122). It then calls each function in an exposed schema that has no argument without a default as `anon` and `authenticated`, and updates and inserts each protected column as a fresh signed-in user, each in a transaction that always ends in `ROLLBACK`, with `statement_timeout` and `lock_timeout` set (S123, S124).
+- What a rollback can't undo is never run: sequences, `dblink`, writes to foreign tables, outbound HTTP, `COPY` to a program or file, large objects, server files, session advisory locks, server control, session settings, dynamic SQL and other languages (S125, S126). An attempt that would reach any of them is listed as skipped, with its reason.
+- `function-definer-exposed`, `function-search-path` and `privilege-column-writable` merge what the database answered: a finding it shows gains `live`, one only it shows (a grant made in the dashboard) is added, and a static error or warning is contradicted, keeping its severity, only when the catalogue shows its target out of reach or every target was tried, and every attempt on it was refused with a permission error (42501). Any other static error or warning the database doesn't confirm keeps the finding, with a sentence saying why.
+- `lib/pgwire.js`, a Postgres client for loopback only (trust, cleartext, MD5 and SCRAM-SHA-256 sign-in), with no new dependency.
+- **Fixtures**: seeds for `functions` (k65) and `privilege-columns` (k66), and the live pairs `live-db-dashboard` (k67), `live-db-hostile` (k68) and `live-db-timeouts` (k69), left out of the fixture test and the evidence counts. `scripts/live-db-check.sh` scans each twin on the pinned Postgres image or a local Supabase from the pinned CLI, and checks that no row or sequence changed (CI: `live-db`).
+- Sources S121–S126.
+
+### Exit codes on existing projects
+
+- None without `--live-db`.
+- With `--live-db`, **0 to 1**: a function or column finding only the database shows, such as an `execute` or column `update` granted in the dashboard.
+- With `--live-db`, **0 to 3**: a database that can't be reached, signed in to or read makes the report partial.
+- New: **64** for `--live-db` without `KERCKHOFFS_LIVE_DATABASE_URL`, or with a URL that is not `postgres://` or `postgresql://`; **2** for a database host that is not loopback.
+
+### Contract changes
+
+- New flag `--live-db` and environment variable `KERCKHOFFS_LIVE_DATABASE_URL`.
+- `detection` may be `live` on `function-definer-exposed`, `function-search-path` and `privilege-column-writable`.
+- The `kerckhoffs` extension gains `liveDb` on a finding: `catalogue`, `attempts` and `contradicts`. The run data gains `kerckhoffs.liveDb`: `target`, `attempts`, `skipped`, `contradicted` and `notes`.
+
 ## 0.6.0 (2026-12-16)
 
 The Supabase surface past tables: views, database functions and the columns that grant power, filter strings built from requests, and the Auth settings in `config.toml`.

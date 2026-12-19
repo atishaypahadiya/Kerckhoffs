@@ -2,12 +2,11 @@
 // Runs Kerckhoffs's checks on a directory of the owner's own code and writes
 // one report/1.
 //
-// Usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] [--live-db]
-//        node bin/kerckhoffs.js --version
-//   The report goes to <file>, or dist/reports/<dir name>/report.json. The
-//   flag may come before or after <dir>. --version prints the version and
-//   the commit of this checkout. Every form is run by scripts/cli-test.js;
-//   the whole contract is docs/CONTRACT.md.
+// Usage: node bin/kerckhoffs.js <dir> [flags], or --version alone. The
+//   flags and the usage line are in lib/options.js. The report goes to
+//   --out's file, or dist/reports/<dir name>/report.json. A flag may come
+//   before or after <dir>. Every form is run by scripts/cli-test.js; the
+//   whole contract is docs/CONTRACT.md.
 // Scope: kerckhoffs.config.json at <dir> may exclude paths that are not part
 //   of the app, such as test fixtures and generated output:
 //     { "exclude": ["fixtures/", "dist/"] }
@@ -35,6 +34,7 @@ import { describe, takeSkipped } from '../lib/isolate.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
+import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
 import { probe as liveProbe } from '../checks/live.js';
@@ -356,28 +356,26 @@ if (process.argv[1] && invoked()) {
   const internal = (e, during = 'the run') => { console.error(`kerckhoffs: internal failure during ${during} (${describe(e)}), so no report can be relied on`); process.exit(70); };
   process.on('uncaughtException', internal);
   process.on('unhandledRejection', internal);
-  const args = process.argv.slice(2);
-  if (args.length === 1 && args[0] === '--version') {
+  const { alone, dir, given, unknown } = parseArgs(process.argv.slice(2));
+  if (alone === '--version') {
     console.log(versionLine());
     process.exit(0);
   }
-  const outAt = args.indexOf('--out');
-  const out = outAt >= 0 ? args[outAt + 1] : null;
-  const liveAt = args.indexOf('--live');
-  const liveUrl = liveAt >= 0 ? args[liveAt + 1] : null;
-  const values = new Set([outAt, liveAt].filter((i) => i >= 0).map((i) => i + 1));
-  const dir = args.find((a, i) => !a.startsWith('--') && !values.has(i));
-  const usage = (why) => { console.error('usage: node bin/kerckhoffs.js <dir> [--out <file>] [--live <url>] [--live-db] | --version'); if (why) console.error(why); process.exit(64); };
-  if (!dir || (outAt >= 0 && (!out || out.startsWith('--'))) || args.includes('--version') || args.some((a, i) => a.startsWith('--') && !['--out', '--live', '--live-db'].includes(a) && !values.has(i))) usage();
-  if (liveAt >= 0 && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
-  const liveDb = args.includes('--live-db');
+  const hasOut = given.has('--out');
+  const out = hasOut ? given.get('--out') : null;
+  const hasLive = given.has('--live');
+  const liveUrl = hasLive ? given.get('--live') : null;
+  const usage = (why) => { console.error(USAGE); if (why) console.error(why); process.exit(64); };
+  if (!dir || (hasOut && (!out || out.startsWith('--'))) || unknown) usage();
+  if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const liveDb = given.has('--live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
   if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
-  const outProblem = outAt >= 0 && unwritable(out);
+  const outProblem = hasOut && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : liveAt >= 0 ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   for (const f of r.findings) {
     const loc = f.where.locations?.[0];

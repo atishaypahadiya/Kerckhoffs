@@ -4,9 +4,9 @@
 //
 // Usage: node scripts/reference-test.js     exit 0 when every case holds
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRATCH = join(ROOT, 'dist', 'reference-test');
 let failed = 0;
@@ -33,4 +33,23 @@ const check = node('scripts/reference.js', '--check');
 ok('reference.js --check passes with a tracked file edited', check.status === 0, (check.stdout + check.stderr).trim().split('\n').filter((l) => l.startsWith('FAIL')).join('; '));
 
 rmSync(SCRATCH, { recursive: true, force: true });
+
+// The pages on disk, not the scratch copy, so a row dropped by hand fails
+// here even though the generator would put it back.
+const page = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+const { OPTIONS, parseArgs } = await import(pathToFileURL(join(ROOT, 'lib', 'options.js')).href);
+const usageLine = spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js')], { encoding: 'utf8' }).stderr;
+const accepted = [...new Set([...OPTIONS.map((o) => o.flag), ...usageLine.matchAll(/--[a-z][a-z-]*/g).map((m) => m[0])])];
+const refused = accepted.filter((f) => parseArgs(['dir', f, 'value']).unknown && !OPTIONS.find((o) => o.flag === f)?.alone);
+ok('the parser accepts every flag the usage line names', !refused.length, refused.join(' '));
+const flagsTable = /^## Flags\n([\s\S]*?)(?=^## )/m.exec(page('docs/reference/command.md'))?.[1] ?? '';
+const rowless = accepted.filter((f) => !flagsTable.split('\n').some((l) => l.startsWith(`| \`${f}\``) || l.startsWith(`| \`${f} `)));
+ok('every flag the parser accepts has a row in command.md\'s Flags table', accepted.length > 0 && !rowless.length, rowless.join(' '));
+// The flags that reach outside the files: the claim that a scan needs no
+// URL, credentials or environment variables must be scoped to exclude each.
+const reaching = ['--live', '--live-db'];
+const claims = page('docs/CONTRACT.md').split(/(?<=\.)\s+/).filter((x) => /needs no URL|no environment variables/.test(x));
+const unscoped = claims.filter((x) => reaching.some((f) => !new RegExp(`\`${f}\``).test(x)));
+ok('CONTRACT\'s "no URL, credentials or environment variables" claim excludes --live and --live-db', claims.length > 0 && !unscoped.length, unscoped.join(' | ') || 'no such claim found');
+
 if (failed) { console.error(`reference-test: ${failed} case(s) failed`); process.exit(1); }
