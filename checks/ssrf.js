@@ -100,10 +100,12 @@ function outbound(tokens, from, to) {
 }
 
 // Whether a destination argument's host is fixed: a string, or a template
-// whose host is written out before any hole.
+// whose host is written out before any hole. Either must be the whole
+// argument: `https://` + host leaves the host to whatever follows the +.
 function fixedHost(tokens, [a, b]) {
+  if (a !== b) return false;
   const t = tokens[a];
-  if (a === b && t.type === 'str') return true;
+  if (t.type === 'str') return true;
   if (t.type === 'tpl') {
     const before = t.value.split('${}')[0];
     return /^[a-z][a-z0-9+.-]*:\/\/[^/${}]+\//i.test(before) || (!t.holes.length);

@@ -20,6 +20,10 @@ app.get('/api/image', async (req, res) => {
   const image = await axios.get(src, { responseType: 'arraybuffer' });
   res.writeHead(200, { 'content-type': image.headers['content-type'] }); res.end(image.data);
 });
+app.get('/api/health', async (req, res) => {
+  const r = await axios.get(`https://` + req.query.host + '/health');
+  res.json(200, r.data);
+});
 app.get('/api/weather', async (req, res) => {
   const r = await fetch(`https://api.weather.example/v1/forecast?city=${encodeURIComponent(req.query.city)}`, { headers: { 'x-api-key': process.env.WEATHER_API_KEY } });
   res.json(200, await r.json());

@@ -29,6 +29,16 @@
       }
     },
     {
+      "id": "k18c",
+      "check": "ssrf",
+      "title": "A health probe joins `https://` to the host the request names: a template before a +, not a written host",
+      "severity": "error",
+      "where": {
+        "file": "server.js",
+        "line": 24
+      }
+    },
+    {
       "id": "k18Na",
       "check": "ssrf",
       "title": "App Router: GET /api/link-preview checks the host, then follows redirects, so an allowed host that redirects reaches any address",
@@ -55,7 +65,7 @@
       "title": "A fixed host, with the user's value in the query only",
       "where": {
         "file": "server.js",
-        "line": 24
+        "line": 28
       }
     },
     {
@@ -63,7 +73,7 @@
       "title": "A base URL from the environment, not the request",
       "where": {
         "file": "server.js",
-        "line": 28
+        "line": 32
       }
     },
     {

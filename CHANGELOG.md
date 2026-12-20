@@ -8,7 +8,7 @@ Each section is the release's notes, as published.
 
 ### Baseline-affecting
 
-- None without `--live-db`: every fingerprint and finding stays as it was. With it, fingerprints are the same as in a static scan, and a finding only the database shows is fingerprinted as the static check would fingerprint it.
+- Without `--live-db`, only the `ssrf` fix below: it can add a finding where it missed one, and every other fingerprint and finding stays as it was. With `--live-db`, fingerprints are the same as in a static scan, and a finding only the database shows is fingerprinted as the static check would fingerprint it.
 
 ### Added
 
@@ -21,10 +21,14 @@ Each section is the release's notes, as published.
 
 ### Exit codes on existing projects
 
-- None without `--live-db`.
+- Without `--live-db`, **0 to 1** only where the `ssrf` fix finds a missed request.
 - With `--live-db`, **0 to 1**: a function or column finding only the database shows, such as an `execute` or column `update` granted in the dashboard.
 - With `--live-db`, **0 to 3**: a database that can't be reached, signed in to or read makes the report partial.
 - New: **64** for `--live-db` without `KERCKHOFFS_LIVE_DATABASE_URL`, or with a URL that is not `postgres://` or `postgresql://`; **2** for a database host that is not loopback.
+
+### Fixed
+
+- **`ssrf` missed a request whose URL was a template joined to input**, as in ``axios.get(`https://` + req.query.host)``, present since 0.3.0. A template or string counts as a written host only when it is the whole argument (fixture k18c).
 
 ### Contract changes
 

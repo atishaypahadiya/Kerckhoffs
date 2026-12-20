@@ -24,9 +24,9 @@ Each fixture is a planted twin and a clean twin of the same small app, written f
 
 | | Pairs | Planted defects | Decoys that must stay silent |
 |---|---|---|---|
-| Read as files | <!--n:fixture-pairs-static-->48<!--/n--> | <!--n:planted-static-->239<!--/n--> | <!--n:decoys-static-->310<!--/n--> |
+| Read as files | <!--n:fixture-pairs-static-->48<!--/n--> | <!--n:planted-static-->240<!--/n--> | <!--n:decoys-static-->310<!--/n--> |
 | Run on loopback | 1 | <!--n:planted-live-->21<!--/n--> | <!--n:decoys-live-->5<!--/n--> |
-| All | <!--n:fixture-pairs-->49<!--/n--> | <!--n:planted-->260<!--/n--> | <!--n:decoys-->315<!--/n--> |
+| All | <!--n:fixture-pairs-->49<!--/n--> | <!--n:planted-->261<!--/n--> | <!--n:decoys-->315<!--/n--> |
 
 Every planted defect is caught, no decoy is reported and the clean twins give no findings: `npm test` fails otherwise. The fixtures were written alongside the checks, so this says the checks do what they were built to do, and nothing about code they have not seen.
 
