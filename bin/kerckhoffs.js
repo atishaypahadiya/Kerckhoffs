@@ -74,6 +74,7 @@ import * as corsOrigin from '../checks/cors-origin.js';
 import * as errorsAndLogs from '../checks/errors-and-logs.js';
 import * as liveKeyInTests from '../checks/live-key-in-tests.js';
 import * as knownVulnDependency from '../checks/known-vuln-dependency.js';
+import * as dependencyAdvisory from '../checks/dependency-advisory.js';
 import * as authConfig from '../checks/auth-config.js';
 import * as views from '../checks/views.js';
 import * as functions from '../checks/functions.js';
@@ -83,7 +84,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
-export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, authConfig, views, functions, privilegeColumns];
+export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns];
 const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working

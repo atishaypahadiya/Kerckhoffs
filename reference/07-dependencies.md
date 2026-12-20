@@ -6,6 +6,8 @@ Maps to: CWE-1395 · A03:2025 · ASVS 15.1.1, 15.2.1 (L1)
 
 Record how quickly a vulnerable dependency must be updated at each severity, and ship nothing that has passed that time. Without a recorded policy, Kerckhoffs treats any known advisory with a fixed version available as overdue.
 
+*Advisory table:* `dependency-advisory` checks lockfiles against a table shipped with Kerckhoffs, `data/advisories.json`: critical and high advisories for a few packages, each rechecked on its GitHub advisory page and dated, and never fetched at scan time [S127]. Every advisory a pinned version falls in is its own error, with GitHub's severity and the lowest fixed version above the pinned one. On a line that was never patched (next 11.x for CVE-2025-29927) the finding says so and names the nearest fixed version. `known-vuln-dependency` reads the owner's own advisory file instead, so with one present both checks may name the same advisory.
+
 *Why:* ASVS 15.1.1 requires documented remediation time frames and 15.2.1 requires that no component has breached them [S2]. The Vulnerable Dependency Management cheat sheet recommends automated dependency analysis from the start of a project [S22]. A known advisory does not mean the vulnerable function is reached; reachability for JavaScript is not documented by the common scanners (see [../research/prior-art.md](../research/prior-art.md)), so the finding states the advisory and leaves reachability to the owner.
 
 ### DEP-02 · Every dependency exists and is the package intended

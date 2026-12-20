@@ -204,6 +204,7 @@ Mode: **S** static, **C** config, **L** local deployment. A defect is a true pos
 | k67 | `function-definer-exposed`, `privilege-column-writable` | AUZ-11, INP-03 | L | **Built** (`live-db-dashboard/`), scored by the live database tests, not the fixture test. The migrations are the same in both twins and revoke what they should; `live/after-migrations.sql`, applied after them and `supabase/seed.sql`, stands for a change made in the dashboard: k67a grants execute on the definer function `export_orders` back to `authenticated`; k67b grants update on `profiles.role` to `authenticated`. Each is found only live. Both twins hold `log_visit`, a definer function `authenticated` may call that inserts into `visits`: reported statically on both (k67-visits, an expected error), never called live, since its insert draws a sequence. | No dashboard change. |
 | k68 | `function-definer-exposed`, `privilege-column-writable` | AUZ-11, INP-03 | L | **Built** (`live-db-hostile/`), scored by the live database tests. Names that would end the rollback early if pasted into SQL: k68a a definer function `public."x'); commit; --"()` reading orders, with Supabase's default grants; k68b a column `"role"";commit;--"` of `notes`, which the brief protects, writable through an owner update policy and table-wide update. | Execute revoked from `public`, `anon` and `authenticated`; update granted on `body` only. |
 | k69 | `function-definer-exposed` | AUZ-11 | L | **Built** (`live-db-timeouts/`), scored by the live database tests. k69a `slow_report` sleeps 30 seconds before reading orders, past the 5-second statement timeout; k69b `touch_counters` updates `counters`, a table with no sequence, which the test holds locked from another session, past the 2-second lock timeout. Both callable with Supabase's default grants. | Execute on both revoked from `public`, `anon` and `authenticated`. |
+| k70 | `dependency-advisory` | DEP-01 | S | **Built** (`dependency-advisories/`). Kerckhoffs's own advisory table (`data/advisories.json`), with no advisory file. The lockfile (version 3) pins `next` 14.2.24 (k70a), `axios` 1.11.0 (k70b) and `jsonwebtoken` 8.5.1 (k70c, below 9.0.0, CVE-2022-23539); each line is caught by one error per table row its version falls in, 15, 12 and 1 at the table of c4e7ecb. | `next` 16.4.1, `axios` 1.20.0 and `jsonwebtoken` 9.0.2, which no row covers. |
 
 ## Must not be reported
 
@@ -311,6 +312,8 @@ For k39, k40 and k47, 6 decoys are in both twins (`errors-and-logs/defects.json`
 For k44, 3 decoys are in both twins (`live-key-in-tests/defects.json`): a documented Stripe test key in a test; a publishable test key in an example; and a placeholder in the docs.
 
 For k36, 2 decoys are in both twins (`known-vuln-dependency/defects.json`): `lodash-es`, which the audit file does not name, beside `lodash`, which it does; and `minimist`, upgraded past the range the audit file names.
+
+For k70, 2 decoys are in both twins (`dependency-advisories/defects.json`): `lodash`, which the table does not hold; and `react-server-dom-webpack` 19.2.9, a table package past every range the table gives for it.
 
 ## Tests that will read this
 

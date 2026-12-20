@@ -5101,6 +5101,38 @@ const KNOWN_VULN_APPS = [{
   },
 }];
 
+// dependency-advisory (k70, DEP-01): Kerckhoffs's own advisory table
+// (data/advisories.json), with no advisory file. Each planted line is caught
+// by every finding for its package, one per table row its version falls in:
+// 15 for next 14.2.24, 12 for axios 1.11.0 and 1 for jsonwebtoken 8.5.1 at
+// the table of c4e7ecb. The clean twin pins versions no row covers.
+const ADVISORY_PINS = { vulnerable: ['14.2.24', '1.11.0', '8.5.1'], clean: ['16.4.1', '1.20.0', '9.0.2'] };
+const advisoryDeps = (twin) => { const [next, axios, jwt] = ADVISORY_PINS[twin]; return { next: `^${next}`, axios: `^${axios}`, jsonwebtoken: `^${jwt}`, lodash: '^4.17.21', 'react-server-dom-webpack': '^19.2.9' }; };
+const advisoryManifest = (twin) => JSON.stringify({ name: 'kerckhoffs-fixture-k70', version: '0.0.0', private: true, description: 'Kerckhoffs fixture. Never installed, never published.', dependencies: advisoryDeps(twin) }, null, 2) + '\n';
+const advisoryRoot = (twin) => `    "": { "name": "kerckhoffs-fixture-k70", "version": "0.0.0", "dependencies": { ${Object.entries(advisoryDeps(twin)).map(([n, r]) => `"${n}": "${r}"`).join(', ')} } },`;
+const ADVISORY_APPS = [{
+  dir: '',
+  files: {
+    'package.fixture.json': { vulnerable: advisoryManifest('vulnerable'), clean: advisoryManifest('clean') },
+    'package-lock.fixture.json': [
+      '{',
+      '  "name": "kerckhoffs-fixture-k70",',
+      '  "version": "0.0.0",',
+      '  "lockfileVersion": 3,',
+      '  "requires": true,',
+      '  "packages": {',
+      { v: advisoryRoot('vulnerable'), c: advisoryRoot('clean'), fixes: 'k70a' },
+      { v: '    "node_modules/axios": { "version": "1.11.0", "license": "MIT" },', c: '    "node_modules/axios": { "version": "1.20.0", "license": "MIT" },', planted: 'k70b', title: 'axios 1.11.0, which 12 high advisories in the table cover' },
+      { v: '    "node_modules/jsonwebtoken": { "version": "8.5.1", "license": "MIT" },', c: '    "node_modules/jsonwebtoken": { "version": "9.0.2", "license": "MIT" },', planted: 'k70c', title: 'jsonwebtoken 8.5.1, below 9.0.0 (CVE-2022-23539), published before the table\'s window and in it by the installed version' },
+      { line: '    "node_modules/lodash": { "version": "4.17.21", "license": "MIT" },', decoy: 'x70-01', title: 'lodash, a package the table does not hold' },
+      { v: '    "node_modules/next": { "version": "14.2.24", "license": "MIT" },', c: '    "node_modules/next": { "version": "16.4.1", "license": "MIT" },', planted: 'k70a', title: 'next 14.2.24, which 15 advisories in the table cover, CVE-2025-29927 among them (fixed in 14.2.25)' },
+      { line: '    "node_modules/react-server-dom-webpack": { "version": "19.2.9", "license": "MIT" }', decoy: 'x70-02', title: 'react-server-dom-webpack 19.2.9, a table package past every range the table gives for it' },
+      '  }',
+      '}',
+    ],
+  },
+}];
+
 // The local-deployment halves (docs/decisions.md D1): one shop that runs, with
 // no dependencies, on 127.0.0.1 only (scripts/live-check.sh starts each twin,
 // scans it with --live and stops it). Rows are endpoints: a live finding
@@ -5848,6 +5880,7 @@ export const CHECKS = [
   { check: 'errors-and-logs', checks: ['error-detail', 'debug-mode', 'secret-in-log'], plan: 'k39, k40, k47', make: () => buildRowsCheck({ check: 'errors-and-logs', apps: ERROR_APPS }) },
   { check: 'live-key-in-tests', checks: ['live-key-in-tests'], plan: 'k44', make: () => buildRowsCheck({ check: 'live-key-in-tests', apps: LIVE_KEY_APPS }) },
   { check: 'known-vuln-dependency', checks: ['known-vuln-dependency'], plan: 'k36', make: () => buildRowsCheck({ check: 'known-vuln-dependency', apps: KNOWN_VULN_APPS }) },
+  { check: 'dependency-advisories', checks: ['dependency-advisory'], plan: 'k70', make: () => buildRowsCheck({ check: 'dependency-advisory', apps: ADVISORY_APPS }) },
   { check: 'live-shop', live: true, checks: ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'], plan: 'k06, k07, k14-k30, k38, k39 (local-deployment halves)', make: buildLiveShop },
   { check: 'cookie-flags', checks: ['cookie-flags'], plan: 'k27', make: () => buildRowsCheck({ check: 'cookie-flags', apps: COOKIE_APPS }) },
 ];

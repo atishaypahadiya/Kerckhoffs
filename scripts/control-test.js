@@ -870,6 +870,48 @@ for (const signup of [true, false]) {
   ok('known-vuln-dependency: an advisory path outside the scan root refuses the scan (config schema)', r.status === 'refused', r.status);
 }
 
+// ---- dependency-advisory (k70): Kerckhoffs's own advisory table ----
+{
+  const DA = 'dependency-advisories';
+  const only = ['dependency-advisory'];
+  const ghsas = (r, pkg, version) => r.findings.filter((f) => f.kerckhoffs.advisory.package === pkg && f.kerckhoffs.advisory.version === version).map((f) => f.kerckhoffs.advisory.ghsa).sort();
+  const planted = scan(copy(DA, 'as-planted'), { only });
+  // The same pins in a yarn.lock beside it: found again, at its own lines.
+  let d = copy(DA, 'yarn');
+  writeFileSync(join(d, 'yarn.lock'),'# yarn lockfile v1\n\n\nnext@^14.2.24:\n  version "14.2.24"\n\naxios@^1.11.0:\n  version "1.11.0"\n');
+  let r = scan(d, { only });
+  const yarnNext = r.findings.filter((f) => f.where.locations[0].file === 'yarn.lock' && f.kerckhoffs.advisory.package === 'next');
+  ok('dependency-advisory: a yarn.lock is read like package-lock.json, located at the line that pins the package', yarnNext.length === ghsas(planted, 'next', '14.2.24').length && yarnNext.every((f) => f.where.locations[0].line === 4) && r.findings.filter((f) => f.where.locations[0].file === 'yarn.lock').length === yarnNext.length + ghsas(planted, 'axios', '1.11.0').length, `${yarnNext.length} next findings in yarn.lock`);
+  // One package at one version under two paths is one finding per advisory.
+  d = copy(DA, 'nested');
+  const lock = JSON.parse(readFileSync(join(d, 'package-lock.json'), 'utf8'));
+  lock.packages['node_modules/some-sdk/node_modules/axios'] = { version: '1.11.0', license: 'MIT' };
+  lock.packages['node_modules/old-sdk/node_modules/axios'] = { version: '0.21.1', license: 'MIT' };
+  writeFileSync(join(d, 'package-lock.json'), JSON.stringify(lock, null, 2));
+  r = scan(d, { only });
+  ok('dependency-advisory: a version pinned under two paths is reported once per advisory; another version is reported on its own', JSON.stringify(ghsas(r, 'axios', '1.11.0')) === JSON.stringify(ghsas(planted, 'axios', '1.11.0')) && ghsas(r, 'axios', '0.21.1').length > 0 && new Set(fps(r)).size === fps(r).length, `${ghsas(r, 'axios', '1.11.0').length} and ${ghsas(r, 'axios', '0.21.1').length}`);
+  // A pin that is not a version is a note, never a guess.
+  d = copy(DA, 'not-a-version');
+  writeFileSync(join(d, 'package-lock.json'), readFileSync(join(d, 'package-lock.json'), 'utf8').replace('"version": "14.2.24"', '"version": "github:vercel/next.js#canary"'));
+  r = scan(d, { only });
+  ok('dependency-advisory: a pin that is not a version gives no finding for it, and the run stays complete', !r.findings.some((f) => f.kerckhoffs.advisory.package === 'next') && ghsas(r, 'axios', '1.11.0').length === ghsas(planted, 'axios', '1.11.0').length && r.status === 'complete', `${r.status}, ${r.findings.length}`);
+  // next 11.x for CVE-2025-29927: no patch on the line, the nearest named.
+  d = copy(DA, 'next-11');
+  writeFileSync(join(d, 'package-lock.json'), readFileSync(join(d, 'package-lock.json'), 'utf8').replace('"version": "14.2.24"', '"version": "11.1.4"'));
+  r = scan(d, { only });
+  const mw = r.findings.find((f) => f.kerckhoffs.advisory.ghsa === 'GHSA-f82v-jwr5-mffw');
+  ok('dependency-advisory: next 11.1.4 gives CVE-2025-29927 as an error with fixedIn null, saying the line has no patch and naming 12.3.5', mw?.severity === 'error' && mw.kerckhoffs.advisory.fixedIn === null && /has no patch/.test(mw.message) && /12\.3\.5/.test(mw.message), mw?.message);
+  d = copy(DA, 'next-11-1-3');
+  writeFileSync(join(d, 'package-lock.json'), readFileSync(join(d, 'package-lock.json'), 'utf8').replace('"version": "14.2.24"', '"version": "11.1.3"'));
+  r = scan(d, { only });
+  ok('dependency-advisory: control: next 11.1.3, below the no-patch line, is not given CVE-2025-29927', !r.findings.some((f) => f.kerckhoffs.advisory.ghsa === 'GHSA-f82v-jwr5-mffw'), fps(r).filter((x) => x.includes('next')).join());
+  // The control: without a lockfile, nothing is reported.
+  d = copy(DA, 'no-lockfile');
+  unlinkSync(join(d, 'package-lock.json'));
+  r = scan(d, { only });
+  ok('dependency-advisory: control: with no lockfile, nothing is reported', r.findings.length === 0, fps(r).join());
+}
+
 // ---- Can't verify: conditions Kerckhoffs cannot evaluate ----
 {
   // A split entry whose write half is server: an update admitting clients

@@ -12,7 +12,8 @@ Kerckhoffs checks the owner's own code and deployments, never third-party sites.
 code in it is run, imported or built, and without `--live` or `--live-db` it opens no sockets and makes no DNS lookups.
 
 This folder holds everything Kerckhoffs needs: the command (`bin/`), the checks (`checks/`, `lib/`, `core/`), the
-schemas (`schema/`, `core/schema/`), the Public Suffix List it reads offline (`vendor/publicsuffix/`), the rules
+schemas (`schema/`, `core/schema/`), the Public Suffix List it reads offline (`vendor/publicsuffix/`), the advisory table it reads offline
+(`data/advisories.json`), the rules
 findings cite (`reference/`) and the contract (`docs/CONTRACT.md`). It has no dependencies, so there is no setup.
 It runs the version it was installed at (`metadata.version` above). An update is a new install, and the user
 chooses when.

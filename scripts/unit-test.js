@@ -41,6 +41,7 @@ import { liveKeysIn } from '../checks/live-key-in-tests.js';
 import { satisfies, osvCovers } from '../lib/semver.js';
 import { quoteIdent, scramFinal, md5Password, frame, framer, parseDatabaseUrl, saslprep } from '../lib/pgwire.js';
 import { lockedPackages } from '../lib/lockfile.js';
+import { covers as advisoryCovers, readTable } from '../checks/dependency-advisory.js';
 import { createServer } from 'node:http';
 import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
@@ -729,6 +730,21 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   ok('lockfile: pnpm 9 and 6 keys, scoped names, peer suffixes', names('pnpm-lock.yaml', pnpm9) === 'lodash@4.17.20:5 @scope/pkg@1.2.3:8' && names('pnpm-lock.yaml', pnpm6) === 'lodash@4.17.20:5', `${names('pnpm-lock.yaml', pnpm9)} | ${names('pnpm-lock.yaml', pnpm6)}`);
   ok('lockfile: yarn berry and v1, scoped names', names('yarn.lock', berry) === 'lodash@4.17.20:4' && names('yarn.lock', v1) === '@scope/a@1.1.0:4', `${names('yarn.lock', berry)} | ${names('yarn.lock', v1)}`);
   ok('lockfile: package-lock v1 nested dependencies', names('package-lock.json', lockV1) === 'lodash@4.17.20:4 minimist@1.2.5:7', names('package-lock.json', lockV1));
+}
+
+// ---- The advisory table's ranges (dependency-advisory, k70) ----
+{
+  const table = readTable();
+  // A range the reader can't parse would hide a match, so every range of
+  // every row must read, for every version any row names.
+  const versions = [...new Set(table.rows.flatMap((r) => [...r.fixed, ...[r.affected].flat().flatMap((a) => a.match(/\d[^\s,]*/g)), ...(r.noFix ?? []).map((n) => n.nearest)]))];
+  const unread = table.rows.flatMap((r) => versions.filter((v) => advisoryCovers(r, v) === undefined).map((v) => `${r.ghsa} at ${v}`));
+  ok('dependency-advisory: every range in the table reads, at every version the table names', versions.length > 50 && !unread.length, unread.slice(0, 5).join('; '));
+  const row = { affected: ['>= 12.0.0, < 12.3.5', '>= 14.0.0, < 14.2.25'], fixed: ['14.2.25', '12.3.5'], noFix: [{ range: '>= 11.1.4, < 12.0.0', nearest: '12.3.5', note: 'n' }] };
+  const at = (v) => JSON.stringify(advisoryCovers(row, v) ?? null);
+  ok('dependency-advisory: fixedIn is the lowest fixed version above the pinned one', at('12.1.0') === '{"fixedIn":"12.3.5"}' && at('14.2.24') === '{"fixedIn":"14.2.25"}', `${at('12.1.0')} ${at('14.2.24')}`);
+  ok('dependency-advisory: a no-patch line gives fixedIn null and its nearest; outside every range is null', JSON.parse(at('11.1.4')).fixedIn === null && JSON.parse(at('11.1.4')).noFix?.nearest === '12.3.5' && at('11.1.3') === 'null' && at('12.3.5') === 'null' && at('14.2.25') === 'null', `${at('11.1.4')} ${at('11.1.3')}`);
+  ok('dependency-advisory: a prerelease is ordered by semver precedence, not excluded', advisoryCovers({ affected: '>= 15.1.0-canary.0, < 15.1.9', fixed: ['15.1.9'] }, '15.1.0-canary.3')?.fixedIn === '15.1.9' && advisoryCovers({ affected: '>= 15.1.0-canary.0, < 15.1.9', fixed: ['15.1.9'] }, '15.1.9-canary.0')?.fixedIn === '15.1.9' && advisoryCovers({ affected: '>= 15.1.0, < 15.1.9', fixed: ['15.1.9'] }, '15.1.0-canary.3') === null);
 }
 
 // ---- Live mode's transport (lib/live.js; docs/decisions.md D1) ----

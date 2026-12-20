@@ -19,10 +19,11 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SKILL = join(ROOT, 'skills', 'kerckhoffs');
 
 // What the skill copies from the repository, as paths relative to its root.
-// The CLI reads package.json (its version), schema/, core/schema/ and
-// vendor/publicsuffix/; reference/ defines the rule ids findings cite, and
-// docs/CONTRACT.md is what a caller can rely on: both are what the agent reads.
-export const COPIED = ['package.json', 'bin', 'checks', 'core', 'lib', 'schema', 'vendor', 'reference', 'docs/CONTRACT.md'];
+// The CLI reads package.json (its version), schema/, core/schema/,
+// vendor/publicsuffix/ and data/advisories.json; reference/ defines the rule
+// ids findings cite, and docs/CONTRACT.md is what a caller can rely on: both
+// are what the agent reads.
+export const COPIED = ['package.json', 'bin', 'checks', 'core', 'lib', 'schema', 'vendor', 'data', 'reference', 'docs/CONTRACT.md'];
 // What is written for the skill itself, and only lives there.
 export const OWN = ['SKILL.md'];
 // Left by a run, never committed (.gitignore): not part of the folder. The

@@ -163,3 +163,12 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `live.timing.rounds[].control` | `number` | no |  |
 | `live.timing.rounds[].net` | `number` | no |  |
 | `live.timing.rounds[].slowed` | `boolean` | yes |  |
+| `advisory` | `object` | no | For dependency-advisory: the row of Kerckhoffs's advisory table (data/advisories.json) the pinned version matched. |
+| `advisory.ghsa` | `string` | yes |  |
+| `advisory.cve` | `string or null` | yes |  |
+| `advisory.severity` | `"critical"`, `"high"` | yes | GitHub's severity. |
+| `advisory.package` | `string` | yes |  |
+| `advisory.version` | `string` | yes | The version the lockfile pins. |
+| `advisory.fixedIn` | `string or null` | yes | The lowest of the advisory's fixed versions above the pinned one; null on a line with no patch, where the message names the nearest fixed version. |
+| `advisory.source` | `string` | yes |  |
+| `advisory.checked` | `string` | yes | The date the row was rechecked on its GitHub advisory page. |
