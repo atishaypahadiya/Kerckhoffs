@@ -4,11 +4,13 @@ Each section is the release's notes, as published.
 
 ## 0.7.0 (unreleased)
 
-`--live-db` asks the owner's local Supabase database whether the database function and protected column findings hold, without changing it.
+`--live-db` asks the owner's local Supabase database whether the database function and protected column findings hold, without changing it. `dependency-advisory` checks lockfiles against a dated table of critical and high advisories that ships with Kerckhoffs.
 
 ### Baseline-affecting
 
-- Without `--live-db`, only the `ssrf` fix below: it can add a finding where it missed one, and every other fingerprint and finding stays as it was. With `--live-db`, fingerprints are the same as in a static scan, and a finding only the database shows is fingerprinted as the static check would fingerprint it.
+- Without `--live-db`, existing fingerprints and findings stay as they were, except the `ssrf` fix below, which can add a finding where it missed one.
+- `dependency-advisory` is a new check id: a project whose lockfile pins a version of `next`, `axios`, `jsonwebtoken` or a `react-server-dom-*` package that an advisory in the table covers gains one error per advisory, each with a new fingerprint (check, lockfile, package, version and GHSA). A baseline taken on 0.6.0 doesn't list them.
+- With `--live-db`, fingerprints are the same as in a static scan, and a finding only the database shows is fingerprinted as the static check would fingerprint it.
 
 ### Added
 
@@ -17,11 +19,14 @@ Each section is the release's notes, as published.
 - `function-definer-exposed`, `function-search-path` and `privilege-column-writable` merge what the database answered: a finding it shows gains `live`, one only it shows (a grant made in the dashboard) is added, and a static error or warning is contradicted, keeping its severity, only when the catalogue shows its target out of reach or every target was tried, and every attempt on it was refused with a permission error (42501). Any other static error or warning the database doesn't confirm keeps the finding, with a sentence saying why.
 - `lib/pgwire.js`, a Postgres client for loopback only (trust, cleartext, MD5 and SCRAM-SHA-256 sign-in), with no new dependency.
 - **Fixtures**: seeds for `functions` (k65) and `privilege-columns` (k66), and the live pairs `live-db-dashboard` (k67), `live-db-hostile` (k68) and `live-db-timeouts` (k69), left out of the fixture test and the evidence counts. `scripts/live-db-check.sh` scans each twin on the pinned Postgres image or a local Supabase from the pinned CLI, and checks that no row or sequence changed (CI: `live-db`).
-- Sources S121–S126.
+- **`dependency-advisory`** (DEP-01, error): `data/advisories.json`, 62 critical and high advisories (78 rows, one per advisory and package) from the GitHub Advisory Database for `next`, `axios`, `jsonwebtoken` and the `react-server-dom-*` packages, compiled on 2026-12-16, each rechecked on its GitHub advisory page and carrying that date (S127). Each advisory a pinned version falls in is its own error at the line that pins it, with `kerckhoffs.advisory`: the GHSA, the CVE, GitHub's severity, the package, the pinned version, `fixedIn` (the lowest fixed version above it), the advisory's page and the date it was checked. On next 11.x, which has no patch for CVE-2025-29927, `fixedIn` is null and the message names 12.3.5. The table is never fetched, and reachability isn't judged. `known-vuln-dependency` still reads the owner's advisory file, so both checks may name the same advisory.
+- **Fixtures**: `dependency-advisories` (k70) pins next 14.2.24, axios 1.11.0 and jsonwebtoken 8.5.1 (15, 12 and 1 findings); its clean twin pins versions no advisory covers.
+- Sources S121–S127.
 
 ### Exit codes on existing projects
 
-- Without `--live-db`, **0 to 1** only where the `ssrf` fix finds a missed request.
+- **0 to 1** on a project whose lockfile pins a version of `next`, `axios`, `jsonwebtoken` or a `react-server-dom-*` package that an advisory in the table covers: each such advisory is an error, whatever the code calls. On such a project, a partial run with no other error or warning goes from **3 to 1**.
+- **0 to 1** where the `ssrf` fix finds a missed request.
 - With `--live-db`, **0 to 1**: a function or column finding only the database shows, such as an `execute` or column `update` granted in the dashboard.
 - With `--live-db`, **0 to 3**: a database that can't be reached, signed in to or read makes the report partial.
 - New: **64** for `--live-db` without `KERCKHOFFS_LIVE_DATABASE_URL`, or with a URL that is not `postgres://` or `postgresql://`; **2** for a database host that is not loopback.
@@ -35,6 +40,7 @@ Each section is the release's notes, as published.
 - New flag `--live-db` and environment variable `KERCKHOFFS_LIVE_DATABASE_URL`.
 - `detection` may be `live` on `function-definer-exposed`, `function-search-path` and `privilege-column-writable`.
 - The `kerckhoffs` extension gains `liveDb` on a finding: `catalogue`, `attempts` and `contradicts`. The run data gains `kerckhoffs.liveDb`: `target`, `attempts`, `skipped`, `contradicted` and `notes`.
+- New check id `dependency-advisory`, and `kerckhoffs.advisory` on its findings: `ghsa`, `cve`, `severity`, `package`, `version`, `fixedIn`, `source` and `checked`. The table ships in `data/`, in the repository and in the Agent Skill.
 
 ## 0.6.0 (2026-12-16)
 

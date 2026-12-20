@@ -23,6 +23,6 @@ These are not in version 0.6.0, and nothing here promises when they ship.
 - Nothing is run and there is no type information, so a value is followed only as far as the file's own text shows it.
 - Without a brief, only what is open whatever the intent is judged. A brief that declares the wrong access produces wrong findings.
 - Migrations are read by Kerckhoffs's own SQL reader, not by Postgres. A statement it cannot follow makes the run partial instead of being guessed at.
-- No advisory database is ever fetched, so `known-vuln-dependency` knows only what an `npm audit` or `osv-scanner` file you supply says.
+- No advisory database is ever fetched. `dependency-advisory` knows only the critical and high advisories in the table that ships with Kerckhoffs, as of the date it was compiled, and `known-vuln-dependency` only what an `npm audit` or `osv-scanner` file you supply says. Neither judges whether your code reaches the vulnerable part.
 - Live mode tests one app on loopback. Its rate-limit measurement is reported as info, not as a failure, when the machine is too busy to time it, as [the live-mode explanation](live-mode.md) describes.
 - The only output is the JSON report and the lines on standard output. There is no SARIF or other format, and no built-in baseline of accepted findings.
