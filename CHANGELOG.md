@@ -2,9 +2,9 @@
 
 Each section is the release's notes, as published.
 
-## 0.7.0 (unreleased)
+## 0.7.0 (2026-12-20)
 
-`--live-db` asks the owner's local Supabase database whether the database function and protected column findings hold, without changing it. `dependency-advisory` checks lockfiles against a dated table of critical and high advisories that ships with Kerckhoffs.
+`--live-db` asks the owner's local Supabase database whether the database function and protected column findings hold, without changing it. `dependency-advisory` reports as an error each critical or high advisory, from a dated table that ships with Kerckhoffs, that a lockfile's pinned version falls in. Whether the code reaches the vulnerable part is not judged in this release; that is planned for 0.8.0. An `ssrf` miss present since 0.3.0 is fixed.
 
 ### Baseline-affecting
 
